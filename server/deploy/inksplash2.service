@@ -1,0 +1,22 @@
+[Unit]
+Description=Inksplash2 online server (NEX, Discord login, NAT check)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=inksplash2
+EnvironmentFile=/etc/inksplash2/inksplash2.env
+ExecStart=/opt/inksplash2/inksplash2-server -data /var/lib/inksplash2 -listen :443 -acme-domain splat.giga-chad.eu \
+    -public-addr splat.giga-chad.eu -public-port 443 -nat-ip 0.0.0.0 -nat-alt-ip "" -nat-public ${PUBLIC_IP} \
+    -nat-alt-public ${NAT2_PUBLIC_IP}
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/inksplash2
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

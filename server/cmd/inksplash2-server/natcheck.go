@@ -17,6 +17,9 @@ type natCheck struct {
 
 var natPorts = []int{10025, 10125, 33334, 33335}
 
+// address written in the replies' last field (the server's own address); the public one behind a cloud NAT
+var natReportIP net.IP
+
 func altPort(p int) int {
 	switch p {
 	case 10025:
@@ -84,7 +87,11 @@ func (n *natCheck) serve(key string, c *net.UDPConn, verbose bool) {
 		binary.BigEndian.PutUint32(out, typ)
 		binary.BigEndian.PutUint32(out[4:], uint32(from.Port))
 		copy(out[8:12], from.IP.To4())
-		copy(out[12:16], n.primary.To4())
+		if natReportIP != nil {
+			copy(out[12:16], natReportIP.To4())
+		} else {
+			copy(out[12:16], n.primary.To4())
+		}
 		reply := c
 		switch typ {
 		case 2: // other address and port

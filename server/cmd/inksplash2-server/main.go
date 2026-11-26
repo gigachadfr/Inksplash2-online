@@ -14,11 +14,14 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/acme/autocert"
 
 	"inksplash2/server/prudp"
 )
@@ -35,10 +38,18 @@ func main() {
 	pub := flag.String("public-addr", "127.0.0.1", "address the clients use to reach this server (secure server station URL)")
 	pubPort := flag.Int("public-port", 443, "port the clients use (before the runtime's INKSPLASH_PORT_MAP)")
 	verbose := flag.Bool("v", false, "log every packet")
-	natIP := flag.String("nat-ip", "127.0.0.1", "NAT check address (nncs1; the clients' INKSPLASH_SERVER_IP)")
-	natAlt := flag.String("nat-alt-ip", "127.0.0.2", "second NAT check address (nncs2; the clients' INKSPLASH_NAT_IP), empty if none")
+	natIP := flag.String("nat-ip", "127.0.0.1", "local address the NAT check (nncs1) listens on (0.0.0.0 on a cloud instance)")
+	natAlt := flag.String("nat-alt-ip", "127.0.0.2", "second local NAT check address on this machine (nncs2), empty if none")
+	natPub := flag.String("nat-public", "", "public address of nncs1 given to the clients (default: -nat-ip)")
+	natAltPub := flag.String("nat-alt-public", "", "public address of nncs2 given to the clients (the second instance, or -nat-alt-ip)")
 	devLogin := flag.Bool("dev-login", false, "local tests: sign in with a typed name (only on a loopback listener)")
+	acmeDomain := flag.String("acme-domain", "", "get a Let's Encrypt certificate for this domain (TLS-ALPN on the listener, port 443)")
+	natOnly := flag.Bool("nat-only", false, "run only the NAT check responder (second instance with the other public address)")
 	flag.Parse()
+	if *natOnly {
+		startNATCheck(*natIP, "", *verbose)
+		select {}
+	}
 
 	store, err := OpenStore(*data)
 	if err != nil {
@@ -56,9 +67,18 @@ func main() {
 	app.registerNATTraversal()
 
 	startNATCheck(*natIP, *natAlt, *verbose)
+	if *natPub != "" && *natPub != "0.0.0.0" {
+		natReportIP = net.ParseIP(*natPub)
+	}
 
 	srv := &prudp.Server{Handlers: map[uint8]prudp.Handler{1: &authHandler{app}, 2: &secureHandler{app}}, Verbose: *verbose}
-	web := newWeb(store, *natIP, *natAlt)
+	if *natPub == "" {
+		*natPub = *natIP
+	}
+	if *natAltPub == "" {
+		*natAltPub = *natAlt
+	}
+	web := newWeb(store, *natPub, *natAltPub)
 	if *devLogin {
 		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {
 			log.Fatal("-dev-login needs a loopback -listen address")
@@ -77,7 +97,23 @@ func main() {
 		mux.ServeHTTP(rw, r)
 	})
 
-	if *cert == "" {
+	tlsConf := &tls.Config{MinVersion: tls.VersionTLS12}
+	if *acmeDomain != "" {
+		// Let's Encrypt for the web side; the game connects with Nintendo host names (SNI) and only checks the key
+		// (INKSPLASH_TLS_PIN from inksplash2-login): every connection gets the domain's certificate
+		m := &autocert.Manager{Prompt: autocert.AcceptTOS, HostPolicy: autocert.HostWhitelist(*acmeDomain),
+			Cache: autocert.DirCache(filepath.Join(*data, "acme"))}
+		tlsConf.GetCertificate = func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if h.ServerName != *acmeDomain {
+				c := *h
+				c.ServerName = *acmeDomain
+				return m.GetCertificate(&c)
+			}
+			return m.GetCertificate(h)
+		}
+		tlsConf.NextProtos = []string{"h2", "http/1.1", "acme-tls/1"}
+		*cert, *key = "", ""
+	} else if *cert == "" {
 		*cert, *key = filepath.Join(*data, "tls.crt"), filepath.Join(*data, "tls.key")
 		if _, err := os.Stat(*cert); err != nil {
 			if err := selfSigned(*cert, *key); err != nil {
@@ -86,8 +122,7 @@ func main() {
 			log.Printf("self-signed certificate written to %s", *cert)
 		}
 	}
-	hs := &http.Server{Addr: *listen, Handler: root, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-		ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Addr: *listen, Handler: root, TLSConfig: tlsConf, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("Inksplash2 server on %s (public %s:%d)", *listen, *pub, *pubPort)
 	log.Fatal(hs.ListenAndServeTLS(*cert, *key))
 }

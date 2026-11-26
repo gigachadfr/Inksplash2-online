@@ -1,0 +1,17 @@
+[Unit]
+Description=Inksplash2 second NAT check address (nncs2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=inksplash2
+ExecStart=/opt/inksplash2/inksplash2-server -nat-only -nat-ip 0.0.0.0
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
