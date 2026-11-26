@@ -1,10 +1,10 @@
 {
   "comment": "Downloads of the Windows installer (sha256-checked). release_base: the GitHub release holding the prebuilt parts that contain no game code (Windows libraries, extraction and login tools).",
-  "server": "",
+  "server": "https://splat.giga-chad.eu",
   "main_build_ids": [
     "592c7051a4e620563d0296096d8f0ac500000000000000000000000000000000"
   ],
-  "release_base": "https://github.com/gigachadfr/Inksplash2/releases/download/win-v1",
+  "release_base": "https://github.com/gigachadfr/Inksplash2-online/releases/download/win-v1",
   "files": {
     "python": {
       "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
@@ -24,15 +24,15 @@
     },
     "windeps": {
       "release": "inksplash2-windeps.zip",
-      "sha256": ""
+      "sha256": "c1b3f95fc89820fe1a97133e76f2244fbed5890adaf0dd195a205e546a27c26a"
     },
     "extract": {
       "release": "inksplash2-extract.exe",
-      "sha256": ""
+      "sha256": "405702798a354ca4faf3ca3bf979d6b81f7b8c447b28cdd6ea522710c1248923"
     },
     "login": {
       "release": "inksplash2-login.exe",
-      "sha256": ""
+      "sha256": "c419aff49c90cd8bc2c91205f0012696bede447d9d0cad3a48e6daa321f16fb7"
     }
   }
 }
