@@ -1,5 +1,9 @@
 # Inksplash2
 
+> **Inksplash2-online** (this fork): Splatoon 2 online on our own server (Discord login, NEX matchmaking, peer-to-peer
+> Pia matches like on the console) and a **Windows** build. Players: see [`windows/LISEZMOI.md`](windows/LISEZMOI.md).
+> Server: [`server/`](server/) (Go). Linux launcher: [`linux/inksplash2.sh`](linux/inksplash2.sh).
+
 Splatoon 2 running natively on Linux on top of the
 [totk-recomp](https://github.com/Muhammad1259-sigma/totk-recomp) static-recompilation runtime
 (the *Tears of the Kingdom* Linux / Steam Deck port). The target is the Steam Deck at

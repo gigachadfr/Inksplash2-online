@@ -20,6 +20,7 @@
 #include <thread>
 #ifdef _WIN32
 #include <tlhelp32.h>
+#include "win/plat_win.h"   // rt_posix_readable and friends (runtime/win/plat_win.cpp)
 #else
 #include <sys/resource.h>
 #include <ucontext.h>
@@ -715,7 +716,11 @@ int main(int argc, char** argv) {
     // flush once a second: a run killed by `timeout` otherwise loses its last 64 KiB of log (run83 lost its ending)
     CloseHandle(CreateThread(nullptr, 0, [](LPVOID) -> DWORD { for (;;) { Sleep(1000); fflush(stdout); fflush(stderr); } }, nullptr, 0, nullptr));
 #ifdef _WIN32
-    std::string dir = argc > 1 ? argv[1] : "C:/totk/extract/img";
+    std::string dir = argc > 1 ? argv[1] : getenv("TOTK_IMG") && *getenv("TOTK_IMG") ? getenv("TOTK_IMG") : [] {
+        char b[MAX_PATH]; DWORD n = GetModuleFileNameA(nullptr, b, MAX_PATH);
+        std::string s(b, n); size_t i = s.find_last_of("\\/");
+        return (i == std::string::npos ? std::string(".") : s.substr(0, i)) + "/data/img";
+    }();
 #else
     // the decompressed NSO images (tools/nso.py): argv[1], else $TOTK_IMG, else <exe dir>/data/img
     std::string dir = argc > 1 ? argv[1] : getenv("TOTK_IMG") && *getenv("TOTK_IMG") ? getenv("TOTK_IMG") : std::string(rt_posix_exe_dir()) + "/data/img";

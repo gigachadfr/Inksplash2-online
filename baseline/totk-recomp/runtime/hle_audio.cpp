@@ -641,7 +641,20 @@ HLE_AS(audio_RequestUpdateAudioRenderer, "_ZN2nn5audio26RequestUpdateAudioRender
 }
 
 // ------------------------------------------------------------------ voices
+static void acquire_voice_slot(Ctx* c);
 HLE_AS(audio_AcquireVoiceSlot, "_ZN2nn5audio16AcquireVoiceSlotEPNS0_19AudioRendererConfigEPNS0_9VoiceTypeEiiNS0_12SampleFormatEiPKvmPKNS3_15BehaviorOptionsE") {
+    acquire_voice_slot(c);
+}
+// Older SDK (Splatoon 2): the same call without the BehaviorOptions pointer. It was unbound, so no voice ever existed and
+// the game was silent (decoded / voice peaks 0).
+HLE_AS(audio_AcquireVoiceSlotOld, "_ZN2nn5audio16AcquireVoiceSlotEPNS0_19AudioRendererConfigEPNS0_9VoiceTypeEiiNS0_12SampleFormatEiPKvm") {
+    acquire_voice_slot(c);
+}
+// GetVoiceNodeId (older SDK): a stable id per voice (used by the game's own bookkeeping, e.g. splitter / performance)
+HLE_AS(audio_GetVoiceNodeId, "_ZN2nn5audio14GetVoiceNodeIdEPKNS0_9VoiceTypeE") { c->x[0] = (u64)(0x10000000u | ((c->x[0] >> 4) & 0x0FFFFFFFu)); }
+HLE_AS(audio_GetAuxSampleRate, "_ZN2nn5audio16GetAuxSampleRateEPKNS0_7AuxTypeE") { c->x[0] = 48000; }
+HLE_AS(audio_SetDownMixParameterEnabled, "_ZN2nn5audio26SetDownMixParameterEnabledEPNS0_14DeviceSinkTypeEb") { }
+static void acquire_voice_slot(Ctx* c) {
     std::lock_guard<std::mutex> l(g_mtx);
     Voice& v = g_voices[c->x[1]];
     v = Voice{};
@@ -696,6 +709,29 @@ HLE_AS(audio_SetVoicePriority, "_ZN2nn5audio16SetVoicePriorityEPNS0_9VoiceTypeEi
 HLE_AS(audio_SetVoicePlayState, "_ZN2nn5audio17SetVoicePlayStateEPNS0_9VoiceTypeENS1_9PlayStateE") {
     std::lock_guard<std::mutex> l(g_mtx); auto it = g_voices.find(c->x[0]); if (it != g_voices.end()) it->second.pending_state = (int)c->x[1];
 }
+// ---- older SDK (Splatoon 2) entry points the TotK runtime did not have
+// GetVoicePlayState: the state the game last set (client side on hardware too)
+HLE_AS(audio_GetVoicePlayState, "_ZN2nn5audio17GetVoicePlayStateEPKNS0_9VoiceTypeE") {
+    std::lock_guard<std::mutex> l(g_mtx); auto it = g_voices.find(c->x[0]); c->x[0] = it != g_voices.end() ? (u64)it->second.pending_state : 1;
+}
+HLE_AS(audio_GetSinkNodeIdDevice, "_ZN2nn5audio13GetSinkNodeIdEPKNS0_14DeviceSinkTypeE") { c->x[0] = (u64)(0x30000000u | ((c->x[0] >> 4) & 0x0FFFFFFFu)); }
+HLE_AS(audio_GetSinkNodeIdCircular, "_ZN2nn5audio13GetSinkNodeIdEPKNS0_22CircularBufferSinkTypeE") { c->x[0] = (u64)(0x30000000u | ((c->x[0] >> 4) & 0x0FFFFFFFu)); }
+HLE_AS(audio_GetSubMixNodeId, "_ZN2nn5audio15GetSubMixNodeIdEPKNS0_10SubMixTypeE") { c->x[0] = (u64)(0x20000000u | ((c->x[0] >> 4) & 0x0FFFFFFFu)); }
+HLE_AS(audio_SetRenderingTimeLimit, "_ZN2nn5audio34SetAudioRendererRenderingTimeLimitENS0_19AudioRendererHandleEi") { }
+HLE_AS(audio_GetRenderingTimeLimit, "_ZN2nn5audio34GetAudioRendererRenderingTimeLimitENS0_19AudioRendererHandleE") { c->x[0] = 100; }
+HLE_AS(audio_SetDownMixParameter, "_ZN2nn5audio19SetDownMixParameterEPNS0_14DeviceSinkTypeEPKNS1_16DownMixParameterE") { }
+HLE_AS(audio_SetPerformanceFrameBuffer, "_ZN2nn5audio25SetPerformanceFrameBufferEPNS0_19AudioRendererConfigEPvm") { c->x[0] = 0; }   // (no previous buffer)
+HLE_AS(audio_PerfInfoCtor, "_ZN2nn5audio15PerformanceInfoC1Ev") { if (c->x[0]) memset((void*)c->x[0], 0, 0x18); }
+HLE_AS(audio_PerfInfoDtor, "_ZN2nn5audio15PerformanceInfoD1Ev") { }
+HLE_AS(audio_PerfInfoSetBuffer, "_ZN2nn5audio15PerformanceInfo9SetBufferEPKvm") { c->x[0] = 0; }   // false: no performance data
+HLE_AS(audio_PerfInfoMoveToNextFrame, "_ZN2nn5audio15PerformanceInfo15MoveToNextFrameEv") { c->x[0] = 0; }
+HLE_AS(audio_PerfInfoGetEntries, "_ZN2nn5audio15PerformanceInfo10GetEntriesEPi") { if (c->x[1]) *(s32*)c->x[1] = 0; c->x[0] = 0; }
+HLE_AS(audio_PerfInfoGetTotalTime, "_ZN2nn5audio15PerformanceInfo22GetTotalProcessingTimeEv") { c->x[0] = 0; }
+HLE_AS(audio_GetRequiredBufferSizeForCircularBufferSink,
+       "_ZN2nn5audio42GetRequiredBufferSizeForCircularBufferSinkEPKNS0_22AudioRendererParameterEiiNS0_12SampleFormatE") { c->x[0] = 0x1000; }
+HLE_AS(audio_AddCircularBufferSink,
+       "_ZN2nn5audio21AddCircularBufferSinkEPNS0_19AudioRendererConfigEPNS0_22CircularBufferSinkTypeEPNS0_12FinalMixTypeEPKaiPvmNS0_12SampleFormatE") { c->x[0] = 0; }
+HLE_AS(audio_ReadCircularBufferSink, "_ZN2nn5audio22ReadCircularBufferSinkEPNS0_22CircularBufferSinkTypeEPvm") { c->x[0] = 0; }   // (nothing captured)
 HLE_AS(audio_SetVoiceBiquadFilterParameter, "_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_21BiquadFilterParameterE") {
     std::lock_guard<std::mutex> l(g_mtx); auto it = g_voices.find(c->x[0]); int i = (int)c->x[1];
     if (it == g_voices.end() || i < 0 || i > 1) return;

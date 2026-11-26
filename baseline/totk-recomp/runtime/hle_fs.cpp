@@ -8,6 +8,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <set>
+#include <algorithm>
 #include <vector>
 #include <filesystem>
 #ifndef _WIN32
@@ -19,14 +20,22 @@
 
 namespace fsys = std::filesystem;
 #ifdef _WIN32
-static const char* kRomDir  = "C:/totk/extract/romfs";
+// Windows (Inksplash2): same variables as Linux, defaults next to the executable (<exe dir>/data/romfs, <exe dir>/userdata)
+static std::string win_exe_dir() {
+    char b[MAX_PATH]; DWORD n = GetModuleFileNameA(nullptr, b, MAX_PATH);
+    std::string s(b, n); size_t i = s.find_last_of("\\/"); return i == std::string::npos ? "." : s.substr(0, i);
+}
+static const char* win_env_or(const char* name, const std::string& def) {
+    const char* e = getenv(name); return e && *e ? e : (new std::string(def))->c_str();
+}
+static const char* kRomDir  = win_env_or("TOTK_ROMFS", win_exe_dir() + "/data/romfs");
 // TOTK_USERDATA=<dir>: saves/cache elsewhere (test runs that start a New Game must not touch the player's saves)
-static const char* kUserDir = getenv("TOTK_USERDATA") ? getenv("TOTK_USERDATA") : "C:/totk/userdata";
-static const std::string kOverlayDir = "C:/totk/overlay/romfs";   // tools/rstb_slack.py writes here (U9)
+static const char* kUserDir = win_env_or("TOTK_USERDATA", win_exe_dir() + "/userdata");
+static const std::string kOverlayDir = win_env_or("TOTK_OVERLAY", win_exe_dir() + "/data/overlay/romfs");
 // Skip the opening (user 2026-10-15): while on, overlay/skip_opening/romfs (tools/make_skip_opening.py: the opening's
 // event flow jumps straight to its own end-of-prologue chain -> Great Sky Island wake-up) is served before the romfs.
 // TOTK_SKIP_OPENING=1 starts with it on; F2 / the pad's Minus toggles it on the title screen (hle_hid.cpp).
-static const std::string kSkipDir = getenv("TOTK_SKIP_DIR") ? getenv("TOTK_SKIP_DIR") : "C:/totk/overlay/skip_opening/romfs";
+static const std::string kSkipDir = win_env_or("TOTK_SKIP_DIR", win_exe_dir() + "/data/overlay/skip_opening/romfs");
 #else
 // Linux: no drive letters. TOTK_ROMFS = the extracted romfs (default <exe dir>/data/romfs), TOTK_USERDATA = saves / cache
 // (default $XDG_DATA_HOME/totk-recomp/userdata), TOTK_OVERLAY = LayeredFS-style replacement files (default <exe dir>/data/overlay/romfs,
@@ -45,6 +54,10 @@ static const std::string kSkipDir = env_or("TOTK_SKIP_DIR", std::string(rt_posix
 #endif
 extern "C" { volatile int g_skip_opening = 0, g_title_phase = 1, g_in_opening = 0; volatile uint64_t g_in_opening_since = 0; }
 static const int skip_init = (g_skip_opening = getenv("TOTK_SKIP_OPENING") && atoi(getenv("TOTK_SKIP_OPENING")) ? 1 : 0);
+// The title-screen "Skip opening" banner / F2-Minus toggle are Tears of the Kingdom features (its opening stage, its title
+// scene paths): Splatoon 2 never leaves that "title phase", so the banner stayed up and Minus toggled it in game.
+// Off unless TOTK_TITLE_SKIP=1.
+static const int title_init = (g_title_phase = getenv("TOTK_TITLE_SKIP") && atoi(getenv("TOTK_TITLE_SKIP")) ? 1 : 0);
 extern "C" uint64_t nvn_present_count(void);
 
 static const u32 kOk = 0, kPathNotFound = 0x202, kPathExists = 0x402, kOutOfRange = 0x3E02 /* not exact */, kUnsupported = 0x6402;
@@ -110,6 +123,57 @@ static void ci_fix(std::string& p) { struct stat st; if (stat(p.c_str(), &st) !=
 #ifdef _WIN32
 static void ci_fix(std::string&) {}   // (NTFS is case-insensitive)
 #endif
+// Add-on content (DLC). TOTK_AOC_DIR (default <exe dir>/data/aoc) holds one folder per installed DLC, named by its title
+// id (e.g. 0100F8F0000A3065), each with the DLC's extracted romfs in <id>/romfs. Splatoon 2 never mounts a DLC itself:
+// nn::aoc::ListAddOnContent tells it which ones are owned (index = title id & 0xFFF) and it then opens the DLC's files
+// (Octo Expansion layouts, skies, music...) by name on its rom mount, so a rom path missing from the romfs is looked up
+// in the DLC romfs folders. TOTK_AOC=<i,j,...> overrides the owned list (TOTK_AOC= empty: none).
+struct AocEntry { int index; std::string romfs; };
+static const std::vector<AocEntry>& aoc_list() {
+    static const std::vector<AocEntry> v = [] {
+        std::vector<AocEntry> r;
+#ifdef _WIN32
+        std::string dir = getenv("TOTK_AOC_DIR") ? getenv("TOTK_AOC_DIR") : std::string(kRomDir) + "/../aoc";
+#else
+        std::string dir = env_or("TOTK_AOC_DIR", std::string(rt_posix_exe_dir()) + "/data/aoc");
+#endif
+        std::error_code ec;
+        for (const auto& e : fsys::directory_iterator(widen(dir), ec)) {
+            std::string name = e.path().filename().string();
+            if (name.size() != 16) continue;
+            unsigned long long tid = strtoull(name.c_str(), nullptr, 16);
+            if (!tid) continue;
+            AocEntry a{(int)(tid & 0xFFF), (e.path() / "romfs").string()};
+            r.push_back(a);
+        }
+        std::sort(r.begin(), r.end(), [](const AocEntry& a, const AocEntry& b) { return a.index < b.index; });
+        if (const char* o = getenv("TOTK_AOC")) {   // explicit owned list (romfs folders still come from the directory)
+            std::vector<AocEntry> f;
+            for (std::string m = o; !m.empty();) {
+                size_t c = m.find(','); int i = atoi(m.substr(0, c).c_str());
+                bool found = false;
+                for (const auto& a : r) if (a.index == i) { f.push_back(a); found = true; }
+                if (!found && i > 0) f.push_back(AocEntry{i, ""});
+                if (c == std::string::npos) break;
+                m = m.substr(c + 1);
+            }
+            r = f;
+        }
+        for (const auto& a : r) printf("[aoc] add-on content %d%s%s\n", a.index, a.romfs.empty() ? "" : " data ", a.romfs.c_str());
+        return r;
+    }();
+    return v;
+}
+HLE_AS(aoc_Initialize, "_ZN2nn3aoc10InitializeEv") { (void)aoc_list(); }
+HLE_AS(aoc_Finalize, "_ZN2nn3aoc8FinalizeEv") { }
+HLE_AS(aoc_ListAddOnContent, "_ZN2nn3aoc16ListAddOnContentEPiii") {   // (int* out, int offset, int count) -> count written
+    int* out = (int*)c->x[0]; int off = (int)c->x[1], cnt = (int)c->x[2], n = 0;
+    const auto& l = aoc_list();
+    for (int i = off; i < (int)l.size() && n < cnt; i++) out[n++] = l[i].index;
+    c->x[0] = (u64)n;
+}
+HLE_AS(aoc_CountAddOnContent, "_ZN2nn3aoc18CountAddOnContentEv") { c->x[0] = (u64)aoc_list().size(); }
+
 static bool host_path(const char* p, std::string* out) {
     std::string s = p; size_t k = s.find(':');
     if (k == std::string::npos) return false;
@@ -184,6 +248,17 @@ static bool host_path(const char* p, std::string* out) {
         if (host_file_exists(ov)) {
             static int logged; if (logged++ < 32) printf("[fs] overlay %s\n", ov.c_str());
             *out = ov;
+        }
+    }
+    if (it->second == kRomDir && !host_file_exists(*out)) {   // not in the romfs: the owned DLCs' data (aoc_list above)
+        for (const auto& a : aoc_list()) {
+            if (a.romfs.empty()) continue;
+            std::string ap = a.romfs + rel;
+            if (host_file_exists(ap)) {
+                static int logged; if (logged++ < 16) printf("[fs] add-on content file %s\n", ap.c_str());
+                *out = ap;
+                break;
+            }
         }
     }
     return true;

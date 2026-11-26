@@ -183,6 +183,7 @@ enum PadKind { PadNone, PadDualSense, PadDS4, PadPro, PadJoyL, PadJoyR };
 // Motion in the Switch SixAxisSensor frame as Eden/yuzu feed it (x right, y forward, z up out of the face; accel in g,
 // -1 on z lying flat face up; angular velocity in revolutions/s), integrated by the pad thread (motion_fuse).
 struct Motion { float acc[3] = {0, 0, -1}, gyro[3] = {}, angle[3] = {}, dir[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; s64 dt_ns = 5000000; u64 n = 0; };
+static std::atomic<bool> g_stick_gyro_live{false};   // pad 0's motion is synthesised from the right stick (stick_gyro)
 struct HidPad {
     std::atomic<u64> buttons{0}; std::atomic<s32> lx{0}, ly{0}, rx{0}, ry{0}; std::atomic<bool> live{false};
     std::mutex mmu; Motion m; std::atomic<bool> has_imu{false};
@@ -577,6 +578,8 @@ static void hidpad_scan_thread() {
     }
 }
 
+// (Windows: pads come from XInput / raw HID above; the SDL3 window layer still reports gamepad sensors here: unused)
+extern "C" void totk_hid_sensor(int, const float*, unsigned long long) {}
 #else
 // ---- Linux: ONE SDL3 gamepad (the first one found; Steam Input presents the Deck's controls as a virtual Xbox 360 / DualSense /
 // Switch Pro pad that SDL reads like any other). Buttons / sticks are polled through the SDL gamepad API (state is updated by
@@ -594,7 +597,14 @@ static std::atomic<bool> g_gp_has_gyro{false};   // the open SDL gamepad has its
 static void gp_open_first() {   // g_gp_mu held; called at most once a second while no pad is open
     int n = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&n);
+    // TOTK_PAD_NAME=<text>: only open a pad whose SDL name contains <text> (case-insensitive), e.g. "Wireless" to pick a
+    // Bluetooth Xbox pad over another one plugged in first; a matching pad connected later is picked up by the 1 s rescan
+    const char* want = getenv("TOTK_PAD_NAME");
     for (int i = 0; i < n && !g_gp; i++) {
+        if (want && *want) {
+            const char* nm = SDL_GetGamepadNameForID(ids[i]);
+            if (!nm || !strcasestr(nm, want)) continue;
+        }
         SDL_Gamepad* g = SDL_OpenGamepad(ids[i]);
         if (!g) continue;
         g_gp = g;
@@ -663,6 +673,47 @@ static void pad_read(HostInput* in) {
     auto ax = [&](SDL_GamepadAxis a, bool flip) { int v = SDL_GetGamepadAxis(g, a); if (flip) v = -v; return (SHORT)(v > 32767 ? 32767 : v < -32767 ? -32767 : v); };
     stick(ax(SDL_GAMEPAD_AXIS_LEFTX, false), ax(SDL_GAMEPAD_AXIS_LEFTY, true), 7849, &in->lx, &in->ly);      // SDL y is down, Npad y up
     stick(ax(SDL_GAMEPAD_AXIS_RIGHTX, false), ax(SDL_GAMEPAD_AXIS_RIGHTY, true), 8689, &in->rx, &in->ry);   // (XInput dead zones)
+}
+// Stick-to-gyro for pads without a gyroscope (Xbox pads): Splatoon 2's default motion controls take the camera's vertical
+// aim from the gyro only (the right stick then turns horizontally), so with no gyro the player cannot aim up / down. While
+// an SDL pad without its own gyro is open, the right stick's vertical deflection becomes a pitch rotation of the pad (about
+// the Switch x axis): gyro rate, integrated angle, direction matrix and accelerometer stay consistent, so the game sees the
+// pad being tilted. With the game's motion controls off the stick still works as is. TOTK_STICK_GYRO=0 off,
+// TOTK_STICK_GYRO_SPEED=<rev/s at full deflection> (default 0.35), TOTK_STICK_GYRO_INVERT=1 flips the direction.
+static void stick_gyro(s32 ry) {
+    static const bool on = gyro_on() && (!getenv("TOTK_STICK_GYRO") || strcmp(getenv("TOTK_STICK_GYRO"), "0") != 0);
+    if (!on) return;
+    static const float speed = (getenv("TOTK_STICK_GYRO_SPEED") ? (float)atof(getenv("TOTK_STICK_GYRO_SPEED")) : 0.35f) *
+                               (getenv("TOTK_STICK_GYRO_INVERT") && atoi(getenv("TOTK_STICK_GYRO_INVERT")) ? -1.0f : 1.0f);
+    {
+        std::lock_guard<std::mutex> l(g_gp_mu);
+        if (g_gp && g_gp_has_gyro) { g_stick_gyro_live = false; return; }   // (no pad at all: keyboard + mouse aim, same problem)
+    }
+    g_stick_gyro_live = true;
+    static auto last = std::chrono::steady_clock::now();
+    static float pitch = 0;   // revolutions
+    static bool logged;
+    auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - last).count();
+    last = now;
+    if (!(dt > 0 && dt < 0.1f)) dt = 0.001f;
+    float v = ry / 32767.0f;
+    float rate = v * fabsf(v) * speed;   // squared response: fine aim near the centre, full speed at the edge
+    pitch += rate * dt;
+    if (pitch > 1) pitch -= 1; else if (pitch < -1) pitch += 1;
+    float a = pitch * 6.2831853f, cs = cosf(a), sn = sinf(a);
+    const float r[9] = {1, 0, 0, 0, cs, -sn, 0, sn, cs};   // Rx(pitch): the pad's axes in the world frame
+    HidPad* pad = &g_hidpad[0];
+    std::lock_guard<std::mutex> l(pad->mmu);
+    Motion& m = pad->m;
+    m.gyro[0] = rate; m.gyro[1] = m.gyro[2] = 0;
+    m.angle[0] = pitch; m.angle[1] = m.angle[2] = 0;
+    m.acc[0] = 0; m.acc[1] = -sn; m.acc[2] = -cs;          // gravity (0, 0, -1) seen from the tilted pad: R^T g
+    for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m.dir[c * 3 + k] = r[k * 3 + c];
+    m.dt_ns = (s64)(dt * 1e9f);
+    m.n++;
+    pad->has_imu = true;
+    if (!logged) { logged = true; printf("[hid] stick-to-gyro: right stick vertical -> pad pitch (%.2f rev/s)\n", speed); }
 }
 // Sensor events from the UI thread (shim_sdl3.c): accelerometer samples are kept, each gyroscope sample is fused with the latest one
 // using the sensor's own timestamps. SDL frame (x right, y up, z toward the player; accel m/s^2, gyro rad/s) -> Switch frame as
@@ -1050,6 +1101,9 @@ static HostInput host_input() {
         g_f2_down = false;
         keyboard_read(&in);
         vpad_poll(); vpad_merge(in);   // host sequencer (TOTK_PAD_FILE)
+#ifndef _WIN32
+        stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
+#endif
         // Graphics menu (hle_osd.cpp): L3 + R3 or F10; while it is open the game sees no input
         if (osd_menu_input(in.buttons | scripted_buttons(), g_f10_down)) in = {};
         {   // Shader warm-up screen (TOTK_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background
@@ -1622,6 +1676,48 @@ static HidPad* imu_pad(u32 handle) {
 HLE_AS(hid_GetSixAxisSensorStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE") {
     SixAxisState* s = (SixAxisState*)c->x[0]; s32 n = (s32)c->x[1];
     HidPad* p = imu_pad(*(u32*)c->x[2]);
+    if (n > 0 && g_stick_gyro_live) {
+        p = &g_hidpad[0];   // stick_gyro writes pad 0's motion (also with no pad connected: mouse aim)
+        // Stick-to-gyro: hand out the samples real hardware would have produced since this handle's last read (one per
+        // 5 ms, newest first, consecutive sampling numbers), so a game that sums every new sample's rotation sees the
+        // full motion instead of one 1 ms slice per poll.
+        static std::mutex smu;
+        static std::unordered_map<u32, std::pair<s64, std::chrono::steady_clock::time_point>> last;   // handle -> (seq, time)
+        u32 h = *(u32*)c->x[2];
+        auto now = std::chrono::steady_clock::now();
+        s64 seq; int k;
+        {
+            std::lock_guard<std::mutex> l(smu);
+            auto it = last.find(h);
+            double el = it == last.end() ? 5.0 : std::chrono::duration<double, std::milli>(now - it->second.second).count();
+            k = (int)(el / 5.0);
+            if (k < 1) k = 1;
+            if (k > n) k = n;
+            if (k > 16) k = 16;
+            seq = (it == last.end() ? 0 : it->second.first) + k;
+            if (it == last.end() || el >= 5.0) last[h] = {seq, now};
+            else { k = 1; seq = it->second.first; }   // polled again within 5 ms: repeat the newest sample
+        }
+        Motion m;
+        { std::lock_guard<std::mutex> l(p->mmu); m = p->m; }
+        // Fill ALL n entries (k of them new): sead::NinSixAxisSensorAddon::calc (main 0x13979e0) checks every one of the 16
+        // and, if any has a zero accelerometer or an exact identity direction (a pad sending no real data), drops the whole
+        // batch. Real hardware always has noise; here a 1e-5 rev pitch offset keeps the matrix from being exactly identity.
+        int fill = n < 16 ? n : 16;
+        for (int i = 0; i < fill; i++) {
+            SixAxisState& o = s[i];
+            memset(&o, 0, sizeof o);
+            o.sampling_number = seq - i; o.delta_time = 5000000;
+            float pitch = m.angle[0] - m.gyro[0] * 0.005f * i + 1e-5f, a = pitch * 6.2831853f, cs = cosf(a), sn = sinf(a);
+            o.gyro[0] = m.gyro[0]; o.angle[0] = pitch;
+            o.acc[1] = -sn; o.acc[2] = -cs;
+            const float r[9] = {1, 0, 0, 0, cs, -sn, 0, sn, cs};
+            for (int cc = 0; cc < 3; cc++) for (int kk = 0; kk < 3; kk++) o.dir[cc * 3 + kk] = r[kk * 3 + cc];
+            o.attributes = 1;
+        }
+        c->x[0] = (u64)fill;
+        return;
+    }
     s32 k = n > 0 ? 1 : 0;
     for (s32 i = 0; i < k; i++) {
         memset(&s[i], 0, sizeof s[i]);

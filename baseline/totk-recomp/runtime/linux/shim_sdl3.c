@@ -1,7 +1,7 @@
 // TotK Linux port: the window / event glue of the LASRecomp Vulkan backend on REAL SDL3 (counterpart of nvn/vulkan/shim_win.c, which
 // implements the declare-only SDL3 subset on Win32), plus the same LASRecomp app-layer stand-ins (settings, menu, input, texpatch).
 // Linux build only (mkninja_linux.py); nothing globs runtime/linux on Windows.
-#ifndef _WIN32
+// (SDL3 window / events on Linux and on Windows; the old Win32-only layer is nvn/vulkan/shim_win.c, not built)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <pthread.h>
@@ -171,4 +171,3 @@ uint32_t texpatch_generation(void) { return 0; }
 void texpatch_apply(int id, uint32_t lv, uint8_t *b, uint32_t w, uint32_t h, uint32_t row) { (void)id, (void)lv, (void)b, (void)w, (void)h, (void)row; }
 int texpatch_heart_kind(int id) { (void)id; return 0; }  // (was -1: truthy, so any texture with tp > 0 tinted its draw)
 void texpatch_heart_tint(int kind, float tint[8]) { (void)kind; for (int i = 0; i < 8; i++) tint[i] = 1.0f; }
-#endif

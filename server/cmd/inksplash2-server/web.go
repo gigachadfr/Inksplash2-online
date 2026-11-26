@@ -1,0 +1,339 @@
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Web side: Discord login (device flow for the launcher), token refresh, client config and BCAT content.
+//
+//	POST /api/device                -> {"code", "login_url"}      the launcher opens login_url in a browser
+//	GET  /login?device=CODE         -> Discord sign-in page
+//	GET  /auth/discord/callback     <- Discord (OAuth2 code)       binds the account to the device code
+//	GET  /api/device/CODE           -> {"status":"pending"} | {"status":"ok","credential":...}
+//	POST /api/token  {credential}   -> {"account_file":...}        short-lived game token (the runtime's account file)
+//	GET  /api/config                -> addresses the client needs (NAT check addresses)
+//	GET  /api/bcat                  -> {"files":{"vsdata/VSSetting_0.byaml":"<sha256>",...}}
+//	GET  /bcat/<dir>/<file>         -> file
+type Web struct {
+	store    *Store
+	baseURL  string // https://domain
+	clientID string
+	secret   string
+	natIP    string
+	natAlt   string
+	bcatDir  string
+	mu       sync.Mutex
+	devices  map[string]*device
+	devLogin bool // local tests: sign in with a typed name instead of Discord
+}
+
+type device struct {
+	created    time.Time
+	credential string
+	name       string
+}
+
+const credentialTTL = 180 * 24 * time.Hour
+const gameTokenTTL = 24 * time.Hour
+
+func newWeb(store *Store, natIP, natAlt string) *Web {
+	w := &Web{store: store, baseURL: strings.TrimRight(os.Getenv("INKSPLASH_BASE_URL"), "/"),
+		clientID: os.Getenv("DISCORD_CLIENT_ID"), secret: os.Getenv("DISCORD_CLIENT_SECRET"),
+		natIP: natIP, natAlt: natAlt, bcatDir: os.Getenv("INKSPLASH_BCAT_DIR"), devices: map[string]*device{}}
+	if w.clientID == "" || w.secret == "" || w.baseURL == "" {
+		log.Printf("[web] Discord login disabled (set INKSPLASH_BASE_URL, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET)")
+	}
+	return w
+}
+
+func (w *Web) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/device", w.newDevice)
+	mux.HandleFunc("GET /api/device/{code}", w.pollDevice)
+	mux.HandleFunc("GET /login", w.loginPage)
+	mux.HandleFunc("GET /auth/discord/start", w.discordStart)
+	mux.HandleFunc("GET /auth/discord/callback", w.discordCallback)
+	mux.HandleFunc("GET /auth/dev", w.devCallback)
+	mux.HandleFunc("POST /api/token", w.token)
+	mux.HandleFunc("GET /api/config", w.config)
+	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
+	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
+	mux.HandleFunc("GET /{$}", func(rw http.ResponseWriter, r *http.Request) {
+		page(rw, "Inksplash2", "<p>Serveur en ligne Inksplash2. Connecte-toi depuis le lanceur du jeu.</p>")
+	})
+}
+
+func randCode(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return strings.TrimRight(base64.RawURLEncoding.EncodeToString(b), "=")
+}
+
+func writeJSON(rw http.ResponseWriter, code int, v any) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(code)
+	json.NewEncoder(rw).Encode(v)
+}
+
+func page(rw http.ResponseWriter, title, body string) {
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(rw, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>%s</title>
+<style>body{font-family:system-ui,sans-serif;background:#1b1b2f;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+main{max-width:28rem;padding:2rem;background:#26264a;border-radius:1rem;text-align:center}h1{color:#c6f432;margin-top:0}
+a.btn{display:inline-block;margin-top:1rem;padding:.8rem 1.4rem;border-radius:.6rem;background:#5865f2;color:#fff;text-decoration:none;font-weight:600}</style>
+<main><h1>%s</h1>%s</main>`, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// ---- device flow
+func (w *Web) newDevice(rw http.ResponseWriter, r *http.Request) {
+	code := randCode(18)
+	w.mu.Lock()
+	for k, d := range w.devices {
+		if time.Since(d.created) > 15*time.Minute {
+			delete(w.devices, k)
+		}
+	}
+	if len(w.devices) > 10000 {
+		w.mu.Unlock()
+		writeJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
+		return
+	}
+	w.devices[code] = &device{created: time.Now()}
+	w.mu.Unlock()
+	writeJSON(rw, 200, map[string]string{"code": code, "login_url": w.baseURL + "/login?device=" + code})
+}
+
+func (w *Web) pollDevice(rw http.ResponseWriter, r *http.Request) {
+	w.mu.Lock()
+	d := w.devices[r.PathValue("code")]
+	if d != nil && d.credential != "" {
+		delete(w.devices, r.PathValue("code"))
+	}
+	w.mu.Unlock()
+	switch {
+	case d == nil:
+		writeJSON(rw, 404, map[string]string{"status": "expired"})
+	case d.credential == "":
+		writeJSON(rw, 200, map[string]string{"status": "pending"})
+	default:
+		writeJSON(rw, 200, map[string]string{"status": "ok", "credential": d.credential, "name": d.name})
+	}
+}
+
+func (w *Web) loginPage(rw http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("device")
+	w.mu.Lock()
+	d := w.devices[code]
+	w.mu.Unlock()
+	if d == nil {
+		page(rw, "Lien expiré", "<p>Ce lien de connexion n'est plus valable. Relance la connexion depuis le lanceur.</p>")
+		return
+	}
+	if w.devLogin {
+		page(rw, "Inksplash2 (test local)", `<form action="/auth/dev"><input type="hidden" name="device" value="`+html.EscapeString(code)+
+			`"><p>Nom de joueur (test) :</p><input name="name" maxlength="10" required> <button>OK</button></form>`)
+		return
+	}
+	if w.clientID == "" {
+		page(rw, "Connexion indisponible", "<p>La connexion Discord n'est pas configurée sur ce serveur.</p>")
+		return
+	}
+	page(rw, "Inksplash2", `<p>Connecte ton compte Discord pour jouer en ligne. Ton pseudo Discord sera ton nom en jeu.</p>
+<a class="btn" href="/auth/discord/start?device=`+url.QueryEscape(code)+`">Se connecter avec Discord</a>`)
+}
+
+// state = device code + MAC (the callback only binds a device the server handed out)
+func (w *Web) state(code string) string {
+	m := hmac.New(sha256.New, w.store.Derive("oauth-state"))
+	m.Write([]byte(code))
+	return code + "." + hex.EncodeToString(m.Sum(nil))[:24]
+}
+
+func (w *Web) discordStart(rw http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("device")
+	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {"identify"},
+		"redirect_uri": {w.baseURL + "/auth/discord/callback"}, "state": {w.state(code)}, "prompt": {"none"}}
+	http.Redirect(rw, r, "https://discord.com/oauth2/authorize?"+q.Encode(), http.StatusFound)
+}
+
+func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
+	st := r.URL.Query().Get("state")
+	code, _, _ := strings.Cut(st, ".")
+	if !hmac.Equal([]byte(st), []byte(w.state(code))) {
+		page(rw, "Erreur", "<p>Requête invalide.</p>")
+		return
+	}
+	w.mu.Lock()
+	d := w.devices[code]
+	w.mu.Unlock()
+	if d == nil {
+		page(rw, "Lien expiré", "<p>Relance la connexion depuis le lanceur.</p>")
+		return
+	}
+	if e := r.URL.Query().Get("error"); e != "" {
+		page(rw, "Connexion annulée", "<p>Tu peux relancer la connexion depuis le lanceur.</p>")
+		return
+	}
+	id, name, err := w.discordUser(r.URL.Query().Get("code"))
+	if err != nil {
+		log.Printf("[web] discord login failed: %v", err)
+		page(rw, "Erreur", "<p>La connexion avec Discord a échoué. Réessaie dans un instant.</p>")
+		return
+	}
+	acc, err := w.store.Ensure("discord:"+id, gameName(name))
+	if err != nil {
+		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		return
+	}
+	w.mu.Lock()
+	d.credential = w.store.IssueCredential(acc, credentialTTL)
+	d.name = acc.Name
+	w.mu.Unlock()
+	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
+	page(rw, "C'est bon !", "<p>Connecté en tant que <b>"+html.EscapeString(acc.Name)+"</b>. Tu peux fermer cette page et revenir au jeu.</p>")
+}
+
+func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
+	if !w.devLogin {
+		http.NotFound(rw, r)
+		return
+	}
+	code, name := r.URL.Query().Get("device"), gameName(r.URL.Query().Get("name"))
+	w.mu.Lock()
+	d := w.devices[code]
+	w.mu.Unlock()
+	if d == nil {
+		page(rw, "Lien expiré", "<p>Relance la connexion depuis le lanceur.</p>")
+		return
+	}
+	acc, err := w.store.Ensure("local:"+strings.ToLower(name), name)
+	if err != nil {
+		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		return
+	}
+	w.mu.Lock()
+	d.credential = w.store.IssueCredential(acc, credentialTTL)
+	d.name = acc.Name
+	w.mu.Unlock()
+	page(rw, "C'est bon !", "<p>Connecté en tant que <b>"+html.EscapeString(acc.Name)+"</b> (test local).</p>")
+}
+
+// Switch nicknames: at most 10 characters
+func gameName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		s = "Player"
+	}
+	for utf8.RuneCountInString(s) > 10 {
+		_, n := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-n]
+	}
+	return s
+}
+
+func (w *Web) discordUser(code string) (id, name string, err error) {
+	form := url.Values{"client_id": {w.clientID}, "client_secret": {w.secret}, "grant_type": {"authorization_code"},
+		"code": {code}, "redirect_uri": {w.baseURL + "/auth/discord/callback"}}
+	cl := &http.Client{Timeout: 15 * time.Second}
+	resp, err := cl.PostForm("https://discord.com/api/oauth2/token", form)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	var tok struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+	}
+	if b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16)); resp.StatusCode != 200 || json.Unmarshal(b, &tok) != nil || tok.AccessToken == "" {
+		return "", "", fmt.Errorf("token exchange: HTTP %d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest("GET", "https://discord.com/api/users/@me", nil)
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	resp2, err := cl.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp2.Body.Close()
+	var u struct {
+		ID         string `json:"id"`
+		Username   string `json:"username"`
+		GlobalName string `json:"global_name"`
+	}
+	if b, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<16)); resp2.StatusCode != 200 || json.Unmarshal(b, &u) != nil || u.ID == "" {
+		return "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
+	}
+	name = u.GlobalName
+	if name == "" {
+		name = u.Username
+	}
+	return u.ID, name, nil
+}
+
+// ---- game tokens
+func (w *Web) token(rw http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential string `json:"credential"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req) != nil {
+		writeJSON(rw, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	acc, err := w.store.CheckCredential(req.Credential)
+	if err != nil {
+		writeJSON(rw, 401, map[string]string{"error": "login again"})
+		return
+	}
+	writeJSON(rw, 200, map[string]string{"account_file": w.store.AccountFile(acc, gameTokenTTL), "name": acc.Name})
+}
+
+func (w *Web) config(rw http.ResponseWriter, r *http.Request) {
+	writeJSON(rw, 200, map[string]string{"nat_ip": w.natIP, "nat_alt_ip": w.natAlt})
+}
+
+// ---- BCAT content (schedules)
+func (w *Web) bcatManifest(rw http.ResponseWriter, r *http.Request) {
+	files := map[string]string{}
+	if w.bcatDir != "" {
+		filepath.WalkDir(w.bcatDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			rel, _ := filepath.Rel(w.bcatDir, p)
+			if strings.Count(rel, string(filepath.Separator)) != 1 {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err == nil {
+				s := sha256.Sum256(b)
+				files[filepath.ToSlash(rel)] = hex.EncodeToString(s[:])
+			}
+			return nil
+		})
+	}
+	writeJSON(rw, 200, map[string]any{"files": files})
+}
+
+func (w *Web) bcatFile(rw http.ResponseWriter, r *http.Request) {
+	dir, file := r.PathValue("dir"), r.PathValue("file")
+	if w.bcatDir == "" || strings.ContainsAny(dir+file, `/\`) || strings.HasPrefix(dir, ".") || strings.HasPrefix(file, ".") {
+		http.NotFound(rw, r)
+		return
+	}
+	http.ServeFile(rw, r, filepath.Join(w.bcatDir, dir, file))
+}

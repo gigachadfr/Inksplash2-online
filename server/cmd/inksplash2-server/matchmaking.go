@@ -1,0 +1,766 @@
+package main
+
+import (
+	"log"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"inksplash2/server/nex"
+	"inksplash2/server/prudp"
+)
+
+const (
+	protoNotification       = 14
+	protoMatchMaking        = 21
+	protoMatchMakingExt     = 50
+	protoMatchmakeExtension = 109
+
+	notifParticipant         = 3001
+	notifParticipationCancel = 3002
+	notifDisconnected        = 3007
+	notifEnded               = 3008
+	notifOwnerChanged        = 4000
+	notifUnregistered        = 109000
+	notifHostChanged         = 110000
+)
+
+// Session is a matchmake session (NEX 4.0 MatchmakeSession, Gathering).
+type Session struct {
+	ID                uint32
+	Owner, Host       uint64
+	MinP, MaxP        uint16
+	Policy, PolicyArg uint32
+	Flags, State      uint32
+	Description       string
+	GameMode          uint32
+	Attribs           []uint32
+	Open              bool
+	SystemType        uint32
+	AppBuffer         []byte
+	ProgressScore     uint8
+	SessionKey        []byte
+	Option0           uint32
+	ParamVer          uint8
+	Param             []byte // MatchmakeParam (raw)
+	Started           uint64
+	UserPassword      string
+	ReferGID          uint32
+	UserPwEnabled     bool
+	SystemPwEnabled   bool
+	SystemPassword    string
+	Codeword          string
+	Participants      []uint64
+	Created           time.Time
+}
+
+type matchmaker struct {
+	mu       sync.Mutex
+	next     uint32
+	sessions map[uint32]*Session
+}
+
+var notifCall atomic.Uint32
+
+func readSession(r *nex.Reader) *Session {
+	s := &Session{}
+	_, g := r.Struct()
+	s.ID, s.Owner, s.Host = g.U32(), g.PID(), g.PID()
+	s.MinP, s.MaxP = g.U16(), g.U16()
+	s.Policy, s.PolicyArg, s.Flags, s.State = g.U32(), g.U32(), g.U32(), g.U32()
+	s.Description = g.String()
+	_, m := r.Struct()
+	s.GameMode = m.U32()
+	s.Attribs = m.ListU32()
+	s.Open = m.Bool()
+	s.SystemType = m.U32()
+	s.AppBuffer = append([]byte(nil), m.Buffer()...)
+	m.U32() // participation count
+	s.ProgressScore = m.U8()
+	m.Buffer() // session key
+	s.Option0 = m.U32()
+	s.ParamVer, s.Param = m.RawStruct()
+	s.Param = append([]byte(nil), s.Param...)
+	s.Started = m.U64()
+	s.UserPassword = m.String()
+	s.ReferGID = m.U32()
+	s.UserPwEnabled, s.SystemPwEnabled = m.Bool(), m.Bool()
+	s.Codeword = m.String()
+	return s
+}
+
+func writeSession(w *nex.Writer, s *Session) {
+	w.Struct(0, func(g *nex.Writer) {
+		g.U32(s.ID)
+		g.PID(s.Owner)
+		g.PID(s.Host)
+		g.U16(s.MinP)
+		g.U16(s.MaxP)
+		g.U32(s.Policy)
+		g.U32(s.PolicyArg)
+		g.U32(s.Flags)
+		g.U32(s.State)
+		g.String(s.Description)
+	})
+	w.Struct(0, func(m *nex.Writer) {
+		m.U32(s.GameMode)
+		m.ListU32(s.Attribs)
+		m.Bool(s.Open)
+		m.U32(s.SystemType)
+		m.Buffer(s.AppBuffer)
+		m.U32(uint32(len(s.Participants)))
+		m.U8(s.ProgressScore)
+		m.Buffer(s.SessionKey)
+		m.U32(s.Option0)
+		if s.Param == nil {
+			m.RawStruct(0, []byte{0, 0, 0, 0})
+		} else {
+			m.RawStruct(s.ParamVer, s.Param)
+		}
+		m.U64(s.Started)
+		m.String(s.UserPassword)
+		m.U32(s.ReferGID)
+		m.Bool(s.UserPwEnabled)
+		m.Bool(s.SystemPwEnabled)
+		m.String(s.Codeword)
+	})
+}
+
+type criteria struct {
+	Attribs                                      []string
+	GameMode, MinP, MaxP, SystemType             string
+	VacantOnly, ExcludeLocked, ExcludeNonHostPID bool
+	Selection                                    uint32
+	VacantParticipants                           uint16
+	ExcludeUserPw, ExcludeSystemPw               bool
+	ReferGID                                     uint32
+	Codeword                                     string
+}
+
+func readCriteria(r *nex.Reader) criteria {
+	_, s := r.Struct()
+	c := criteria{Attribs: s.ListString(), GameMode: s.String(), MinP: s.String(), MaxP: s.String(), SystemType: s.String()}
+	c.VacantOnly, c.ExcludeLocked, c.ExcludeNonHostPID = s.Bool(), s.Bool(), s.Bool()
+	c.Selection, c.VacantParticipants = s.U32(), s.U16()
+	s.RawStruct() // MatchmakeParam
+	c.ExcludeUserPw, c.ExcludeSystemPw = s.Bool(), s.Bool()
+	c.ReferGID = s.U32()
+	c.Codeword = s.String()
+	s.RawStruct() // ResultRange
+	return c
+}
+
+// "" = any, "v" = exact, "a,b" = range
+func matchValue(spec string, v uint32) bool {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return true
+	}
+	if a, b, ok := strings.Cut(spec, ","); ok {
+		lo, e1 := strconv.ParseUint(strings.TrimSpace(a), 10, 32)
+		hi, e2 := strconv.ParseUint(strings.TrimSpace(b), 10, 32)
+		return e1 == nil && e2 == nil && uint64(v) >= lo && uint64(v) <= hi
+	}
+	x, err := strconv.ParseUint(spec, 10, 32)
+	return err == nil && uint64(v) == x
+}
+
+func (c criteria) matches(s *Session, count uint16) bool {
+	if !matchValue(c.GameMode, s.GameMode) || !matchValue(c.MinP, uint32(s.MinP)) || !matchValue(c.MaxP, uint32(s.MaxP)) ||
+		!matchValue(c.SystemType, s.SystemType) {
+		return false
+	}
+	for i, a := range c.Attribs {
+		if i >= len(s.Attribs) || !matchValue(a, s.Attribs[i]) {
+			if i < len(s.Attribs) || strings.TrimSpace(a) != "" {
+				return false
+			}
+		}
+	}
+	need := max(count, c.VacantParticipants)
+	if c.VacantOnly && len(s.Participants)+int(need) > int(s.MaxP) {
+		return false
+	}
+	if c.ExcludeLocked && !s.Open {
+		return false
+	}
+	if c.ExcludeUserPw && s.UserPwEnabled || c.ExcludeSystemPw && s.SystemPwEnabled {
+		return false
+	}
+	if c.Codeword != s.Codeword {
+		return false
+	}
+	return true
+}
+
+func (a *App) conn(pid uint64) *prudp.Conn {
+	a.online.mu.Lock()
+	defer a.online.mu.Unlock()
+	return a.online.conns[pid]
+}
+
+func (a *App) notify(to uint64, source uint64, typ uint32, p1, p2 uint64, str string, p3 uint64) {
+	c := a.conn(to)
+	if c == nil {
+		return
+	}
+	var w nex.Writer
+	w.Struct(0, func(s *nex.Writer) {
+		s.PID(source)
+		s.U32(typ)
+		s.U64(p1)
+		s.U64(p2)
+		s.String(str)
+		s.U64(p3)
+	})
+	log.Printf("[match] notify pid %d: type %d (source %d, %d, %d)", to, typ, source, p1, p2)
+	c.Send(nex.NewRequest(protoNotification, notifCall.Add(1), 1, w.B))
+}
+
+// join adds pid to s (lock held) and tells the owner.
+func (a *App) joinLocked(s *Session, pid uint64, msg string, count uint16) {
+	if !slices.Contains(s.Participants, pid) {
+		s.Participants = append(s.Participants, pid)
+	}
+	// the owner hears about every participation, its own included (the console client waits for it)
+	go a.notify(s.Owner, pid, notifParticipant, uint64(s.ID), pid, msg, uint64(count))
+	log.Printf("[match] pid %d joined session %d (%d/%d players, mode %d, attribs %v)", pid, s.ID, len(s.Participants), s.MaxP, s.GameMode, s.Attribs)
+}
+
+func (a *App) createLocked(src *Session, owner uint64) *Session {
+	a.mm.next++
+	s := *src
+	s.ID = a.mm.next
+	s.Owner, s.Host = owner, owner
+	s.SessionKey = nex.RandomBytes(32)
+	s.Participants = nil
+	s.Created = time.Now()
+	s.Started = nex.DateTime(s.Created) // (the console servers stamp the creation time)
+	a.mm.sessions[s.ID] = &s
+	log.Printf("[match] pid %d created session %d", owner, s.ID)
+	return &s
+}
+
+// removeLocked takes pid out of session s, with the owner rules, and returns notifications to send.
+func (a *App) removeLocked(s *Session, pid uint64, reason uint32, msg string) {
+	i := slices.Index(s.Participants, pid)
+	if i < 0 {
+		return
+	}
+	s.Participants = slices.Delete(s.Participants, i, i+1)
+	log.Printf("[match] pid %d left session %d (%d left)", pid, s.ID, len(s.Participants))
+	if len(s.Participants) == 0 {
+		delete(a.mm.sessions, s.ID)
+		log.Printf("[match] session %d closed", s.ID)
+		return
+	}
+	if s.Owner == pid {
+		if s.Flags&0x10 == 0 {
+			for _, p := range s.Participants {
+				go a.notify(p, pid, notifUnregistered, uint64(s.ID), 0, "", 0)
+			}
+			delete(a.mm.sessions, s.ID)
+			log.Printf("[match] session %d deleted (owner left)", s.ID)
+			return
+		}
+		s.Owner = s.Participants[0]
+		for _, p := range s.Participants {
+			go a.notify(p, pid, notifOwnerChanged, uint64(s.ID), s.Owner, "", 0)
+		}
+	} else {
+		go a.notify(s.Owner, pid, reason, uint64(s.ID), pid, msg, 0)
+	}
+	if s.Host == pid {
+		s.Host = s.Owner
+	}
+}
+
+func (a *App) leaveAllLocked(pid uint64, reason uint32) {
+	for _, s := range a.mm.sessions {
+		a.removeLocked(s, pid, reason, "")
+	}
+}
+
+func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg string, count uint16) *Session {
+	a.mm.mu.Lock()
+	defer a.mm.mu.Unlock()
+	// a player is in one matchmake session at a time
+	for _, s := range a.mm.sessions {
+		if slices.Contains(s.Participants, c.PID) {
+			a.removeLocked(s, c.PID, notifEnded, "")
+		}
+	}
+	var best *Session
+	for _, s := range a.mm.sessions {
+		for _, cr := range crit {
+			if cr.matches(s, count) && (best == nil || len(s.Participants) > len(best.Participants)) {
+				best = s
+			}
+		}
+	}
+	if best == nil {
+		best = a.createLocked(src, c.PID)
+	}
+	a.joinLocked(best, c.PID, msg, count)
+	return best
+}
+
+func (a *App) session(gid uint32) *Session {
+	a.mm.mu.Lock()
+	defer a.mm.mu.Unlock()
+	return a.mm.sessions[gid]
+}
+
+func (a *App) registerMatchmaking() {
+	a.mm.sessions = map[uint32]*Session{}
+	ok := nex.ResultSuccess
+	sessionNotFound := uint32(0x8006000E) // (RendezVous / MatchmakeSession: gathering not found)
+
+	a.handle(protoMatchmakeExtension, 40, "MatchmakeExtension.AutoMatchmakeWithParam_Postpone", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		_, p := r.Struct()
+		src := readSession(p)
+		p.ListPID() // additional participants
+		p.U32()     // gid for participation check
+		p.U32()     // option
+		msg := p.String()
+		count := p.U16()
+		n := int(p.U32())
+		var crit []criteria
+		for i := 0; i < n && p.Err() == nil; i++ {
+			crit = append(crit, readCriteria(p))
+		}
+		if p.Err() != nil {
+			log.Printf("[match] bad AutoMatchmakeParam: %v", p.Err())
+			return nex.CoreInvalidArgument
+		}
+		s := a.autoMatchmake(c, src, crit, msg, count)
+		a.mm.mu.Lock()
+		writeSession(w, s)
+		a.mm.mu.Unlock()
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 15, "MatchmakeExtension.AutoMatchmakeWithSearchCriteria_Postpone", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		n := int(r.U32())
+		var crit []criteria
+		for i := 0; i < n && r.Err() == nil; i++ {
+			crit = append(crit, readCriteria(r))
+		}
+		name, body := r.AnyData()
+		if name != "MatchmakeSession" {
+			return nex.CoreInvalidArgument
+		}
+		src := readSession(body)
+		msg := r.String()
+		s := a.autoMatchmake(c, src, crit, msg, 1)
+		a.mm.mu.Lock()
+		w.AnyData("MatchmakeSession", func(b *nex.Writer) { writeSession(b, s) })
+		a.mm.mu.Unlock()
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 38, "MatchmakeExtension.CreateMatchmakeSessionWithParam", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		_, p := r.Struct()
+		src := readSession(p)
+		p.ListPID()
+		p.U32()
+		p.U32()
+		msg := p.String()
+		count := p.U16()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		a.leaveAllLocked(c.PID, notifEnded)
+		s := a.createLocked(src, c.PID)
+		a.joinLocked(s, c.PID, msg, count)
+		writeSession(w, s)
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 6, "MatchmakeExtension.CreateMatchmakeSession", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		name, body := r.AnyData()
+		if name != "MatchmakeSession" {
+			return nex.CoreInvalidArgument
+		}
+		src := readSession(body)
+		msg := r.String()
+		count := r.U16()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.createLocked(src, c.PID)
+		a.joinLocked(s, c.PID, msg, count)
+		w.U32(s.ID)
+		w.Buffer(s.SessionKey)
+		return ok
+	})
+	join := func(c *prudp.Conn, gid uint32, msg string, count uint16) (*Session, uint32) {
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return nil, sessionNotFound
+		}
+		if len(s.Participants)+int(max(count, 1)) > int(s.MaxP) && !slices.Contains(s.Participants, c.PID) {
+			return nil, 0x8006000C // (session full)
+		}
+		a.joinLocked(s, c.PID, msg, count)
+		return s, ok
+	}
+	a.handle(protoMatchmakeExtension, 39, "MatchmakeExtension.JoinMatchmakeSessionWithParam", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		_, p := r.Struct()
+		gid := p.U32()
+		p.ListPID()
+		p.U32()
+		p.U32()
+		p.U8()
+		_ = p.String()
+		_ = p.String()
+		msg := p.String()
+		count := p.U16()
+		s, res := join(c, gid, msg, count)
+		if s != nil {
+			a.mm.mu.Lock()
+			writeSession(w, s)
+			a.mm.mu.Unlock()
+		}
+		return res
+	})
+	a.handle(protoMatchmakeExtension, 7, "MatchmakeExtension.JoinMatchmakeSession", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		msg := r.String()
+		s, res := join(c, gid, msg, 1)
+		if s != nil {
+			w.Buffer(s.SessionKey)
+		}
+		return res
+	})
+	a.handle(protoMatchmakeExtension, 30, "MatchmakeExtension.JoinMatchmakeSessionEx", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		msg := r.String()
+		r.Bool()
+		count := r.U16()
+		s, res := join(c, gid, msg, count)
+		if s != nil {
+			w.Buffer(s.SessionKey)
+		}
+		return res
+	})
+	setOpen := func(open bool) func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		return func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+			gid := r.U32()
+			a.mm.mu.Lock()
+			defer a.mm.mu.Unlock()
+			if s := a.mm.sessions[gid]; s != nil {
+				s.Open = open
+				log.Printf("[match] session %d participation open=%v", gid, open)
+				return ok
+			}
+			return sessionNotFound
+		}
+	}
+	a.handle(protoMatchmakeExtension, 1, "MatchmakeExtension.CloseParticipation", setOpen(false))
+	a.handle(protoMatchmakeExtension, 2, "MatchmakeExtension.OpenParticipation", setOpen(true))
+	a.handle(protoMatchmakeExtension, 12, "MatchmakeExtension.UpdateMatchmakeSessionAttribute", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		attr := r.ListU32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		if s := a.mm.sessions[gid]; s != nil {
+			s.Attribs = attr
+			return ok
+		}
+		return sessionNotFound
+	})
+	a.handle(protoMatchmakeExtension, 8, "MatchmakeExtension.ModifyCurrentGameAttribute", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid, idx, v := r.U32(), r.U32(), r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		if s := a.mm.sessions[gid]; s != nil {
+			if int(idx) < len(s.Attribs) {
+				s.Attribs[idx] = v
+			}
+			return ok
+		}
+		return sessionNotFound
+	})
+	a.handle(protoMatchmakeExtension, 11, "MatchmakeExtension.UpdateApplicationBuffer", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		b := r.Buffer()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		if s := a.mm.sessions[gid]; s != nil {
+			s.AppBuffer = append([]byte(nil), b...)
+			return ok
+		}
+		return sessionNotFound
+	})
+	a.handle(protoMatchmakeExtension, 34, "MatchmakeExtension.UpdateProgressScore", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid, score := r.U32(), r.U8()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		if s := a.mm.sessions[gid]; s != nil {
+			s.ProgressScore = score
+			return ok
+		}
+		return sessionNotFound
+	})
+	a.handle(protoMatchmakeExtension, 41, "MatchmakeExtension.FindMatchmakeSessionByGatheringIdDetail", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return sessionNotFound
+		}
+		writeSession(w, s)
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 48, "MatchmakeExtension.FindMatchmakeSessionByGatheringId", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		ids := r.ListU32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		var list []*Session
+		for _, id := range ids {
+			if s := a.mm.sessions[id]; s != nil {
+				list = append(list, s)
+			}
+		}
+		w.U32(uint32(len(list)))
+		for _, s := range list {
+			writeSession(w, s)
+		}
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 49, "MatchmakeExtension.FindMatchmakeSessionBySingleGatheringId", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return sessionNotFound
+		}
+		writeSession(w, s)
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 24, "MatchmakeExtension.GetMyBlockList", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		w.U32(0)
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 36, "MatchmakeExtension.GenerateMatchmakeSessionSystemPassword", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return sessionNotFound
+		}
+		s.SystemPassword = strconv.FormatUint(uint64(s.ID)*7919+uint64(time.Now().UnixNano()%100000), 36)
+		s.SystemPwEnabled = true
+		w.String(s.SystemPassword)
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 37, "MatchmakeExtension.ClearMatchmakeSessionSystemPassword", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		if s := a.mm.sessions[gid]; s != nil {
+			s.SystemPassword, s.SystemPwEnabled = "", false
+		}
+		return ok
+	})
+	a.handle(protoMatchmakeExtension, 31, "MatchmakeExtension.GetSimplePlayingSession", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		pids := r.ListPID()
+		r.Bool()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		var out nex.Writer
+		n := 0
+		for _, pid := range pids {
+			for _, s := range a.mm.sessions {
+				if slices.Contains(s.Participants, pid) {
+					out.Struct(0, func(x *nex.Writer) {
+						x.PID(pid)
+						x.U32(s.ID)
+						x.U32(s.GameMode)
+						at := uint32(0)
+						if len(s.Attribs) > 0 {
+							at = s.Attribs[0]
+						}
+						x.U32(at)
+					})
+					n++
+					break
+				}
+			}
+		}
+		w.U32(uint32(n))
+		w.Bytes(out.B)
+		return ok
+	})
+
+	// ---- MatchMaking (21) / MatchMakingExt (50)
+	a.handle(protoMatchMaking, 41, "MatchMaking.GetSessionURLs", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		s := a.session(gid)
+		if s == nil {
+			return sessionNotFound
+		}
+		a.online.mu.Lock()
+		urls := a.hostURLsLocked(s.Host)
+		a.online.mu.Unlock()
+		log.Printf("[match] session %d host %d urls %v", gid, s.Host, urls)
+		w.ListString(urls)
+		return ok
+	})
+	hostUpdate := func(c *prudp.Conn, gid uint32, migrate bool) uint32 {
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return sessionNotFound
+		}
+		s.Host = c.PID
+		if migrate && s.Owner != c.PID {
+			s.Owner = c.PID
+			for _, p := range s.Participants {
+				go a.notify(p, c.PID, notifOwnerChanged, uint64(gid), c.PID, "", 0)
+			}
+		}
+		for _, p := range s.Participants {
+			if p != c.PID {
+				go a.notify(p, c.PID, notifHostChanged, uint64(gid), 0, "", 0)
+			}
+		}
+		log.Printf("[match] session %d: new host %d", gid, c.PID)
+		return ok
+	}
+	a.handle(protoMatchMaking, 40, "MatchMaking.UpdateSessionHostV1", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		return hostUpdate(c, r.U32(), false)
+	})
+	a.handle(protoMatchMaking, 42, "MatchMaking.UpdateSessionHost", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		return hostUpdate(c, gid, r.Bool())
+	})
+	a.handle(protoMatchMaking, 44, "MatchMaking.MigrateGatheringOwnership", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		cands := r.ListPID()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return sessionNotFound
+		}
+		for _, p := range cands {
+			if p != s.Owner && slices.Contains(s.Participants, p) {
+				s.Owner = p
+				for _, q := range s.Participants {
+					go a.notify(q, c.PID, notifOwnerChanged, uint64(gid), p, "", 0)
+				}
+				break
+			}
+		}
+		return ok
+	})
+	unregister := func(c *prudp.Conn, gid uint32) bool {
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s == nil {
+			return false
+		}
+		if s.Owner != c.PID {
+			a.removeLocked(s, c.PID, notifEnded, "")
+			return true
+		}
+		for _, p := range s.Participants {
+			if p != c.PID {
+				go a.notify(p, c.PID, notifUnregistered, uint64(gid), 0, "", 0)
+			}
+		}
+		delete(a.mm.sessions, gid)
+		log.Printf("[match] session %d unregistered by its owner %d", gid, c.PID)
+		return true
+	}
+	a.handle(protoMatchMaking, 2, "MatchMaking.UnregisterGathering", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		w.Bool(unregister(c, r.U32()))
+		return ok
+	})
+	a.handle(protoMatchMaking, 3, "MatchMaking.UnregisterGatherings", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		res := true
+		for _, gid := range r.ListU32() {
+			res = unregister(c, gid) && res
+		}
+		w.Bool(res)
+		return ok
+	})
+	a.handle(protoMatchMaking, 13, "MatchMaking.GetParticipants", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		s := a.session(r.U32())
+		if s == nil {
+			return sessionNotFound
+		}
+		a.mm.mu.Lock()
+		w.ListPID(s.Participants)
+		a.mm.mu.Unlock()
+		return ok
+	})
+	a.handle(protoMatchMaking, 29, "MatchMaking.GetState", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		s := a.session(r.U32())
+		w.Bool(s != nil)
+		if s != nil {
+			w.U32(s.State)
+		} else {
+			w.U32(0)
+		}
+		return ok
+	})
+	a.handle(protoMatchMaking, 30, "MatchMaking.SetState", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid, st := r.U32(), r.U32()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		w.Bool(s != nil)
+		if s != nil {
+			s.State = st
+		}
+		return ok
+	})
+	a.handle(protoMatchMaking, 39, "MatchMaking.RegisterLocalURLs", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		urls := r.ListString()
+		log.Printf("[match] pid %d local urls for session %d: %v", c.PID, gid, urls)
+		return ok
+	})
+	a.handle(protoMatchMakingExt, 1, "MatchMakingExt.EndParticipation", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		gid := r.U32()
+		msg := r.String()
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[gid]
+		if s != nil {
+			a.removeLocked(s, c.PID, notifEnded, msg)
+		}
+		w.Bool(s != nil)
+		return ok
+	})
+	a.handle(protoMatchMakingExt, 2, "MatchMakingExt.GetParticipants", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		s := a.session(r.U32())
+		r.Bool()
+		if s == nil {
+			return sessionNotFound
+		}
+		a.mm.mu.Lock()
+		w.ListPID(s.Participants)
+		a.mm.mu.Unlock()
+		return ok
+	})
+}
+
+// the host's station URLs: the public one first (as seen by the server), then its local ones
+func (a *App) hostURLsLocked(pid uint64) []string {
+	c := a.online.conns[pid]
+	local := a.online.urls[pid]
+	var out []string
+	if c != nil && len(local) > 0 {
+		out = append(out, publicURL(c, local[0]))
+	}
+	return append(out, local...)
+}

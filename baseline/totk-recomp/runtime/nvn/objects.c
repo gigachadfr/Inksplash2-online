@@ -790,10 +790,27 @@ NVN(nvnSamplerBuilderGetMaxAnisotropy) { RETF(SD->max_aniso); }
 NVN(nvnSamplerBuilderGetReductionFilter) { RET(SD->reduction); }
 NVN(nvnSamplerBuilderGetLodSnap) { RETF(0); }
 
+// The sampler's state also lives in the guest object itself (+8, the bytes after the host pointer; NVNsampler is 0x60
+// bytes): agl::driver::NVNMgr::registerSampler (main 0xec5b3c) dedups samplers by a CRC16 of bytes +8..+0x60 and
+// nvnSamplerCompare against copies it keeps of the guest objects. With only a host pointer there, every sampler had the
+// same CRC and a compare of a kept copy could match a new sampler whose desc reused a freed one's address: Splatoon 2's
+// effect sampler table lost its mirror/mirror entry (id 258 = an unrelated clamp/black sampler) -> glows drawn from a
+// quarter texture through a mirrored sampler became rectangles (ink tank light, most lights in town).
+#define SMP_STATE_BYTES offsetof(NvnSamplerDesc, backend)
+_Static_assert(8 + sizeof(NvnSamplerDesc) - sizeof(void *) <= 0x60, "sampler state must fit the guest NVNsampler");
+static NvnSamplerDesc smp_guest_desc(uint64_t guest) {
+    NvnSamplerDesc d;
+    memset(&d, 0, sizeof d);
+    memcpy(&d, (const void *)(uintptr_t)(guest + 8), SMP_STATE_BYTES);
+    return d;
+}
 NVN(nvnSamplerInitialize) {
     NvnSamplerDesc *d = malloc(sizeof *d);
     *d = sb_desc(A(1));
+    d->backend = NULL;
     SET_HOST(A(0), d);
+    memset((void *)(uintptr_t)(A(0) + 8), 0, 0x60 - 8);
+    memcpy((void *)(uintptr_t)(A(0) + 8), d, SMP_STATE_BYTES);
     RET(1);
 }
 NVN(nvnSamplerFinalize) { void *p = HOST(NvnSamplerDesc, A(0)); SET_HOST(A(0), 0); if (p) backend_async_call(free, p); }
@@ -809,7 +826,7 @@ NVN(nvnSamplerGetBorderColori) { memcpy(AP(1), SMP->border, 16); }
 NVN(nvnSamplerGetBorderColorui) { memcpy(AP(1), SMP->border, 16); }
 NVN(nvnSamplerGetMaxAnisotropy) { RETF(SMP->max_aniso); }
 NVN(nvnSamplerGetReductionFilter) { RET(SMP->reduction); }
-NVN(nvnSamplerCompare) { RET(memcmp(HOST(NvnSamplerDesc, A(0)), HOST(NvnSamplerDesc, A(1)), sizeof(NvnSamplerDesc)) == 0); }
+NVN(nvnSamplerCompare) { RET(memcmp((const void *)(uintptr_t)(A(0) + 8), (const void *)(uintptr_t)(A(1) + 8), SMP_STATE_BYTES) == 0); }
 NVN(nvnSamplerGetDebugID) { RET(A(0)); }
 
 // ================================================================== descriptor pools
@@ -871,11 +888,21 @@ NVN(nvnSamplerPoolSetDebugLabel) { (void)c; }
 NVN(nvnSamplerPoolGetMemoryPool) { RET(G(uint64_t, A(0), 8)); }
 NVN(nvnSamplerPoolGetMemoryOffset) { RET(G(uint64_t, A(0), 16)); }
 NVN(nvnSamplerPoolGetSize) { RET(G(uint32_t, A(0), 24)); }
+static void smpreg_log(int id, const NvnSamplerDesc *d, uint64_t lr, uint64_t pool, const char *how) {
+    static int lo = -2, hi;   // LARECOMP_LOG_SMPREG=<lo>-<hi>: sampler pool registrations of those ids
+    if (lo == -2) { const char *e = getenv("LARECOMP_LOG_SMPREG"); lo = -1; if (e) { lo = atoi(e); const char *m = strchr(e, '-'); hi = m ? atoi(m + 1) : lo; } }
+    if (lo < 0 || id < lo || id > hi) return;
+    LOG("[smpreg] %s pool %llx id %d: wrap %u/%u/%u min %u mag %u border %g %g %g %g lr=%llx\n", how, (unsigned long long)pool, id, d->wrap[0], d->wrap[1], d->wrap[2],
+        d->min_filter, d->mag_filter, d->border[0], d->border[1], d->border[2], d->border[3], (unsigned long long)lr);
+}
 NVN(nvnSamplerPoolRegisterSampler) {
     NvnDescPool *d = HOST(NvnDescPool, A(0));
     int id = (int)A(1);
-    if (id >= 0 && id < d->count && memcmp(&((NvnSamplerDesc *)d->entries)[id], HOST(NvnSamplerDesc, A(2)), sizeof(NvnSamplerDesc))) {
-        ((NvnSamplerDesc *)d->entries)[id] = *HOST(NvnSamplerDesc, A(2));
+    if (!A(2)) return;
+    NvnSamplerDesc nd = smp_guest_desc(A(2));   // (the state in the guest object: see nvnSamplerInitialize)
+    smpreg_log(id, &nd, c->x[30], A(0), "sampler");
+    if (id >= 0 && id < d->count && memcmp(&((NvnSamplerDesc *)d->entries)[id], &nd, SMP_STATE_BYTES)) {
+        ((NvnSamplerDesc *)d->entries)[id] = nd;
         __atomic_add_fetch(&g_pool_gen, 1, __ATOMIC_RELAXED);
     }
 }
@@ -884,7 +911,8 @@ NVN(nvnSamplerPoolRegisterSamplerBuilder) {
     int id = (int)A(1);
     if (id >= 0 && id < d->count) {
         NvnSamplerDesc nd = sb_desc(A(2));
-        if (memcmp(&((NvnSamplerDesc *)d->entries)[id], &nd, sizeof nd)) {
+        smpreg_log(id, &nd, c->x[30], A(0), "builder");
+        if (memcmp(&((NvnSamplerDesc *)d->entries)[id], &nd, SMP_STATE_BYTES)) {
             ((NvnSamplerDesc *)d->entries)[id] = nd;
             __atomic_add_fetch(&g_pool_gen, 1, __ATOMIC_RELAXED);
         }
@@ -1045,7 +1073,10 @@ NVN(nvnBlendStateGetAdvancedNormalizedDst) { RET(1); }
 NVN(nvnChannelMaskStateSetDefaults) { G(uint32_t, A(0), 0) = 0xFFFFFFFF; }
 NVN(nvnChannelMaskStateSetChannelMask) {
     int t = (int)A(1);
-    uint32_t m = (A(2) ? 1 : 0) | (A(3) ? 2 : 0) | (A(4) ? 4 : 0) | (A(5) ? 8 : 0);
+    // NVNboolean is a byte: only the low 8 bits of each argument count. sead::GraphicsContext::apply passes its packed
+    // r,g,b,a word as r (w2 = 0x00000100 for "green only"): the whole register made r true -> mask 3 instead of 2, so
+    // Splatoon 2's per-channel VSM blur wrote the G result into R too (moments R == G: characters ignored building shadows)
+    uint32_t m = ((A(2) & 0xFF) ? 1 : 0) | ((A(3) & 0xFF) ? 2 : 0) | ((A(4) & 0xFF) ? 4 : 0) | ((A(5) & 0xFF) ? 8 : 0);
     G(uint32_t, A(0), 0) = (G(uint32_t, A(0), 0) & ~(0xFu << (t * 4))) | (m << (t * 4));
 }
 NVN(nvnChannelMaskStateGetChannelMask) {

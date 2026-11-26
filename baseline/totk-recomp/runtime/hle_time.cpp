@@ -102,3 +102,41 @@ HLE_AS(time_UserClockDiffByUser, "_ZN2nn4time48CalculateStandardUserSystemClockD
     const ClockSnapshot *a = (const ClockSnapshot*)c->x[0], *b = (const ClockSnapshot*)c->x[1];
     c->x[0] = (u64)((b->user_context.offset - a->user_context.offset) * 1000000000LL);
 }
+
+// ---- Splatoon 2 (online clock / time zones)
+HLE_AS(time_SteadyGetCurrentTimePoint, "_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE") {
+    *(SteadyClockTimePoint*)c->x[0] = steady_now(); c->x[0] = 0;
+}
+HLE_AS(time_GetSpanBetween, "_ZN2nn4time14GetSpanBetweenEPlRKNS0_20SteadyClockTimePointES4_") {
+    const SteadyClockTimePoint *a = (const SteadyClockTimePoint*)c->x[1], *b = (const SteadyClockTimePoint*)c->x[2];
+    *(s64*)c->x[0] = b->time_point - a->time_point; c->x[0] = 0;
+}
+// LocationName = char[0x24]; the host time zone is the device's
+HLE_AS(time_GetDeviceLocationName, "_ZN2nn4time21GetDeviceLocationNameEPNS0_12LocationNameE") {
+    memset((void*)c->x[0], 0, 0x24); strcpy((char*)c->x[0], "Local"); c->x[0] = 0;
+}
+// TimeZoneRule (0x4000 bytes): we keep the location name in it; "UTC"/"Etc/*" convert in UTC, anything else in the
+// host time zone
+HLE_AS(time_LoadTimeZoneRule, "_ZN2nn4time16LoadTimeZoneRuleEPNS0_12TimeZoneRuleERKNS0_12LocationNameE") {
+    char* r = (char*)c->x[0]; memset(r, 0, 0x40); strncpy(r, (const char*)c->x[1], 0x23); c->x[0] = 0;
+}
+HLE_AS(time_ToCalendarTimeRule, "_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeERKNS0_12TimeZoneRuleE") {
+    const char* r = (const char*)c->x[3];
+    bool utc = r && (!strcmp(r, "UTC") || !strncmp(r, "Etc/", 4));
+    to_calendar(*(s64*)c->x[2], utc, (CalendarTime*)c->x[0], (CalendarAdditionalInfo*)c->x[1]); c->x[0] = 0;
+}
+// AsyncEnsureNetworkClockAvailabilityTask: the network clock is the host clock -> available at once. The finish
+// event is a (signalled, manual-clear) system event we own.
+void hle_sysevent_init(u64 ev, bool autoclear);
+void hle_sysevent_signal(u64 ev);
+static u64 done_event() {
+    static u8 ev[0x40]; static bool init;
+    if (!init) { init = true; hle_sysevent_init((u64)ev, false); hle_sysevent_signal((u64)ev); }
+    return (u64)ev;
+}
+HLE_AS(time_NetClockTaskCtor, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTaskC1Ev") { }
+HLE_AS(time_NetClockTaskInit, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask10InitializeENS_2os14EventClearModeE") { c->x[0] = 0; }
+HLE_AS(time_NetClockTaskStart, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9StartTaskEv") { c->x[0] = 0; }
+HLE_AS(time_NetClockTaskEvent, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask14GetFinishEventEv") { c->x[0] = done_event(); }
+HLE_AS(time_NetClockTaskResult, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9GetResultEv") { c->x[0] = 0; }
+HLE_AS(time_NetClockTaskCancel, "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask6CancelEv") { }

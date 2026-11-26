@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Extraction tool for the Inksplash2 installer. LibHac (BSD-3-Clause, the Ryujinx fork published as Ryujinx.LibHac):
+       pass -p:LibHacDll=<path to LibHac.dll> (lib/net8.0 of the Ryujinx.LibHac NuGet package). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>inksplash2-extract</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="LibHac"><HintPath>$(LibHacDll)</HintPath></Reference>
+  </ItemGroup>
+</Project>

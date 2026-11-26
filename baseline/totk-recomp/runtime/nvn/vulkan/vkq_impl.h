@@ -11,7 +11,7 @@ enum {
     QOP_WRAP, QOP_BEGIN, QOP_END, QOP_DRAW, QOP_DRAWIDX, QOP_DISPATCH, QOP_PIPE, QOP_SETS, QOP_PUSH, QOP_VBUF, QOP_IBUF,
     QOP_VIEWPORT, QOP_SCISSOR, QOP_BLENDC, QOP_DBIAS, QOP_DBIAS_EN, QOP_DTEST, QOP_DWRITE, QOP_DCMP, QOP_STEST, QOP_SOP, QOP_SCMASK,
     QOP_SWMASK, QOP_SREF, QOP_CULL, QOP_FRONT, QOP_TOPO, QOP_RESTART, QOP_BEGINR, QOP_ENDR, QOP_BARRIER, QOP_CPBUF, QOP_CPIMG,
-    QOP_CPB2I, QOP_CPI2B, QOP_BLIT, QOP_RESOLVE, QOP_CLRCOL, QOP_CLRDS, QOP_CLRATT, QOP_QRESET, QOP_TS, QOP_FBL
+    QOP_CPB2I, QOP_CPI2B, QOP_BLIT, QOP_RESOLVE, QOP_CLRCOL, QOP_CLRDS, QOP_CLRATT, QOP_QRESET, QOP_TS, QOP_FBL, QOP_QBEGIN, QOP_QEND
 };
 typedef struct { uint32_t op, size; VkCommandBuffer cb; } QHdr;   // size: whole record, header included
 static uint8_t *q_buf;
@@ -342,6 +342,14 @@ void q_vkCmdWriteTimestamp2(VkCommandBuffer cb, VkPipelineStageFlags2 st, VkQuer
     if (!vkq_enabled()) { (vkCmdWriteTimestamp2)(cb, st, p, q); return; }
     QREC(QOP_TS, cb, QQuery); a->p = p; a->a = q; a->st = st; q_commit();
 }
+void q_vkCmdBeginQuery(VkCommandBuffer cb, VkQueryPool p, uint32_t q, VkQueryControlFlags fl) {
+    if (!vkq_enabled()) { (vkCmdBeginQuery)(cb, p, q, fl); return; }
+    QREC(QOP_QBEGIN, cb, QQuery); a->p = p; a->a = q; a->b = fl; q_commit();
+}
+void q_vkCmdEndQuery(VkCommandBuffer cb, VkQueryPool p, uint32_t q) {
+    if (!vkq_enabled()) { (vkCmdEndQuery)(cb, p, q); return; }
+    QREC(QOP_QEND, cb, QQuery); a->p = p; a->a = q; q_commit();
+}
 
 // ---- record thread
 static void q_exec(const QHdr *h) {
@@ -401,6 +409,8 @@ static void q_exec(const QHdr *h) {
     case QOP_CLRATT: { const QClrAtt *a = p; (vkCmdClearAttachments)(cb, a->n, a->at, a->nr, a->r); break; }
     case QOP_QRESET: { const QQuery *a = p; (vkCmdResetQueryPool)(cb, a->p, a->a, a->b); break; }
     case QOP_TS: { const QQuery *a = p; (vkCmdWriteTimestamp2)(cb, a->st, a->p, a->a); break; }
+    case QOP_QBEGIN: { const QQuery *a = p; (vkCmdBeginQuery)(cb, a->p, a->a, a->b); break; }
+    case QOP_QEND: { const QQuery *a = p; (vkCmdEndQuery)(cb, a->p, a->a); break; }
     case QOP_FBL: { const QFbl *a = p; a->fn(cb, a->m); break; }
     default: FATAL("[vkq] bad record op %u\n", h->op);
     }

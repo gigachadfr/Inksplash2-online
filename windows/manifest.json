@@ -1,0 +1,38 @@
+{
+  "comment": "Downloads of the Windows installer (sha256-checked). release_base: the GitHub release holding the prebuilt parts that contain no game code (Windows libraries, extraction and login tools).",
+  "server": "",
+  "main_build_ids": [
+    "592c7051a4e620563d0296096d8f0ac500000000000000000000000000000000"
+  ],
+  "release_base": "https://github.com/gigachadfr/Inksplash2/releases/download/win-v1",
+  "files": {
+    "python": {
+      "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+      "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+    },
+    "capstone": {
+      "url": "https://files.pythonhosted.org/packages/50/e6/6f06fdb6a9ed32b2f7cd9c036b92d5324112c3ef7080f2c71efc367d40dd/capstone-5.0.9-py3-none-win_amd64.whl",
+      "sha256": "732cedbbb56d42e723f14d7af6387f1454194a820b4b96b56d1e53f865ef85d0"
+    },
+    "llvm": {
+      "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-x86_64.zip",
+      "sha256": "552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f"
+    },
+    "ninja": {
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+      "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
+    },
+    "windeps": {
+      "release": "inksplash2-windeps.zip",
+      "sha256": ""
+    },
+    "extract": {
+      "release": "inksplash2-extract.exe",
+      "sha256": ""
+    },
+    "login": {
+      "release": "inksplash2-login.exe",
+      "sha256": ""
+    }
+  }
+}

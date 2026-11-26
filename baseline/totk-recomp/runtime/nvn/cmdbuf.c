@@ -245,7 +245,23 @@ NVN(nvnCommandBufferBindProgram) {
     r->x[0] = (uint64_t)(uintptr_t)HOST(NvnProgram, s.x[1]);  // host program
 }
 NVN(nvnCommandBufferBindBlendState) { record_copy(c, CMD_BIND_BLEND, 1, 8); }
-NVN(nvnCommandBufferBindChannelMaskState) { record_copy(c, CMD_BIND_CHANNEL_MASK, 1, 4); }
+NVN(nvnCommandBufferBindChannelMaskState) {
+    // LARECOMP_LOG_CHMASK=1: each distinct (caller, mask) pair once (who binds an all-off mask?)
+    static int on = -1;
+    if (on < 0) on = getenv("LARECOMP_LOG_CHMASK") != NULL;
+    if (on && A(1)) {
+        static uint64_t seen[256][2];
+        static int n;
+        uint32_t m = G(uint32_t, A(1), 0);
+        bool found = false;
+        for (int i = 0; i < n; i++) if (seen[i][0] == c->x[30] && seen[i][1] == m) found = true;
+        if (!found && n < 256) {
+            seen[n][0] = c->x[30]; seen[n][1] = m; n++;
+            LOG("[chmask] bind %08x state %llx lr %llx\n", m, (unsigned long long)A(1), (unsigned long long)c->x[30]);
+        }
+    }
+    record_copy(c, CMD_BIND_CHANNEL_MASK, 1, 4);
+}
 NVN(nvnCommandBufferBindColorState) { record_copy(c, CMD_BIND_COLOR, 1, 4); }
 NVN(nvnCommandBufferBindDepthStencilState) { record_copy(c, CMD_BIND_DEPTH_STENCIL, 1, 8); }
 NVN(nvnCommandBufferBindMultisampleState) { record_copy(c, CMD_BIND_MULTISAMPLE, 1, 0x18); }
@@ -580,7 +596,7 @@ PLAIN(nvnCommandBufferSignalEvent, CMD_SIGNAL_EVENT)
 PLAIN(nvnCommandBufferWaitEvent, CMD_WAIT_EVENT)
 PLAIN(nvnCommandBufferReportCounter, CMD_REPORT_COUNTER)
 STUB(nvnCommandBufferReportValue)
-STUB(nvnCommandBufferResetCounter)
+PLAIN(nvnCommandBufferResetCounter, CMD_RESET_COUNTER)
 NVN(nvnCommandBufferCallCommands) { record_copy(c, CMD_CALL, 2, (uint32_t)A(1) * 8); }
 NVN(nvnCommandBufferCopyCommands) { record_copy(c, CMD_CALL, 2, (uint32_t)A(1) * 8); }
 NVN(nvnCommandBufferInsertDebugMarker) { (void)c; }

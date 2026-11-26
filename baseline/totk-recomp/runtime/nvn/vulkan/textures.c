@@ -1055,9 +1055,13 @@ bool tex_watched(uint64_t addr) {
 static void tex_watch_note(NvnTexture *t, TexBackend *b, const char *what) {
     static int nlog;
     if (nlog++ >= 3000) return;   // (was 200: a watch by format (many tiles) used it up at load)
-    LOG("[texw] %s addr %llx %ux%ux%u f%#x layers %u frame %llu owned %d uploaded %d\n", what, (unsigned long long)t->addr,
+    uint64_t total = t->addr && t->layout.fmt && t->layout.fmt->bpb ? tegra_total_size(&t->layout) : 0, nz = 0;
+    if (total > (64u << 20)) total = 64u << 20;
+    const uint8_t *gm = (const uint8_t *)(uintptr_t)t->addr;
+    for (uint64_t i = 0; i < total; i++) nz += gm[i] != 0;
+    LOG("[texw] %s addr %llx %ux%ux%u f%#x layers %u frame %llu owned %d uploaded %d | guest %llu/%llu bytes nonzero\n", what, (unsigned long long)t->addr,
         t->width, t->height, t->depth, t->format, b ? b->layers : 0, (unsigned long long)vk_frame_counter(), b ? b->gpu_owned : -1,
-        b ? b->uploaded : -1);
+        b ? b->uploaded : -1, (unsigned long long)nz, (unsigned long long)total);
 }
 
 // LARECOMP_LOG_RT_FIRST=1: the first GPU write (render / copy target) to each (storage, format, size, levels), with the
@@ -1115,7 +1119,12 @@ static void wb_note_render(NvnTexture *t, TexBackend *b) {
     if (!wb_on() || !b || b->wb_state == 3) return;
     uint64_t f1 = vk_frame_counter() + 1;
     if (b->wb_state == 1) return;                                        // queued already in this execute
-    if (b->wb_state == 2 && b->wb_frame != f1) { b->wb_state = 3; return; }  // rendered again in a later frame
+    // Rendered again in a later frame: TotK's per-frame targets are never read by the CPU, so stop. Splatoon 2 re-renders
+    // targets the CPU DOES read every frame (ink paint textures, Game::PixelMonitor results for "is there ink here"), so
+    // LARECOMP_VK_WB_ALWAYS=1 keeps writing such a target back each time it is rendered.
+    static int always = -1;
+    if (always < 0) { const char *e = getenv("LARECOMP_VK_WB_ALWAYS"); always = e && *e == '1'; }
+    if (b->wb_state == 2 && b->wb_frame != f1 && !always) { b->wb_state = 3; return; }
     if (!wb_candidate(t, b)) { b->wb_state = 3; return; }
     if (g_wb_npending == (int)(sizeof g_wb_pending / sizeof *g_wb_pending)) return;   // (full: not mid-pass; a later render queues it)
     b->wb_state = 1;
@@ -1173,6 +1182,18 @@ void vk_writeback_flush(void) {
             o += ((uint64_t)row * l.hb * l.d + 15) & ~15ull;
         }
         b->wb_state = 2;
+        if (tex_watched(t->addr) && fi->bpb == 16 && linear) {   // (RGBA32F readbacks: a few texels)
+            const float *g = (const float *)(uintptr_t)t->addr;
+            uint32_t sw = t->stride / 16;
+            for (uint32_t ty = 0; ty < t->height && ty < 16; ty++)
+                for (uint32_t tx = 0; tx < t->width && tx < 16; tx++) {
+                    const float *q = g + (ty * sw + tx) * 4;
+                    if (q[0] || q[1] || q[2] || q[3]) LOG("[wb]   %llx nonzero texel (%u,%u): %g %g %g %g\n", (unsigned long long)t->addr, tx, ty, q[0], q[1], q[2], q[3]);
+                }
+            LOG("[wb]   %llx texel(0,0) %g %g %g %g  (4,4) %g %g %g %g  (7,7) %g %g %g %g\n", (unsigned long long)t->addr, g[0], g[1], g[2], g[3],
+                g[(4 * sw + 4) * 4], g[(4 * sw + 4) * 4 + 1], g[(4 * sw + 4) * 4 + 2], g[(4 * sw + 4) * 4 + 3],
+                g[(7 * sw + 7) * 4], g[(7 * sw + 7) * 4 + 1], g[(7 * sw + 7) * 4 + 2], g[(7 * sw + 7) * 4 + 3]);
+        }
         g_wb_bytes += o - off[i];
         if (tex_watched(t->addr) || g_wb_n < 4 || !(g_wb_flushes % 64))
             LOG("[wb] %p addr %llx %ux%u f%#x flags %#x lv %u: %llu bytes written back (frame %llu)\n", (void *)t, (unsigned long long)t->addr,
@@ -1194,8 +1215,10 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
         static int nseen;
         bool first = !for_render;
         for (int i = 0; first && i < nseen; i++) if (seen[i] == t) first = false;
+        if (!for_render && vk_frame_counter() % 600 == 0) first = true;   // (and every 600 frames: guest memory changes)
         if (first && nseen < 4096) seen[nseen++] = t;
         if (for_render || first) tex_watch_note(t, tex_backend(t), for_render ? "render" : "sample");
+        if (for_render) LOG("[texw]   (caller %p)\n", __builtin_return_address(0));
     }
     if (!for_render) {   // sampled / copy source: another object's rendering at the same storage wins
         NvnTexture *w = alias_writer(t);
@@ -1365,6 +1388,12 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
     VkComponentMapping sw = IDENTITY;
     if (!(b->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) && b->samples == 1) {
         const uint8_t *s = v && (v->setmask & 8) ? v->swizzle : t->swizzle;
+        if (tex_watched(t->addr)) {
+            static int nsw;
+            if (nsw++ < 40) LOG("[texw] swizzle %llx f%#x: tex %u %u %u %u view %d (setmask %#x) %u %u %u %u\n", (unsigned long long)t->addr, t->format,
+                                t->swizzle[0], t->swizzle[1], t->swizzle[2], t->swizzle[3], v != NULL, v ? v->setmask : 0,
+                                v ? v->swizzle[0] : 0, v ? v->swizzle[1] : 0, v ? v->swizzle[2] : 0, v ? v->swizzle[3] : 0);
+        }
         uint8_t c[4];
         for (int i = 0; i < 4; i++) c[i] = s[i] <= 5 ? s[i] : (uint8_t)(2 + i);
         if (c[0] || c[1] || c[2] || c[3]) {  // never set: identity
@@ -1390,6 +1419,13 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
         return vk_image_view(b, want, fmt, lv0, nlv, ly0, have == VK_IMAGE_VIEW_TYPE_CUBE ? nly : 1, sw, aspect);
     if (want == VK_IMAGE_VIEW_TYPE_CUBE && have == VK_IMAGE_VIEW_TYPE_2D_ARRAY && b->layers >= 6 && b->width == b->height)
         return vk_image_view(b, want, fmt, lv0, nlv, ly0 + 6 <= b->layers ? ly0 : 0, 6, sw, aspect);
+    // A single cube bound where the shader declares a samplerCubeArray (Splatoon 2's environment / ambient cubes, 256x256x6
+    // RGBA16F): a cube-array view of its 6 faces instead of the black dummy (everything in shadow, and the eyes, went black)
+    if (want == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY && (have == VK_IMAGE_VIEW_TYPE_CUBE || have == VK_IMAGE_VIEW_TYPE_2D_ARRAY) &&
+        b->layers >= 6 && b->width == b->height && (b->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT))
+        return vk_image_view(b, want, fmt, lv0, nlv, ly0, ((ly0 + nly <= b->layers ? nly : b->layers - ly0) / 6) * 6 ? ((ly0 + nly <= b->layers ? nly : b->layers - ly0) / 6) * 6 : 6, sw, aspect);
+    if (want == VK_IMAGE_VIEW_TYPE_CUBE && have == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY && ly0 + 6 <= b->layers)
+        return vk_image_view(b, want, fmt, lv0, nlv, ly0, 6, sw, aspect);
     if (want == VK_IMAGE_VIEW_TYPE_1D_ARRAY && have == VK_IMAGE_VIEW_TYPE_1D)
         return vk_image_view(b, want, fmt, lv0, nlv, 0, 1, sw, aspect);
     static int nlog;

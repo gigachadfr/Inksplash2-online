@@ -693,6 +693,7 @@ class Emitter:
     def i_smaddl(self, a, ops): return W(ops[0], f'{R(ops[3])} + (u64)((s64)(s32){R(ops[1])} * (s64)(s32){R(ops[2])})')
     def i_smsubl(self, a, ops): return W(ops[0], f'{R(ops[3])} - (u64)((s64)(s32){R(ops[1])} * (s64)(s32){R(ops[2])})')
     def i_umaddl(self, a, ops): return W(ops[0], f'{R(ops[3])} + (u64)(u32){R(ops[1])} * (u64)(u32){R(ops[2])}')
+    def i_umsubl(self, a, ops): return W(ops[0], f'{R(ops[3])} - (u64)(u32){R(ops[1])} * (u64)(u32){R(ops[2])}')   # (Splatoon 2 5.5.2 main: 2 sites)
     def i_smull(self, a, ops): return W(ops[0], f'(u64)((s64)(s32){R(ops[1])} * (s64)(s32){R(ops[2])})')
     def i_umull(self, a, ops): return W(ops[0], f'(u64)(u32){R(ops[1])} * (u64)(u32){R(ops[2])}')
     def i_smulh(self, a, ops): return W(ops[0], f'smulh((s64){R(ops[1])}, (s64){R(ops[2])})')
@@ -833,6 +834,43 @@ class Emitter:
     i_stlxr = i_stxr
     def i_stxrb(self, a, ops): return W(ops[0], f'stx8(c, {R(MEM.match(ops[2]).group(1))}, (u8){R(ops[1])})')
     i_stlxrb = i_stxrb
+    # halfword exclusives / acquire-release (3.4.1 sdk)
+    def i_ldxrh(self, a, ops): return W(ops[0], f'ldx16(c, {R(MEM.match(ops[1]).group(1))})')
+    i_ldaxrh = i_ldxrh
+    def i_stxrh(self, a, ops): return W(ops[0], f'stx16(c, {R(MEM.match(ops[2]).group(1))}, (u16){R(ops[1])})')
+    i_stlxrh = i_stxrh
+    def i_ldarh(self, a, ops): return W(ops[0], f'lda16({R(MEM.match(ops[1]).group(1))})')
+    def i_stlrh(self, a, ops): return f'stl16({R(MEM.match(ops[1]).group(1))}, (u16){R(ops[0])});'
+    def i_dsb(self, a, ops): return 'dmb_full();'
+    # ARMv8 Crypto Extension (runtime/rt.h rt_aes* / rt_sha*)
+    def _vv(self, ops): return varr(ops[0])[0], varr(ops[1])[0]
+    def i_aese(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_aese(c->v[{d}], c->v[{n}]);'
+    def i_aesd(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_aesd(c->v[{d}], c->v[{n}]);'
+    def i_aesmc(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_aesmc(c->v[{n}]);'
+    def i_aesimc(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_aesimc(c->v[{n}]);'
+    def i_sha256h(self, a, ops):
+        d, n, m_ = freg(ops[0])[1], freg(ops[1])[1], varr(ops[2])[0]
+        return f'c->v[{d}] = rt_sha256hash(c->v[{d}], c->v[{n}], c->v[{m_}], true);'
+    def i_sha256h2(self, a, ops):
+        d, n, m_ = freg(ops[0])[1], freg(ops[1])[1], varr(ops[2])[0]
+        return f'c->v[{d}] = rt_sha256hash(c->v[{n}], c->v[{d}], c->v[{m_}], false);'
+    def i_sha256su0(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_sha256su0(c->v[{d}], c->v[{n}]);'
+    def i_sha256su1(self, a, ops):
+        d, n, m_ = varr(ops[0])[0], varr(ops[1])[0], varr(ops[2])[0]
+        return f'c->v[{d}] = rt_sha256su1(c->v[{d}], c->v[{n}], c->v[{m_}]);'
+    def _sha1(self, ops, kind):
+        d, n, m_ = freg(ops[0])[1], freg(ops[1])[1], varr(ops[2])[0]
+        return f'c->v[{d}] = rt_sha1hash(c->v[{d}], c->v[{n}].s[0], c->v[{m_}], {kind});'
+    def i_sha1c(self, a, ops): return self._sha1(ops, 0)
+    def i_sha1p(self, a, ops): return self._sha1(ops, 1)
+    def i_sha1m(self, a, ops): return self._sha1(ops, 2)
+    def i_sha1h(self, a, ops):
+        d, n = freg(ops[0])[1], freg(ops[1])[1]
+        return f'{{ u32 t_ = rt_rol32(c->v[{n}].s[0], 30); c->v[{d}] = vzero(); c->v[{d}].s[0] = t_; }}'
+    def i_sha1su0(self, a, ops):
+        d, n, m_ = varr(ops[0])[0], varr(ops[1])[0], varr(ops[2])[0]
+        return f'c->v[{d}] = rt_sha1su0(c->v[{d}], c->v[{n}], c->v[{m_}]);'
+    def i_sha1su1(self, a, ops): d, n = self._vv(ops); return f'c->v[{d}] = rt_sha1su1(c->v[{d}], c->v[{n}]);'
     def i_ldar(self, a, ops): n = gsize(ops[0]); return W(ops[0], f'lda{n}({R(MEM.match(ops[1]).group(1))})')
     def i_ldarb(self, a, ops): return W(ops[0], f'lda8({R(MEM.match(ops[1]).group(1))})')
     def i_stlr(self, a, ops): n = gsize(ops[0]); return f'stl{n}({R(MEM.match(ops[1]).group(1))}, {R(ops[0])});'
@@ -1075,6 +1113,9 @@ class Emitter:
     def i_rev64(self, a, ops):
         d, cnt, esz = varr(ops[0]); n, _, _ = varr(ops[1])
         return f'c->v[{d}] = vrev64<{UT[esz]}>(c->v[{n}], {cnt * esz // 8});'
+    def i_rev32(self, a, ops):
+        d, cnt, esz = varr(ops[0]); n, _, _ = varr(ops[1])
+        return f'c->v[{d}] = vrev32<{UT[esz]}>(c->v[{n}], {cnt * esz // 8});'
     def i_ext(self, a, ops):
         d, cnt, esz = varr(ops[0]); n, _, _ = varr(ops[1]); m_, _, _ = varr(ops[2])
         return f'c->v[{d}] = vext(c->v[{n}], c->v[{m_}], {imm(ops[3])}, {cnt * esz // 8});'
@@ -1320,6 +1361,7 @@ class Out(io.StringIO):
 def plt_map(img, info, imports_by_got, text_end, nslots=0):
     """map PLT stub address -> import name by decoding adrp/ldr x17 pairs"""
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    md.skipdata = True   # (3.4.1 sdk: data words before the PLT stopped the scan -> 0 of 6,268 stubs mapped)
     out = {}
     plt0 = None
     # PLT lies at the end of .text; scan back far enough for 'adrp x16; ldr x17, [x16, #off]; add; br x17' x nslots
@@ -1393,7 +1435,10 @@ def main():
         tlo, thi = text['mem'], text['mem'] + text['size']
         extra = sorted({t for t in json.load(open(fj)).get('bl', [])
                         if t not in fde and t not in plt and tlo <= t < thi and not (t & 3)})
-        starts = sorted(fde)
+        # bounded by the next FDE start OR the next synthesized target: the 3.4.1 sdk (Splatoon 2 5.5.2) has ~5,600 such
+        # targets in code without FDEs; bounding by FDE starts only made each one run to the same far FDE (overlapping
+        # copies: 71 M lifted instructions, 4.5 GB of C for a 9.6 MB module)
+        starts = sorted(set(fde) | set(extra))
         for t in extra:
             i = bisect.bisect_right(starts, t)
             end = starts[i] if i < len(starts) else thi

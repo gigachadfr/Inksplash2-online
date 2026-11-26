@@ -162,6 +162,7 @@ RT_INLINE u32 crc32cx(u32 a, u64 v) { return crc_bits(a, v, 64, 0x82F63B78u); }
 // ---------------------------------------------------------------- exclusives / barriers
 template <class C> RT_INLINE u64 ldx64(C* c, u64 a) { u64 v = __atomic_load_n((u64*)a, __ATOMIC_SEQ_CST); c->excl_addr = a; c->excl_val = v; return v; }
 template <class C> RT_INLINE u32 ldx32(C* c, u64 a) { u32 v = __atomic_load_n((u32*)a, __ATOMIC_SEQ_CST); c->excl_addr = a; c->excl_val = v; return v; }
+template <class C> RT_INLINE u16 ldx16(C* c, u64 a) { u16 v = __atomic_load_n((u16*)a, __ATOMIC_SEQ_CST); c->excl_addr = a; c->excl_val = v; return v; }
 template <class C> RT_INLINE u8  ldx8 (C* c, u64 a) { u8 v = __atomic_load_n((u8*)a, __ATOMIC_SEQ_CST); c->excl_addr = a; c->excl_val = v; return v; }
 template <class C> RT_INLINE u32 stx64(C* c, u64 a, u64 v) {
     if (c->excl_addr != a) return 1;
@@ -173,6 +174,11 @@ template <class C> RT_INLINE u32 stx32(C* c, u64 a, u32 v) {
     c->excl_addr = ~0ull; u32 e = (u32)c->excl_val;
     return __atomic_compare_exchange_n((u32*)a, &e, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
 }
+template <class C> RT_INLINE u32 stx16(C* c, u64 a, u16 v) {
+    if (c->excl_addr != a) return 1;
+    c->excl_addr = ~0ull; u16 e = (u16)c->excl_val;
+    return __atomic_compare_exchange_n((u16*)a, &e, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 0 : 1;
+}
 template <class C> RT_INLINE u32 stx8(C* c, u64 a, u8 v) {
     if (c->excl_addr != a) return 1;
     c->excl_addr = ~0ull; u8 e = (u8)c->excl_val;
@@ -182,9 +188,11 @@ template <class C> RT_INLINE void clrex(C* c) { c->excl_addr = ~0ull; }
 RT_INLINE u64 lda64(u64 a) { return __atomic_load_n((u64*)a, __ATOMIC_SEQ_CST); }
 RT_INLINE u32 lda32(u64 a) { return __atomic_load_n((u32*)a, __ATOMIC_SEQ_CST); }
 RT_INLINE u8  lda8 (u64 a) { return __atomic_load_n((u8*)a, __ATOMIC_SEQ_CST); }
+RT_INLINE u16 lda16(u64 a) { return __atomic_load_n((u16*)a, __ATOMIC_SEQ_CST); }
 RT_INLINE void stl64(u64 a, u64 v) { __atomic_store_n((u64*)a, v, __ATOMIC_SEQ_CST); }
 RT_INLINE void stl32(u64 a, u32 v) { __atomic_store_n((u32*)a, v, __ATOMIC_SEQ_CST); }
 RT_INLINE void stl8 (u64 a, u8 v)  { __atomic_store_n((u8*)a, v, __ATOMIC_SEQ_CST); }
+RT_INLINE void stl16(u64 a, u16 v) { __atomic_store_n((u16*)a, v, __ATOMIC_SEQ_CST); }
 RT_INLINE void dmb_full() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 RT_INLINE void dmb_light() { __atomic_signal_fence(__ATOMIC_SEQ_CST); }
 
@@ -421,6 +429,104 @@ template <class T> RT_INLINE V128 vtrn(const V128& a, const V128& b, int part, i
 template <class T> RT_INLINE V128 vrev64(const V128& a, int total) {
     V128 r = vzero(); int per = 8 / sizeof(T); const T* x = lanes<T>(a); T* o = lanes<T>(r);
     if (total == 16) LANES(0, 16 / (int)sizeof(T), o[i] = x[(i / per) * per + (per - 1 - i % per)]); else LANES(0, 8 / (int)sizeof(T), o[i] = x[(i / per) * per + (per - 1 - i % per)]);
+    return r;
+}
+template <class T> RT_INLINE V128 vrev32(const V128& a, int total) {
+    V128 r = vzero(); int per = 4 / sizeof(T); const T* x = lanes<T>(a); T* o = lanes<T>(r);
+    int n = total / (int)sizeof(T);
+    for (int i = 0; i < n; i++) o[i] = x[(i / per) * per + (per - 1 - i % per)];
+    return r;
+}
+// ---- ARMv8 Crypto Extension (AES, SHA-1, SHA-256), per the Arm ARM pseudocode. The 3.4.1 sdk's nn::crypto uses them
+// (Splatoon 2 5.5.2 decrypts its *.release.pack data with nn::crypto::DecryptAes128Cbc).
+static const u8 rt_aes_sbox[256] = {
+ 0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+ 0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+ 0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+ 0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+ 0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+ 0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+ 0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+ 0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16};
+struct RtAesInv { u8 t[256]; RtAesInv() { for (int i = 0; i < 256; i++) t[rt_aes_sbox[i]] = (u8)i; } };
+static const RtAesInv rt_aes_inv;
+RT_INLINE u8 rt_xt(u8 x) { return (u8)((x << 1) ^ ((x & 0x80) ? 0x1b : 0)); }
+RT_INLINE u8 rt_gmul(u8 a, u8 b) { u8 p = 0; while (b) { if (b & 1) p ^= a; a = rt_xt(a); b >>= 1; } return p; }
+RT_INLINE V128 rt_aese(const V128& d, const V128& n) {   // AddRoundKey, ShiftRows, SubBytes
+    V128 s, r; for (int i = 0; i < 16; i++) s.b[i] = d.b[i] ^ n.b[i];
+    for (int c = 0; c < 4; c++) for (int w = 0; w < 4; w++) r.b[w + 4 * c] = rt_aes_sbox[s.b[w + 4 * ((c + w) & 3)]];
+    return r;
+}
+RT_INLINE V128 rt_aesd(const V128& d, const V128& n) {   // AddRoundKey, InvShiftRows, InvSubBytes
+    V128 s, r; for (int i = 0; i < 16; i++) s.b[i] = d.b[i] ^ n.b[i];
+    for (int c = 0; c < 4; c++) for (int w = 0; w < 4; w++) r.b[w + 4 * ((c + w) & 3)] = rt_aes_inv.t[s.b[w + 4 * c]];
+    return r;
+}
+RT_INLINE V128 rt_aesmc(const V128& n) {
+    V128 r; for (int c = 0; c < 4; c++) { const u8* a = &n.b[4 * c]; u8* o = &r.b[4 * c];
+        o[0] = rt_xt(a[0]) ^ (rt_xt(a[1]) ^ a[1]) ^ a[2] ^ a[3];
+        o[1] = a[0] ^ rt_xt(a[1]) ^ (rt_xt(a[2]) ^ a[2]) ^ a[3];
+        o[2] = a[0] ^ a[1] ^ rt_xt(a[2]) ^ (rt_xt(a[3]) ^ a[3]);
+        o[3] = (rt_xt(a[0]) ^ a[0]) ^ a[1] ^ a[2] ^ rt_xt(a[3]); }
+    return r;
+}
+RT_INLINE V128 rt_aesimc(const V128& n) {
+    V128 r; for (int c = 0; c < 4; c++) { const u8* a = &n.b[4 * c]; u8* o = &r.b[4 * c];
+        o[0] = rt_gmul(a[0], 14) ^ rt_gmul(a[1], 11) ^ rt_gmul(a[2], 13) ^ rt_gmul(a[3], 9);
+        o[1] = rt_gmul(a[0], 9) ^ rt_gmul(a[1], 14) ^ rt_gmul(a[2], 11) ^ rt_gmul(a[3], 13);
+        o[2] = rt_gmul(a[0], 13) ^ rt_gmul(a[1], 9) ^ rt_gmul(a[2], 14) ^ rt_gmul(a[3], 11);
+        o[3] = rt_gmul(a[0], 11) ^ rt_gmul(a[1], 13) ^ rt_gmul(a[2], 9) ^ rt_gmul(a[3], 14); }
+    return r;
+}
+RT_INLINE u32 rt_ror32(u32 x, int n) { return (x >> n) | (x << (32 - n)); }
+RT_INLINE u32 rt_rol32(u32 x, int n) { return (x << n) | (x >> (32 - n)); }
+RT_INLINE V128 rt_sha256hash(V128 X, V128 Y, const V128& W, bool part1) {
+    for (int e = 0; e < 4; e++) {
+        u32 chs = ((Y.s[1] ^ Y.s[2]) & Y.s[0]) ^ Y.s[2];
+        u32 maj = (X.s[0] & X.s[1]) | ((X.s[0] | X.s[1]) & X.s[2]);
+        u32 t = Y.s[3] + (rt_ror32(Y.s[0], 6) ^ rt_ror32(Y.s[0], 11) ^ rt_ror32(Y.s[0], 25)) + chs + W.s[e];
+        X.s[3] = t + X.s[3];
+        Y.s[3] = t + (rt_ror32(X.s[0], 2) ^ rt_ror32(X.s[0], 13) ^ rt_ror32(X.s[0], 22)) + maj;
+        u32 x3 = X.s[3], y3 = Y.s[3];   // <Y, X> = ROL(Y:X, 32)
+        X.s[3] = X.s[2]; X.s[2] = X.s[1]; X.s[1] = X.s[0]; X.s[0] = y3;
+        Y.s[3] = Y.s[2]; Y.s[2] = Y.s[1]; Y.s[1] = Y.s[0]; Y.s[0] = x3;
+    }
+    return part1 ? X : Y;
+}
+RT_INLINE V128 rt_sha256su0(const V128& d, const V128& n) {
+    u32 T[4] = {d.s[1], d.s[2], d.s[3], n.s[0]}; V128 r;
+    for (int e = 0; e < 4; e++) r.s[e] = (rt_ror32(T[e], 7) ^ rt_ror32(T[e], 18) ^ (T[e] >> 3)) + d.s[e];
+    return r;
+}
+RT_INLINE V128 rt_sha256su1(const V128& d, const V128& n, const V128& m) {
+    u32 T0[4] = {n.s[1], n.s[2], n.s[3], m.s[0]}; V128 r;
+    u32 T1[2] = {m.s[2], m.s[3]};
+    for (int e = 0; e < 2; e++) r.s[e] = (rt_ror32(T1[e], 17) ^ rt_ror32(T1[e], 19) ^ (T1[e] >> 10)) + d.s[e] + T0[e];
+    u32 T2[2] = {r.s[0], r.s[1]};
+    for (int e = 2; e < 4; e++) r.s[e] = (rt_ror32(T2[e - 2], 17) ^ rt_ror32(T2[e - 2], 19) ^ (T2[e - 2] >> 10)) + d.s[e] + T0[e];
+    return r;
+}
+// SHA1C/P/M: X = Qd, Y = Sn, W = Vm; kind 0 choose, 1 parity, 2 majority
+RT_INLINE V128 rt_sha1hash(V128 X, u32 Y, const V128& W, int kind) {
+    for (int e = 0; e < 4; e++) {
+        u32 x = X.s[1], y = X.s[2], z = X.s[3];
+        u32 t = kind == 0 ? (((y ^ z) & x) ^ z) : kind == 1 ? (x ^ y ^ z) : ((x & y) | ((x | y) & z));
+        Y = Y + rt_rol32(X.s[0], 5) + t + W.s[e];
+        X.s[1] = rt_rol32(X.s[1], 30);
+        u32 x3 = X.s[3];   // <Y, X> = ROL(Y:X, 32) over 160 bits
+        X.s[3] = X.s[2]; X.s[2] = X.s[1]; X.s[1] = X.s[0]; X.s[0] = Y; Y = x3;
+    }
+    return X;
+}
+RT_INLINE V128 rt_sha1su0(const V128& d, const V128& n, const V128& m) {
+    V128 r; r.s[0] = d.s[2]; r.s[1] = d.s[3]; r.s[2] = n.s[0]; r.s[3] = n.s[1];
+    for (int i = 0; i < 4; i++) r.s[i] ^= d.s[i] ^ m.s[i];
+    return r;
+}
+RT_INLINE V128 rt_sha1su1(const V128& d, const V128& n) {
+    u32 T[4] = {d.s[0] ^ n.s[1], d.s[1] ^ n.s[2], d.s[2] ^ n.s[3], d.s[3] ^ 0u}; V128 r;
+    r.s[0] = rt_rol32(T[0], 1); r.s[1] = rt_rol32(T[1], 1); r.s[2] = rt_rol32(T[2], 1);
+    r.s[3] = rt_rol32(T[3], 1) ^ rt_rol32(T[0], 2);
     return r;
 }
 template <class T> RT_INLINE T satT(s64 v) {

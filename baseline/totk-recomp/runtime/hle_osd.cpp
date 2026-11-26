@@ -230,7 +230,7 @@ static std::string settings_path() {
     if (const char* f = getenv("TOTK_SETTINGS_FILE")) return f;
     const char* u = getenv("TOTK_USERDATA");
 #ifdef _WIN32
-    std::string d = u && *u ? u : "C:/totk/userdata";
+    std::string d = u && *u ? u : "userdata";
 #else
     const char* x = getenv("XDG_DATA_HOME"); const char* hm = getenv("HOME");
     std::string d = u && *u ? u : (x && *x ? std::string(x) : std::string(hm && *hm ? hm : ".") + "/.local/share") + "/totk-recomp/userdata";

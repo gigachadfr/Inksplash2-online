@@ -9,7 +9,11 @@
 #include <string.h>
 
 // Guest CPU context: the C view of runtime/rt.h `struct Ctx` (static_assert'd on the C++ side as well).
+#ifdef _WIN32   // (mingw lays __uint128_t out on 16 bytes in structs whatever the typedef says)
+typedef struct { uint64_t d[2]; } u128a;
+#else
 typedef __uint128_t u128a __attribute__((aligned(8)));
+#endif
 typedef struct Cpu {
     uint64_t x[32];
     uint64_t sp;

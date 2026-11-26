@@ -200,6 +200,98 @@ static void wsite_add(const char *file, int line, uint64_t ns) {
     wsite[i].n++;
 }
 
+// ---- real occlusion queries (LARECOMP_OCCLUSION=real; Splatoon 2's ink).
+// NVN's SAMPLES_PASSED counter counts the samples of every draw since nvnCommandBufferResetCounter and
+// nvnCommandBufferReportCounter writes that running count into guest memory. Splatoon 2 paints by stencil-tested,
+// colour-masked draws over 100x96 tiles of its 1600x1600 paint map and reads the counts back to know where ink is; the
+// old fake ("visible": +4096 per report) left the paint map empty (ink never stuck, no swimming). Here every draw
+// made while counting is wrapped in its own Vulkan occlusion query (one ring of OCCL_N); a report remembers its query
+// range and the submission, and the sum is written into the guest's report once that submission has finished (after
+// each GPU wait: vk_wait_seq_at / renderer_wait_seq, and at present). Queries are reset on the host when allocated
+// (hostQueryReset): the ring is far larger than the queries in flight.
+#define OCCL_N 65536u
+#define OCCL_PEND 8192u
+static int occl_real_mode = -1;
+static VkQueryPool occl_pool;
+static bool occl_precise, occl_counting;
+static uint64_t occl_next, occl_base;
+typedef struct { uint64_t *out; uint64_t first, last, seq, ts; } OcclReport;
+static OcclReport occl_pend[OCCL_PEND];
+static uint64_t occl_ph, occl_pt;   // pending ring head (next write) / tail (next to resolve)
+static pthread_mutex_t occl_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t occl_stat_reports, occl_stat_resolved, occl_stat_nonzero;
+static bool occl_real(void) {
+    if (occl_real_mode < 0) {
+        const char *e = getenv("LARECOMP_OCCLUSION");
+        occl_real_mode = e && !strcmp(e, "real");
+        if (occl_real_mode) {
+            VkPhysicalDeviceFeatures f;
+            vkGetPhysicalDeviceFeatures(g_vk.phys, &f);
+            occl_precise = f.occlusionQueryPrecise;
+            VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = OCCL_N};
+            if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &occl_pool) != VK_SUCCESS) { occl_real_mode = 0; LOG("[occl] query pool failed: fake counts\n"); }
+            else { vkResetQueryPool(g_vk.dev, occl_pool, 0, OCCL_N); LOG("[occl] real occlusion queries on (%s)\n", occl_precise ? "precise" : "binary"); }
+        }
+    }
+    return occl_real_mode;
+}
+static uint32_t occl_alloc(void) {   // (render thread) one query for the next draw
+    pthread_mutex_lock(&occl_mu);
+    uint32_t slot = (uint32_t)(occl_next++ % OCCL_N);
+    vkResetQueryPool(g_vk.dev, occl_pool, slot, 1);
+    pthread_mutex_unlock(&occl_mu);
+    return slot;
+}
+static void occl_resolve(void) {   // write the reports whose submission has finished
+    if (occl_real_mode <= 0) return;
+    extern uint64_t vk_completed_seq(void);
+    uint64_t done = vk_completed_seq();
+    pthread_mutex_lock(&occl_mu);
+    while (occl_pt < occl_ph) {
+        OcclReport *r = &occl_pend[occl_pt % OCCL_PEND];
+        if (r->seq > done) break;
+        uint64_t sum = 0;
+        for (uint64_t i = r->first; i < r->last && i + OCCL_N > occl_next; i++) {
+            uint64_t v = 0;
+            if (vkGetQueryPoolResults(g_vk.dev, occl_pool, (uint32_t)(i % OCCL_N), 1, sizeof v, &v, sizeof v,
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) sum += v;
+        }
+        // value and timestamp land together, as the GPU writes them: Lp::Utl::QueryInfoBuffer (main 0x12bc7d4
+        // hasValidResult / 0x12bc85c popResult) zeroes the 16-byte slot when it reserves it and takes the result as soon
+        // as the timestamp is non-zero, so an early timestamp made it read a value that was not there yet
+        if (r->out) { r->out[0] = sum; __atomic_store_n(&r->out[1], r->ts ? r->ts : 1, __ATOMIC_RELEASE); }
+        {   // LARECOMP_OCCL_LOG=1: each resolved report (first 4000): where, how many draws, the count, how late
+            static int ol = -1, nl;
+            if (ol < 0) ol = getenv("LARECOMP_OCCL_LOG") != NULL;
+            extern uint64_t vk_frame_counter(void);
+            if (ol && nl < 40000 && (sum || vk_frame_counter() > 2000)) { nl++; LOG("[occlr] %llx draws %llu sum %llu seq %llu done %llu frame %llu\n", (unsigned long long)(uintptr_t)r->out,
+                (unsigned long long)(r->last - r->first), (unsigned long long)sum, (unsigned long long)r->seq, (unsigned long long)done,
+                (unsigned long long)vk_frame_counter()); }
+        }
+        occl_stat_resolved++;
+        if (sum) occl_stat_nonzero++;
+        occl_pt++;
+    }
+    pthread_mutex_unlock(&occl_mu);
+}
+static void occl_report(uint64_t *out, uint64_t ts) {   // (render thread) ReportCounter(SAMPLES_PASSED)
+    occl_resolve();   // (earlier reports whose GPU work is done: no wait)
+    // (no provisional value: until this report is resolved its slot keeps the previous count of the same query, which is
+    // what a game that reads a little early on hardware would see too; a provisional 0 made the squid sink only sometimes)
+    pthread_mutex_lock(&occl_mu);
+    if (occl_ph - occl_pt == OCCL_PEND) {   // full (nobody waited for a long time): drop the oldest
+        occl_pt++;
+    }
+    occl_pend[occl_ph % OCCL_PEND] = (OcclReport){out, occl_base, occl_next, vk_pending_seq(), ts};
+    occl_ph++;
+    occl_stat_reports++;
+    pthread_mutex_unlock(&occl_mu);
+    if ((occl_stat_reports & (occl_stat_reports - 1)) == 0 || !(occl_stat_reports % 20000))
+        LOG("[occl] %llu reports, %llu resolved, %llu non-zero, %llu queries\n", (unsigned long long)occl_stat_reports,
+            (unsigned long long)occl_stat_resolved, (unsigned long long)occl_stat_nonzero, (unsigned long long)occl_next);
+}
+void vk_occl_resolve(void) { occl_resolve(); }
+
 static void hang_report(uint64_t hung);   // (GPU hang breadcrumbs, below)
 static void hang_checkpoints(void);
 void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
@@ -267,6 +359,7 @@ void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
         fflush(stderr);
         _exit(5);
     }
+    if (r == VK_SUCCESS) occl_resolve();
     if (r == VK_TIMEOUT) LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
     else if (r != VK_SUCCESS) {
         extern void vk_devlost_dump(void);
@@ -816,6 +909,7 @@ void renderer_wait_seq(uint64_t seq) {
             (unsigned long long)done0, s - w < 64 ? (t0 - sub_t[w & 63]) / 1e6 : -1.0, (SDL_GetTicksNS() - t0) / 1e6);
     }
     rc_check(w);
+    occl_resolve();   // (the game reads its query results right after this wait, also when the GPU was already done)
 }
 
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
@@ -1572,8 +1666,10 @@ static void blk_copy_back(VkCommandBuffer cb) {
         if (!sw) sw = 1;
         if (!sh) sh = 1;
         if (!sd) sd = 1;
-        // the BC level must hold whole blocks (levels below 4x4 are partial blocks: not copied, logged once)
-        if (bw < 4 || bh < 4 || bw != sw * 4 || bh != sh * 4 || c->z >= sd) {
+        // one shadow texel per 4x4 block, a partial block at the right / bottom edge included (Splatoon 2 compresses its
+        // 260x190 button labels: 48 block rows for 190 pixels; the old exact check skipped them -> blank button text).
+        // Levels below 4x4 (a single partial block) are not copied, logged once.
+        if (bw < 4 || bh < 4 || sw != (bw + 3) / 4 || sh != (bh + 3) / 4 || c->z >= sd) {
             static int nlog;
             if (nlog++ < 10) LOG("[vk] block shadow copy skipped: level %u %ux%u (blocks %ux%u) slice %u of %u\n", c->level, bw, bh, sw, sh, c->z, sd);
             continue;
@@ -1603,7 +1699,10 @@ static bool depth_live_in_pass;   // a draw of the open pass sampled the bound d
 // usage bit): TotK's decals sample the targets they render to while bound.
 static const VkAttachmentFeedbackLoopInfoEXT fb_loop_info = {.sType = VK_STRUCTURE_TYPE_ATTACHMENT_FEEDBACK_LOOP_INFO_EXT, .feedbackLoopEnable = VK_TRUE};
 static void debug_save_depth(TexBackend *b, const char *path);
+static uint32_t dump_level;   // texture dumps: mip level (LARECOMP_PAINT_DUMP_LEVELS)
 static uint32_t dump_layer;   // pass dumps: the array layer the target view renders to (read by raw_view)
+void *g_paint_dump_b;           // (LARECOMP_PAINT_DUMP) texture noted by a draw, saved at the next present
+uint32_t g_paint_dump_layer;
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
 static void vk_end_pass_at(int line) {
@@ -2363,6 +2462,7 @@ static void glsl_swap(char **msl, const char *fs, const char *stage) {
     if (!dir || !*msl) return;
     char path[512];
     snprintf(path, sizeof path, "%s/%s_%s.glsl", dir, fs, stage);
+    if (getenv("LARECOMP_GLSL_SWAP_LOG")) LOG("[shader] swap lookup %s\n", path);
     FILE *f = fopen(path, "rb");
     if (!f) return;
     fseek(f, 0, SEEK_END);
@@ -2387,6 +2487,36 @@ static void compile_program(void *arg) {
     snprintf(nf_, sizeof nf_, "fs_%016llx", (unsigned long long)prog_code_hash(p, 1));
     glsl_swap(&p->vi->msl, nf_ + 3, "vs");
     glsl_swap(&p->fi->msl, nf_ + 3, "fs");
+    {   // LARECOMP_GLSL_SWAP_TEXT=<dir>: <name>.from.glsl whose text equals a translated stage is replaced by <name>.to.glsl
+        const char *td = getenv("LARECOMP_GLSL_SWAP_TEXT");
+        if (td) {
+            char **st_[2] = {&p->vi->msl, &p->fi->msl};
+            for (int k = 0; k < 10; k++) {
+                char fp[512], tp[512];
+                snprintf(fp, sizeof fp, "%s/%d.from.glsl", td, k);
+                snprintf(tp, sizeof tp, "%s/%d.to.glsl", td, k);
+                FILE *ff = fopen(fp, "rb");
+                if (!ff) continue;
+                fseek(ff, 0, SEEK_END); long fn = ftell(ff); fseek(ff, 0, SEEK_SET);
+                char *fsrc = malloc(fn + 1); fsrc[fread(fsrc, 1, fn, ff)] = 0; fclose(ff);
+                for (int j = 0; j < 2; j++) {
+                    if (!*st_[j] || strcmp(*st_[j], fsrc)) continue;
+                    FILE *tf = fopen(tp, "rb");
+                    if (!tf) continue;
+                    fseek(tf, 0, SEEK_END); long tn = ftell(tf); fseek(tf, 0, SEEK_SET);
+                    char *tsrc = malloc(tn + 1); tsrc[fread(tsrc, 1, tn, tf)] = 0; fclose(tf);
+                    free(*st_[j]); *st_[j] = tsrc;
+                    LOG("[shader] %s: stage %d swapped by text (%s)\n", nf_, j, tp);
+                }
+                free(fsrc);
+            }
+        }
+    }
+    if (getenv("LARECOMP_GLSL_SWAP") && p->code[1]) {   // (short shaders: the draw-time "fs hash" covers 0x200 bytes, prog_code_hash fewer)
+        char dh[20];
+        snprintf(dh, sizeof dh, "%016llx", (unsigned long long)hmix(1469598103934665603ull, (const void *)(uintptr_t)(p->code[1] + 0x30), 0x200));
+        if (strcmp(dh, nf_ + 3)) { glsl_swap(&p->vi->msl, dh, "vs"); glsl_swap(&p->fi->msl, dh, "fs"); }
+    }
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, nv_, &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, nf_, &nf) : NULL;
     if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); return; }
@@ -3954,6 +4084,8 @@ int vk_precompile_warmup_progress(int *done, int *total) {
 // ================================================================== feedback snapshots (renderer.m resolve_feedback)
 static NvnTexture *feedback_tex[4];
 static VkImageView feedback_view[4];
+static VkImageView feedback_view_arr[4];   // the same live attachment as a 2D array (all layers): sampler2DArray reads
+
 static int nfeedback;
 // This draw's feedback handling, for the hang ring (2026-10-19 NVIDIA decal hang: which way the stuck draws sampled
 // attachments): bits 0-3 live attachments, 4-7 snapshots bound, 8 pass break + barrier for live sampling, 9 a live
@@ -4219,7 +4351,87 @@ static void debug_save_depth(TexBackend *b, const char *path) {
 }
 
 static VkImageAspectFlags fb_live_aspects;   // aspects of the bound attachments this draw samples live (draw_: feedback loop state)
+
+// ---- shadow-compare reads of colour textures (Splatoon 2). Lights without a shadow map bind a 4x4 R32F texture to a
+// sampler2DShadow (eye / material shaders: the light term is multiplied by the compare). Maxwell compares R32F (and R16)
+// texels like depth; in Vulkan a depth compare on a colour image is undefined (NVIDIA: 0 = "in shadow"), so the light was
+// off -> black eyes in shadow, objects missing their local light. Such a texture is sampled through a D32F (D16) copy,
+// refreshed at most once per frame, made before the draw's pass begins (shadow_copies_prepare from resolve_feedback).
+// LARECOMP_NO_SHADOW_COPY=1: off.
+typedef struct { TexBackend *src; TexBackend d; VkBuffer buf; VmaAllocation bmem; uint64_t frame; VkImageView view; } ShadowCopy;
+static ShadowCopy shc[32];
+static int nshc;
+static VkFormat shadow_copy_format(const TexBackend *s) {
+    return s->format == VK_FORMAT_R32_SFLOAT ? VK_FORMAT_D32_SFLOAT : s->format == VK_FORMAT_R16_UNORM ? VK_FORMAT_D16_UNORM : VK_FORMAT_UNDEFINED;
+}
+static ShadowCopy *shadow_copy_find(const TexBackend *s) {
+    for (int i = 0; i < nshc; i++) if (shc[i].src == s) return &shc[i];
+    return NULL;
+}
+static void shadow_copy_update(TexBackend *s) {
+    VkFormat df = shadow_copy_format(s);
+    if (df == VK_FORMAT_UNDEFINED || !s->image || s->samples > 1 || (s->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) return;
+    extern uint64_t vk_frame_counter(void);
+    uint64_t f = vk_frame_counter() + 1;
+    ShadowCopy *e = shadow_copy_find(s);
+    if (e && e->frame == f && e->d.width == s->width && e->d.height == s->height) return;
+    uint32_t bpp = df == VK_FORMAT_D32_SFLOAT ? 4 : 2;
+    if (!e) {
+        if (nshc == 32) return;
+        e = &shc[nshc++];
+        memset(e, 0, sizeof *e);
+        e->src = s;
+    }
+    if (e->d.image && (e->d.width != s->width || e->d.height != s->height)) {
+        vk_views_forget(&e->d); vk_defer_image(e->d.image, e->d.mem); e->d.image = VK_NULL_HANDLE; e->view = VK_NULL_HANDLE;
+        vmaDestroyBuffer(g_vk.vma, e->buf, e->bmem); e->buf = VK_NULL_HANDLE;
+    }
+    if (!e->d.image) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = df,
+                                .extent = {s->width, s->height, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &e->d.image, &e->d.mem, NULL));
+        e->d.format = df; e->d.width = s->width; e->d.height = s->height; e->d.depth = 1; e->d.layers = 1; e->d.levels = 1;
+        e->d.samples = 1; e->d.aspect = VK_IMAGE_ASPECT_DEPTH_BIT; e->d.base_type = VK_IMAGE_VIEW_TYPE_2D;
+        vk_image_init_layout(vk_cmd(), e->d.image, VK_IMAGE_ASPECT_DEPTH_BIT);
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)s->width * s->height * bpp,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo bai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &bai, &e->buf, &e->bmem, NULL));
+        static const VkComponentMapping idm = {0};
+        e->view = vk_image_view(&e->d, VK_IMAGE_VIEW_TYPE_2D, df, 0, 1, 0, 1, idm, VK_IMAGE_ASPECT_DEPTH_BIT);
+        static int nlog;
+        if (nlog++ < 16) LOG("[shadowcopy] %ux%u vk fmt %d -> depth %d for a shadow-compare read\n", s->width, s->height, s->format, df);
+    }
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    VkBufferImageCopy c = {.bufferOffset = 0, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {s->width, s->height, 1}};
+    vkCmdCopyImageToBuffer(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, e->buf, 1, &c);
+    vk_full_barrier(cb);
+    c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    vkCmdCopyBufferToImage(cb, e->buf, e->d.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vk_full_barrier(cb);
+    st.rt_dirty = true;
+    e->frame = f;
+}
+static void shadow_copies_prepare(Prog *pr) {
+    static int off = -1;
+    if (off < 0) off = getenv("LARECOMP_NO_SHADOW_COPY") != NULL;
+    if (off) return;
+    ShaderInfo *infos[2] = {pr->vi, pr->fi};
+    for (int sg = 0; sg < 2; sg++)
+        for (int i = 0; i < infos[sg]->ntex; i++) {
+            if (!infos[sg]->tex[i].shadow) continue;
+            NvnTexture *t = shader_texture_object(sg, &infos[sg]->tex[i]);
+            if (!t) continue;
+            TexBackend *b = vk_tex(t, false);
+            if (b && !(b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) shadow_copy_update(b);
+        }
+}
 static void resolve_feedback(Prog *pr) {
+    shadow_copies_prepare(pr);
     nfeedback = 0;
     fb_bits = 0;
     fb_live_aspects = 0;
@@ -4330,6 +4542,12 @@ static void resolve_feedback(Prog *pr) {
                 if (src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) depth_live_in_pass = true;
                 fb_live_aspects |= src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
                 feedback_tex[nfeedback] = t0;
+                // Splatoon 2's ink paint shaders read the 1600x1600x5 paint map they draw into as a sampler2DArray (layer 4 =
+                // floor); a 2D view of layer 0 (or the dummy array) read every old ink value as 0, so a new splat replaced the
+                // ink under it (ink stuck as dots, re-painting erased it). Array reads get an array view of all the layers.
+                feedback_view_arr[nfeedback] = alias ? VK_NULL_HANDLE
+                                                     : vk_image_view(src, VK_IMAGE_VIEW_TYPE_2D_ARRAY, src->format, 0, src->levels, 0,
+                                                                     src->layers ? src->layers : 1, id, sa);
                 feedback_view[nfeedback++] = alias ? VK_NULL_HANDLE : vk_image_view(src, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, src->levels, 0, 1, id, sa);
                 fb_bits += 1;
                 if (self_write_c) fb_bits |= 1u << 9;
@@ -4338,6 +4556,7 @@ static void resolve_feedback(Prog *pr) {
             }
             if (!nosnap && si >= 0 && (snap_ok[si] || self_write) && existing) {
                 feedback_tex[nfeedback] = t0;
+                feedback_view_arr[nfeedback] = VK_NULL_HANDLE;
                 feedback_view[nfeedback++] = vk_image_view(&existing->copy, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, existing->copy.levels, 0, 1, id, sa);
                 fb_bits += 1u << 4;
                 continue;
@@ -4369,6 +4588,7 @@ static void resolve_feedback(Prog *pr) {
                 cb = vk_cmd();
             }
             feedback_tex[nfeedback] = t0;
+            feedback_view_arr[nfeedback] = VK_NULL_HANDLE;
             feedback_view[nfeedback++] = vk_image_view(dst, VK_IMAGE_VIEW_TYPE_2D, src->format, 0, dst->levels, 0, 1, id, sa);
             if (si < 0) { static int rr; si = rr++ & 7; snap_tex[si] = t; }
             snap_ok[si] = true;
@@ -5651,12 +5871,49 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             for (int k = 0; k < nfeedback; k++)
                 if (tex == feedback_tex[k] && feedback_view[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
                     view = feedback_view[k];
-                    if (st_->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);  // (2D snapshot as array: rare)
+                    if (st_->type == TEXTYPE_2D_ARRAY)   // live attachment: its array view; a 2D snapshot as array: dummy (rare)
+                        view = feedback_view_arr[k] ? feedback_view_arr[k] : vk_dummy_view(TEXTYPE_2D_ARRAY);
                 }
             if (pk_subst_tex && tex == pk_subst_tex && st_->type == TEXTYPE_2D) view = pk_subst_view;   // (pause capture)
+            if (st_->shadow && st_->type == TEXTYPE_2D && tex->backend) {   // colour texture behind a shadow sampler: its depth copy
+                ShadowCopy *sc_ = shadow_copy_find((TexBackend *)tex->backend);
+                if (sc_ && sc_->view) view = sc_->view;
+            }
         }
     }
     if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+    {   // LARECOMP_WRAP_OVERRIDE=<fs hash>:<stage>:<tex>:<nvn wrap mode> (A/B experiment)
+        static uint64_t oh = 1; static int ost, oti, owm; static NvnSamplerDesc od;
+        if (oh == 1) { const char *e = getenv("LARECOMP_WRAP_OVERRIDE"); char *en = NULL; oh = e ? strtoull(e, &en, 16) : 0;
+                       if (en && *en == ':') { ost = (int)strtol(en + 1, &en, 10); if (*en == ':') { oti = (int)strtol(en + 1, &en, 10); if (*en == ':') owm = atoi(en + 1); } } }
+        if (oh && g_cur_fs_hash == oh && stage == ost && i == oti && h && st.spool && tsc < (uint32_t)st.spool->count) {
+            if (!od.backend) { od = ((NvnSamplerDesc *)st.spool->entries)[tsc]; od.backend = NULL; od.wrap[0] = od.wrap[1] = (uint8_t)owm; }
+            smp = vk_sampler(&od);
+        }
+    }
+    static int log_th = -1;   // LARECOMP_LOG_TEXHANDLES=1 (debug frames): texture handles, pool neighbours, samplers
+    if (log_th < 0) log_th = getenv("LARECOMP_LOG_TEXHANDLES") != NULL;
+    if (g_debug_frame && log_th && h && st.spool && tsc < (uint32_t)st.spool->count) {
+        const NvnSamplerDesc *sd = &((NvnSamplerDesc *)st.spool->entries)[tsc];
+        uint32_t tic_ = (uint32_t)(h & 0xFFFFF);
+        LOG("[draw]   handle stage %d tex %d = %llx (tic %u, pool %p count %d)\n", stage, i, (unsigned long long)h, tic_, st.tpool ? (void *)st.tpool : NULL, st.tpool ? (int)st.tpool->count : 0);
+        for (int dd = -3; dd <= 3 && st.tpool; dd++) {
+            int k = (int)tic_ + dd;
+            if (k < 0 || k >= (int)st.tpool->count) continue;
+            NvnTexture *nt = ((NvnTexEntry *)st.tpool->entries)[k].tex;
+            if (nt) LOG("[draw]     pool[%d] %llx %ux%u f%#x lv %u swz %u%u%u%u\n", k, (unsigned long long)nt->addr, nt->width, nt->height, nt->format, nt->levels,
+                        nt->swizzle[0], nt->swizzle[1], nt->swizzle[2], nt->swizzle[3]);
+        }
+        for (int dd = -4; dd <= 4; dd++) {
+            int k = (int)tsc + dd;
+            if (k < 0 || k >= (int)st.spool->count) continue;
+            const NvnSamplerDesc *nd = &((NvnSamplerDesc *)st.spool->entries)[k];
+            LOG("[draw]     spool[%d] min %u mag %u wrap %u/%u/%u border %g %g %g %g\n", k, nd->min_filter, nd->mag_filter, nd->wrap[0], nd->wrap[1], nd->wrap[2],
+                nd->border[0], nd->border[1], nd->border[2], nd->border[3]);
+        }
+        LOG("[draw]   sampler stage %d tex %d tsc %u: min %u mag %u wrap %u/%u/%u border %g %g %g %g (fs hash %016llx)\n", stage, i, tsc, sd->min_filter, sd->mag_filter,
+            sd->wrap[0], sd->wrap[1], sd->wrap[2], sd->border[0], sd->border[1], sd->border[2], sd->border[3], (unsigned long long)g_cur_fs_hash);
+    }
     if (!view) view = vk_dummy_view(st_->type);
     if (!smp) smp = vk_default_sampler(true);
     *out = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
@@ -6203,6 +6460,30 @@ static void draw_(CmdRec *r, bool indexed) {
         if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) { stat_skipped++; stat_skip_why[2]++; return; }
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
+        {   // LARECOMP_CB_DUMP=<fs hash>:<stage>:<slot>: that constant buffer's guest bytes as floats (first 4 draws, then every 600 frames)
+            static uint64_t ch = 1; static int cst, cslot, cn; static uint64_t clast;
+            if (ch == 1) { const char *e = getenv("LARECOMP_CB_DUMP"); char *en = NULL; ch = e ? strtoull(e, &en, 16) : 0;
+                           if (en && *en == ':') { cst = (int)strtol(en + 1, &en, 10); if (*en == ':') cslot = atoi(en + 1); } }
+            if (ch && last_hash == ch && (cn < 4 || renderer_present_count() >= clast + 600)) {
+                cn++; clast = renderer_present_count();
+                uint64_t a = st.ubuf[cst][cslot].addr; uint32_t n = st.ubuf[cst][cslot].size;
+                LOG("[cbdump] frame %llu fs %016llx stage %d slot %d addr %llx size %u\n", (unsigned long long)clast, (unsigned long long)ch, cst, cslot, (unsigned long long)a, n);
+                if (a && n) {
+                    const float *f = (const float *)(uintptr_t)a;
+                    for (uint32_t i = 0; i < n / 16 && i < 64; i++)
+                        LOG("[cbdump]   [%2u] %g %g %g %g\n", i, f[i * 4], f[i * 4 + 1], f[i * 4 + 2], f[i * 4 + 3]);
+                }
+            }
+        }
+        {   // watched render targets: the drawing shader (LARECOMP_TEX_WATCH)
+            extern bool tex_watched(uint64_t addr);
+            for (int i = 0; i < st.rt.ncolor && i < 8; i++)
+                if (st.rt.color[i] && tex_watched(st.rt.color[i]->addr))
+                    LOG("[texw] draw into %llx (rt%d, view %d layer %u+%u): fs hash %016llx fs %llx vs %llx\n",
+                        (unsigned long long)st.rt.color[i]->addr, i, st.rt.has_cview[i], st.rt.has_cview[i] ? st.rt.cview[i].min_layer : 0,
+                        st.rt.has_cview[i] ? st.rt.cview[i].num_layers : 0, (unsigned long long)last_hash, (unsigned long long)fs,
+                        (unsigned long long)st.program->stages[0].code_addr);
+        }
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
@@ -6346,6 +6627,28 @@ static void draw_(CmdRec *r, bool indexed) {
                     LOG("[tiles] g%d y%02d %s\n", g, y, line);
                 }
             }
+        }
+    }
+    {   // LARECOMP_PAINT_DUMP=<fs hash>:<layer>[:<tex index>] (Splatoon 2 ink paint map): every 30 frames that shader draws,
+        // its fragment texture <tex index> (default 2) is noted and saved at the next present (device.c, outside any pass):
+        // build/paint_<frame>.png, array layer <layer>
+        static uint64_t pdh = 1, pdlast;
+        static uint32_t pdl, pdi = 2;
+        static int pdn;
+        if (pdh == 1) {
+            const char *e = getenv("LARECOMP_PAINT_DUMP");
+            char *end = NULL;
+            pdh = e ? strtoull(e, &end, 16) : 0;
+            if (end && *end == ':') { pdl = (uint32_t)strtoul(end + 1, &end, 10); if (*end == ':') pdi = (uint32_t)atoi(end + 1); }
+        }
+        extern uint64_t vk_frame_counter(void);
+        static long pdafter = -1;   // LARECOMP_PAINT_DUMP_AFTER=<frame>: not before that frame
+        if (pdafter < 0) { const char *e = getenv("LARECOMP_PAINT_DUMP_AFTER"); pdafter = e ? atol(e) : 0; }
+        if (pdh && pdh == g_cur_fs_hash && pdn < 300 && (!pdn || vk_frame_counter() >= pdlast + 30) && (long)vk_frame_counter() >= pdafter &&
+            pdi < (uint32_t)pr->fi->ntex) {
+            NvnTexture *t = shader_texture_object(1, &pr->fi->tex[pdi]);
+            TexBackend *pb = t ? vk_tex(t, false) : NULL;   // (resolves an alias to its writer's image)
+            if (pb && pb->image && (pb->width > 4 || getenv("LARECOMP_PAINT_DUMP_SMALL"))) { pdlast = vk_frame_counter(); pdn++; g_paint_dump_b = pb; g_paint_dump_layer = pdl; }
         }
     }
     if (g_debug_frame) debug_draw(pr, r, indexed);
@@ -6718,7 +7021,19 @@ static void draw_(CmdRec *r, bool indexed) {
         float k = widescreen_effect_stretch(g_cur_fs_hash);
         float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        set_viewport(vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, zn, zf);
+        // Points exactly on a pixel corner: Maxwell covers the pixel below-right of the corner, Vulkan on NVIDIA the one
+        // above-left. Splatoon 2 projects its ambient light (spherical harmonics) by additively drawing 98304 points at the
+        // centre of an 8x8 RGBA32F target (NDC 0,0 = the corner between texels 3 and 4) and the CPU reads texel (4,4)
+        // (Cmn::SH2RgbTexture::getTextureColor): the sums landed in (3,3), the CPU read 0 -> no diffuse ambient light at all
+        // (black shadows, invisible eyes, characters looking "oily"). Point draws get their viewport moved by a fraction of a
+        // pixel towards +x / +y (window space) so corner ties resolve like Maxwell. LARECOMP_POINT_NUDGE=<px> (0 = off).
+        float vy = vp[1] * vp_sy + vp_oy;
+        if (mode == 0) {
+            static float nudge = -1;
+            if (nudge < 0) { const char *e = getenv("LARECOMP_POINT_NUDGE"); nudge = e ? (float)atof(e) : 1.0f / 64; }
+            vx += nudge; vy += nudge;
+        }
+        set_viewport(vx, vy, vw, vp[3] * vp_sy, zn, zf);
         if (g_debug_frame) {
             VkRect2D sr = scissor_rect();
             LOG("[draw]   vp %.2f %.2f %.2f %.2f (stretch %.3f, fs hash %016llx) scissor %d %d %u %u | guest sc %d %d %d %d | pass %ux%u s %.4f %.4f\n",
@@ -6870,9 +7185,31 @@ static void draw_(CmdRec *r, bool indexed) {
                              (unsigned long long)g_cur_fs_hash);
         nruns = 0;
     }
+    {   // LARECOMP_LOG_PAINT=1: colour-writing draws into big off-screen targets (Splatoon 2 ink paint maps), first 3000
+        static int lp = -1;
+        if (lp < 0) lp = getenv("LARECOMP_LOG_PAINT") != NULL;
+        static int nlp;
+        NvnTexture *t0 = st.rt.ncolor ? st.rt.color[0] : NULL;
+        bool swr = st.ds[3] && ((st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16) != 0x111111) && (st.stencil_mask[0] & 0xFF);   // writes stencil
+        if (lp && t0 && nlp < 20000 && ((st.channel_mask & 0xF) || swr) && ((t0->width >= 1024 && t0->width == t0->height) || (t0->width <= 128 && t0->height >= 2 * t0->width))) {
+            nlp++;
+            uint32_t z = st.rt.has_cview[0] && (st.rt.cview[0].setmask & 2) ? st.rt.cview[0].min_layer : 0;
+            extern uint64_t vk_frame_counter(void);
+            LOG("[paint] frame %llu fs %016llx rt %llx %ux%u f%#x L%u vp %.0f %.0f %.0f %.0f n %u inst %u blend %#x ds %02x%02x%02x%02x %02x %02x%02x%02x ref %x chmask %x\n",
+                (unsigned long long)vk_frame_counter(), (unsigned long long)g_cur_fs_hash, (unsigned long long)t0->addr, t0->width,
+                t0->height, t0->format, z, st.viewport[0][0], st.viewport[0][1], st.viewport[0][2], st.viewport[0][3],
+                use_index ? icount : count, inst, st.color_state[0], st.ds[0], st.ds[1], st.ds[2], st.ds[3], st.ds[4], st.ds[5], st.ds[6], st.ds[7],
+                st.stencil_ref[0], st.channel_mask);
+        }
+    }
     hang_op(cb, HOP_DRAW, g_cur_fs_hash, st.program->stages[0].code_addr, use_index ? icount : count, inst, fb_bits);
     if (g_gpuprof_frame && gp_per_draw())   // (LARECOMP_GPUPROF_DRAWS=1: a timestamp before every draw; see vk_gpuprof_report)
         gp_mark(cb, "draw fs %016llx n %u inst %u", (unsigned long long)g_cur_fs_hash, use_index ? icount : count, inst);
+    int64_t occl_q = -1;   // (LARECOMP_OCCLUSION=real: this draw's samples count towards the guest's SAMPLES_PASSED)
+    if (occl_counting && nruns && occl_real()) {
+        occl_q = occl_alloc();
+        vkCmdBeginQuery(cb, occl_pool, (uint32_t)occl_q, occl_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    }
     for (int ri = 0; ri < nruns; ri++) {
         if (nruns > 1 || run_gold[0]) {  // this run's tint: a fragment set of its own
             float rtint[8] = {0};
@@ -6885,6 +7222,7 @@ static void draw_(CmdRec *r, bool indexed) {
         if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
     }
+    if (occl_q >= 0) vkCmdEndQuery(cb, occl_pool, (uint32_t)occl_q);
     stat_draws++; g_draws_frame++; chunk_draws++;
     {
         static uint64_t cnt_hash = 1;
@@ -7198,6 +7536,16 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG(" | vp %.0f %.0f %.0f %.0f | attrs %#x blend %#x ds %02x%02x%02x poly %02x%02x chmask %08x%s\n", st.viewport[0][0], st.viewport[0][1],
         st.viewport[0][2], st.viewport[0][3], pr->vi->attr_mask, st.color_state[0], st.ds[0], st.ds[1], st.ds[2], st.poly[0], st.poly[1],
         st.channel_mask, st.depth_clamp ? " clamp" : "");
+    LOG("[draw]   dsfull %02x%02x%02x%02x %02x %02x%02x%02x ref %x/%x wm %x/%x cm %x/%x depth-addr %llx\n", st.ds[0], st.ds[1], st.ds[2], st.ds[3],
+        st.ds[4], st.ds[5], st.ds[6], st.ds[7], st.stencil_ref[0], st.stencil_ref[1], st.stencil_mask[0], st.stencil_mask[1],
+        st.stencil_vmask[0], st.stencil_vmask[1], st.rt.depth ? (unsigned long long)st.rt.depth->addr : 0ull);
+    if (st.rt.depth) {
+        TexBackend *db = st.rt.depth->backend;
+        LOG("[draw]   depth %ux%ux%u tgt %u f%#x vk layers %u | dview %d mask %#x layer %u+%u | cview0 %d layer %u\n", st.rt.depth->width,
+            st.rt.depth->height, st.rt.depth->depth, st.rt.depth->target, st.rt.depth->format, db ? db->layers : 0, st.rt.has_dview,
+            st.rt.dview.setmask, st.rt.dview.min_layer, st.rt.dview.num_layers, st.rt.has_cview[0],
+            st.rt.has_cview[0] && (st.rt.cview[0].setmask & 2) ? st.rt.cview[0].min_layer : 0);
+    }
     // LARECOMP_DEBUG_CB=v11.25,v4.147,f3.7: vec4 <index> of shader cbuf <n> of the vertex (v) / fragment (f) stage, per draw
     if (getenv("LARECOMP_DEBUG_CB")) {
         const char *e = getenv("LARECOMP_DEBUG_CB");
@@ -7472,7 +7820,30 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     uint32_t dlv = dst->has_view && (dst->view.setmask & 1) ? dst->view.base_level : 0;
     uint32_t sly = src->has_view && (src->view.setmask & 2) ? src->view.min_layer : 0;
     uint32_t dly = dst->has_view && (dst->view.setmask & 2) ? dst->view.min_layer : 0;
+    // Array / cube layers can also come from the copy region's z (NVN CopyRegion zoffset / depth): Splatoon 2 fills its
+    // 14-cube ambient light-probe array (256x256x84) face by face that way ("region z 72+1"); with z ignored every face
+    // landed on layer 0 and the other probes stayed empty -> everything in shadow lost its ambient light (pure black).
+    uint32_t snl = 1, dnl = 1;
+    static int ignz = -1;   // LARECOMP_COPY_IGNORE_Z=1: the old behaviour (A/B)
+    if (ignz < 0) ignz = getenv("LARECOMP_COPY_IGNORE_Z") != NULL;
+    if (!ignz && s->base_type != VK_IMAGE_VIEW_TYPE_3D) { if (sr[2] > 0) sly += (uint32_t)sr[2]; if (sr[5] > 1) snl = (uint32_t)sr[5]; }
+    if (!ignz && d->base_type != VK_IMAGE_VIEW_TYPE_3D) { if (dr[2] > 0) dly += (uint32_t)dr[2]; if (dr[5] > 1) dnl = (uint32_t)dr[5]; }
+    uint32_t nl = snl < dnl ? snl : dnl;
+    {   // LARECOMP_LOG_COPYZ=1: copies whose region has a z / depth (first 300)
+        static int lz = -1, nz;
+        if (lz < 0) lz = getenv("LARECOMP_LOG_COPYZ") != NULL;
+        if (lz && nz < 300 && (sr[2] || dr[2] || sr[5] > 1 || dr[5] > 1)) {
+            nz++;
+            LOG("[copyz] %llx %ux%ux%u tgt %u f%#x bt %d L%u (z %d d %d view %d) -> %llx %ux%ux%u tgt %u f%#x bt %d L%u (z %d d %d view %d) n %u reg %dx%d\n",
+                (unsigned long long)st_->addr, st_->width, st_->height, st_->depth, st_->target, st_->format, s->base_type, s->layers, sr[2], sr[5],
+                src->has_view && (src->view.setmask & 2) ? (int)src->view.min_layer : -1, (unsigned long long)dt->addr, dt->width, dt->height,
+                dt->depth, dt->target, dt->format, d->base_type, d->layers, dr[2], dr[5], dst->has_view && (dst->view.setmask & 2) ? (int)dst->view.min_layer : -1,
+                nl, sr[3], sr[4]);
+        }
+    }
     if (slv >= s->levels || dlv >= d->levels || sly >= s->layers || dly >= d->layers) return;
+    if (sly + nl > s->layers) nl = s->layers - sly;
+    if (dly + nl > d->layers) nl = d->layers - dly;
     {   // whole-image regions are the level's extent, and every region stays inside its level: scaled allocations
         // (internal resolution below 1x) round guest regions past the edge, and out-of-bounds copies / blits are
         // undefined in Vulkan (garbage that changed every frame on NVIDIA: flicker in the depth pyramid's users)
@@ -7497,14 +7868,14 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     vk_full_barrier(cb);
     VkImageAspectFlags sa = s->aspect, da = d->aspect;
     if (s->samples > 1 && d->samples == 1 && sw == dw && sh == dh && s->format == d->format && !(sa & VK_IMAGE_ASPECT_DEPTH_BIT)) {
-        VkImageResolve rv = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
+        VkImageResolve rv = {.srcSubresource = {sa, slv, sly, nl}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, nl},
                              .dstOffset = {dx0, dy0, 0}, .extent = {(uint32_t)sw, (uint32_t)sh, 1}};
         vkCmdResolveImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rv);
         return;
     }
     if (s->samples != d->samples) return;
     if (sw == dw && sh == dh && s->format == d->format) {
-        VkImageCopy c = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
+        VkImageCopy c = {.srcSubresource = {sa, slv, sly, nl}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, nl},
                          .dstOffset = {dx0, dy0, 0}, .extent = {(uint32_t)sw, (uint32_t)sh, 1}};
         vkCmdCopyImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
         return;
@@ -7512,9 +7883,9 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     // scaled / converting copy: the game builds its depth pyramid this way (nearest), colour copies filter if asked
     bool depth = (sa | da) & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
     if (depth && s->format != d->format) return;
-    VkImageBlit bl = {.srcSubresource = {depth ? (sa & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : sa) : sa, slv, sly, 1},
+    VkImageBlit bl = {.srcSubresource = {depth ? (sa & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : sa) : sa, slv, sly, nl},
                       .srcOffsets = {{sx0, sy0, 0}, {sx0 + sw, sy0 + sh, 1}},
-                      .dstSubresource = {depth ? (da & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : da) : da, dlv, dly, 1},
+                      .dstSubresource = {depth ? (da & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : da) : da, dlv, dly, nl},
                       .dstOffsets = {{dx0, dy0, 0}, {dx0 + dw, dy0 + dh, 1}}};
     bool linear = (flags & 1) && !depth && !rt_kind(st_->format);
     dl_note("  blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s", (void *)s->image, slv, s->levels, s->width,
@@ -7575,7 +7946,8 @@ static VkImageView raw_view(TexBackend *b) {
                : b->format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM : b->format;
     static const VkComponentMapping id = {0};
     uint32_t ly = dump_layer < b->layers ? dump_layer : 0;
-    return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, f, 0, 1, ly, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+    uint32_t lv = dump_level < b->levels ? dump_level : 0;
+    return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, f, lv, 1, ly, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
 // ---- post passes (Video tab "Anti-aliasing" / "Upscaler"): SMAA 1x at the game image's size, then AMD FSR 1 (EASU
@@ -7820,6 +8192,7 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
     float crop[4] = {0, 0, 1, 1};
     if (strstr(path, "frame_")) memcpy(crop, vk_shot_crop(), sizeof crop);
     uint32_t w = (uint32_t)(b->width * crop[2]), h = (uint32_t)(b->height * crop[3]);
+    if (dump_level && dump_level < b->levels) { w = (uint32_t)level_extent(w, dump_level); h = (uint32_t)level_extent(h, dump_level); }
     if (!w || !h) return;
     vk_end_pass();
     // pass dumps go through RGBA32F: the PNG is clamped, the [passstat] line has the real values (HDR, NaN)
@@ -8086,6 +8459,17 @@ static void exec_list(uint64_t handle, int depth) {
             const struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; float color[4]; } *ct = x;
             NvnTexture *t = (NvnTexture *)(uintptr_t)ct->tex;
             if (!t) break;
+            {
+                extern bool tex_watched(uint64_t addr);
+                static int lct = -1;
+                if (lct < 0) lct = getenv("LARECOMP_LOG_CLEARTEX") != NULL;
+                if (lct || tex_watched(t->addr) || g_debug_frame)
+                    LOG("[cleartex] %llx %ux%ux%u f%#x color %g %g %g %g mask %#llx x6 %lld region %d,%d,%d %dx%dx%d view %d (setmask %#x layer %u+%u level %u)\n",
+                        (unsigned long long)t->addr, t->width, t->height, t->depth, t->format, ct->color[0], ct->color[1], ct->color[2],
+                        ct->color[3], (unsigned long long)r->x[4], (long long)r->x[6], ct->region[0], ct->region[1], ct->region[2],
+                        ct->region[3], ct->region[4], ct->region[5], ct->has_view, ct->has_view ? ct->view.setmask : 0,
+                        ct->has_view ? ct->view.min_layer : 0, ct->has_view ? ct->view.num_layers : 0, ct->has_view ? ct->view.base_level : 0);
+            }
             snap_reason = "clear-texture"; snapshots_invalidate(NULL);
             RtState saved = st.rt;
             int32_t sc[4];
@@ -8215,6 +8599,10 @@ static void exec_list(uint64_t handle, int depth) {
             }
             break;
         }
+        case CMD_RESET_COUNTER:
+            if ((uint32_t)r->x[0] == 1 && occl_real()) { occl_counting = true; occl_base = occl_next; }
+            if (g_debug_frame) LOG("[counter] reset type %u\n", (uint32_t)r->x[0]);
+            break;
         case CMD_REPORT_COUNTER: {
             // The game times its GPU work with these (two per frame) and drops to 30 fps when that looks slow;
             // the value is our translation time, not GPU time. LARECOMP_VK_COUNTER=frozen: the same timestamp for
@@ -8265,7 +8653,9 @@ static void exec_list(uint64_t handle, int depth) {
                 for (const char *p = e; p && *p;) { long t = strtol(p, (char **)&p, 10); if (t >= 0 && t < 31) tmask |= 1u << t; if (*p == ',') p++; else break; }
             }
             double k = type < 31 && (tmask & (1u << type)) ? cscale : 1;
-            if (out) { out[0] = v; out[1] = frozen ? frame_ts : cbase + (uint64_t)((double)(SDL_GetTicksNS() - cbase) * k); }
+            uint64_t ts = frozen ? frame_ts : cbase + (uint64_t)((double)(SDL_GetTicksNS() - cbase) * k);
+            if (type == 1 && occl_counting && occl_real()) occl_report(out, ts);   // (written when the GPU has counted)
+            else if (out) { out[0] = v; out[1] = ts; }
             if (g_debug_frame) LOG("[counter] type %u -> %llx value %llu\n", type, (unsigned long long)r->x[1], (unsigned long long)v);
             break;
         }
@@ -8480,3 +8870,31 @@ void backend_async_present(NvnTexture *t) {
 }
 
 #include "vkq_impl.h"   // (deferred command recording, LARECOMP_VKQ=1)
+
+// LARECOMP_PAINT_DUMP: save the noted texture (called at present, outside any pass)
+void vk_paint_dump_present(uint64_t frame) {
+    if (!g_paint_dump_b) return;
+    char path[96];
+    static int all = -1;   // LARECOMP_PAINT_DUMP_ALL=1: every array layer once (build/paint_<frame>_L<n>.png)
+    if (all < 0) all = getenv("LARECOMP_PAINT_DUMP_ALL") != NULL;
+    if (all == 1) {
+        TexBackend *b = (TexBackend *)g_paint_dump_b;
+        // LARECOMP_PAINT_DUMP_LEVELS=1: every mip level too, through RGBA32F (build/pass_paint_*: [passstat] mean / max)
+        bool lvls = getenv("LARECOMP_PAINT_DUMP_LEVELS") != NULL;
+        for (uint32_t m = 0; m < (lvls ? b->levels : 1u); m++)
+            for (uint32_t l = 0; l < b->layers && l < 256; l++) {
+                if (lvls) snprintf(path, sizeof path, "build/pass_paint_%06llu_M%u_L%03u.png", (unsigned long long)frame, m, l);
+                else snprintf(path, sizeof path, "build/paint_%06llu_L%03u.png", (unsigned long long)frame, l);
+                dump_layer = l; dump_level = m;
+                renderer_save_texture_tex(b, path);
+            }
+        dump_layer = 0; dump_level = 0; all = 2; g_paint_dump_b = NULL;
+        return;
+    }
+    if (all == 2) { g_paint_dump_b = NULL; return; }
+    snprintf(path, sizeof path, "build/paint_%06llu.png", (unsigned long long)frame);
+    dump_layer = g_paint_dump_layer;
+    renderer_save_texture_tex((TexBackend *)g_paint_dump_b, path);
+    dump_layer = 0;
+    g_paint_dump_b = NULL;
+}

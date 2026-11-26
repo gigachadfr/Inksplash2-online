@@ -66,3 +66,15 @@ net/main.elf
 net/symbols.json
 net/network_symbols.tsv
 net/strings_net.txt
+
+# Inksplash2-online: server state (accounts, secret key, certificates) and build outputs
+server/data/
+server/bin/
+server/bcat*/
+*.byaml
+windows/cache/
+windows/work/
+windows/jeu/
+windows/Splatoon2/
+tools/extract/bin/
+tools/extract/obj/

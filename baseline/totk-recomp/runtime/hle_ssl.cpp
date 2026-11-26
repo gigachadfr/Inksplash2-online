@@ -1,0 +1,320 @@
+// HLE: nn::ssl (TLS client) on host OpenSSL, plus nn::nsd::ResolveEx (FQDN '%' expansion), for Splatoon 2 online.
+//
+// The game's libcurl (Siglo TLS backend) drives the nnssl C API: a Context per connection, a Connection created on
+// a socket it already connected (guest descriptor = host descriptor, see hle_net.cpp), non-blocking I/O mode, and it
+// expects "would block" (ssl module 123, description 204) to retry. The socket stays owned by curl (option
+// DoNotCloseSocket), so a Connection never closes it.
+//
+// Certificate policy (the game's own Nintendo CA list is irrelevant for our server):
+//   INKSPLASH_TLS_PIN=<hex>   the server key must have this SHA-256 (of its SubjectPublicKeyInfo); inksplash2-login
+//                             writes it after checking the server over HTTPS with the system's certificate store
+//   INKSPLASH_CA=<pem file>   verify the server against this CA (chain + host name = the name the game asked for)
+//   (neither)                 no verification (local tests with a self-signed server certificate)
+// INKSPLASH_NET_LOG=1 logs every TLS call.
+#include "hle.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#define strcasecmp _stricmp
+static void sock_nonblock(int fd) { u_long v = 1; ioctlsocket((SOCKET)(uintptr_t)(unsigned)fd, FIONBIO, &v); }
+static void sock_wait(int fd, bool read, int ms) { WSAPOLLFD p{(SOCKET)(uintptr_t)(unsigned)fd, (short)(read ? POLLRDNORM : POLLWRNORM), 0}; WSAPoll(&p, 1, ms); }
+#else
+#include <poll.h>
+#include <fcntl.h>
+static void sock_nonblock(int fd) { int fl = fcntl(fd, F_GETFL, 0); if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK); }
+static void sock_wait(int fd, bool read, int ms) { pollfd p{fd, (short)(read ? POLLIN : POLLOUT), 0}; poll(&p, 1, ms); }
+#endif
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/x509v3.h>
+#include <openssl/evp.h>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <map>
+#include <mutex>
+
+static bool ssl_log() { static const bool on = getenv("INKSPLASH_NET_LOG") && atoi(getenv("INKSPLASH_NET_LOG")); return on; }
+#define SLOG(...) do { if (ssl_log()) printf(__VA_ARGS__); } while (0)
+
+// nn::Result values (module 123 = ssl)
+static constexpr u32 kSslOk = 0;
+static constexpr u32 kSslWouldBlock = (204u << 9) | 123;     // 0x1987b: curl retries (CURLE_AGAIN)
+static constexpr u32 kSslVerifyFailed = (207u << 9) | 123;   // 0x19e7b: curl reports a certificate failure
+static constexpr u32 kSslFailure = (201u << 9) | 123;        // anything else: connection error
+static constexpr u32 kSslBadHandle = (102u << 9) | 123;
+
+namespace {
+struct SslCtx { u64 id; };
+struct SslConn {
+    u64 id = 0, ctx = 0;
+    int fd = -1;
+    int io_mode = 1;                  // 1 blocking, 2 non-blocking
+    std::string host;
+    SSL* ssl = nullptr;
+    bool done = false;                // handshake finished
+    u32 verify_err = 0;
+};
+std::mutex g_m;
+u64 g_next = 1;
+std::map<u64, SslCtx> g_ctx;
+std::map<u64, SslConn> g_conn;
+SSL_CTX* g_sslctx;
+bool g_verify;
+}
+
+static SSL_CTX* host_ctx() {
+    if (g_sslctx) return g_sslctx;
+    OPENSSL_init_ssl(0, nullptr);
+    g_sslctx = SSL_CTX_new(TLS_client_method());
+    SSL_CTX_set_min_proto_version(g_sslctx, TLS1_2_VERSION);
+    const char* ca = getenv("INKSPLASH_CA");
+    if (ca && *ca) {
+        if (SSL_CTX_load_verify_locations(g_sslctx, ca, nullptr) == 1) {
+            g_verify = true;
+            SSL_CTX_set_verify(g_sslctx, SSL_VERIFY_PEER, nullptr);
+            printf("[ssl] server certificates verified against %s\n", ca);
+        } else printf("[ssl] INKSPLASH_CA=%s: unreadable, certificates NOT verified\n", ca);
+    } else if (getenv("INKSPLASH_TLS_PIN") && *getenv("INKSPLASH_TLS_PIN")) printf("[ssl] server key pinned (INKSPLASH_TLS_PIN)\n");
+    else printf("[ssl] no INKSPLASH_CA / INKSPLASH_TLS_PIN: server certificates not verified (local tests only)\n");
+    return g_sslctx;
+}
+
+// Guest layouts: nn::ssl::Context and nnsslConnection start with their 64-bit id (the SDK's own layout).
+static u64 conn_id(u64 guest) { return guest ? *(u64*)guest : 0; }
+
+// ---------------------------------------------------------------- library / context
+HLE_AS(ssl_Initialize, "nnsslInitialize") { SLOG("[ssl] Initialize\n"); c->x[0] = kSslOk; }
+HLE_AS(ssl_InitializeCpp, "_ZN2nn3ssl10InitializeEv") { c->x[0] = kSslOk; }
+HLE_AS(ssl_InitializeCpp2, "_ZN2nn3ssl10InitializeEj") { c->x[0] = kSslOk; }
+HLE_AS(ssl_Finalize, "nnsslFinalize") { c->x[0] = kSslOk; }
+HLE_AS(ssl_FinalizeCpp, "_ZN2nn3ssl8FinalizeEv") { c->x[0] = kSslOk; }
+
+static void ctx_create(Ctx* c) {
+    std::lock_guard<std::mutex> l(g_m);
+    host_ctx();
+    u64 id = g_next++;
+    g_ctx[id] = SslCtx{id};
+    *(u64*)c->x[0] = id;
+    SLOG("[ssl] Context::Create(version %u) -> %llu\n", (u32)c->x[1], (unsigned long long)id);
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ContextCreate, "_ZN2nn3ssl7Context6CreateENS1_10SslVersionE") { ctx_create(c); }
+HLE_AS(ssl_ContextCtor, "_ZN2nn3ssl7ContextC1Ev") { *(u64*)c->x[0] = 0; }
+HLE_AS(ssl_ContextDestroyCpp, "_ZN2nn3ssl7Context7DestroyEv") {
+    std::lock_guard<std::mutex> l(g_m); g_ctx.erase(*(u64*)c->x[0]); *(u64*)c->x[0] = 0; c->x[0] = kSslOk;
+}
+// ImportServerPki(u64* outCertId, const char* cert, u32 size, CertificateFormat): the game's Nintendo CAs; not
+// used for our server (see INKSPLASH_CA), accepted so the game goes on.
+HLE_AS(ssl_ImportServerPki, "_ZN2nn3ssl7Context15ImportServerPkiEPmPKcjNS0_17CertificateFormatE") {
+    static u64 n = 1;
+    if (c->x[1]) *(u64*)c->x[1] = n++;
+    SLOG("[ssl] ImportServerPki(%u bytes, format %u)\n", (u32)c->x[3], (u32)c->x[4]);
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ContextGetContextId, "nnsslContextGetContextId") {
+    u64 id = c->x[0] ? *(u64*)c->x[0] : 0;
+    if (c->x[1]) *(u64*)c->x[1] = id;
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ContextDestroy, "nnsslContextDestroy") {
+    std::lock_guard<std::mutex> l(g_m);
+    if (c->x[0]) { g_ctx.erase(*(u64*)c->x[0]); *(u64*)c->x[0] = 0; }
+    c->x[0] = kSslOk;
+}
+
+// ---------------------------------------------------------------- connection
+static SslConn* find(u64 guest) {
+    auto it = g_conn.find(conn_id(guest));
+    return it == g_conn.end() ? nullptr : &it->second;
+}
+HLE_AS(ssl_ConnectionCreate, "nnsslConnectionCreate") {
+    std::lock_guard<std::mutex> l(g_m);
+    u64 id = g_next++;
+    SslConn& k = g_conn[id];
+    k.id = id; k.ctx = c->x[1] ? *(u64*)c->x[1] : 0;
+    *(u64*)c->x[0] = id;
+    ((u64*)c->x[0])[1] = k.ctx;
+    SLOG("[ssl] ConnectionCreate -> %llu\n", (unsigned long long)id);
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ConnectionDestroy, "nnsslConnectionDestroy") {
+    std::lock_guard<std::mutex> l(g_m);
+    if (SslConn* k = find(c->x[0])) {
+        SLOG("[ssl] ConnectionDestroy %llu (%s)\n", (unsigned long long)k->id, k->host.c_str());
+        if (k->ssl) SSL_free(k->ssl);   // (no shutdown alert: curl owns and closes the socket)
+        g_conn.erase(k->id);
+        *(u64*)c->x[0] = 0;
+    }
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ConnectionGetConnectionId, "nnsslConnectionGetConnectionId") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (c->x[1]) *(u64*)c->x[1] = k ? k->id : 0;
+    c->x[0] = k ? kSslOk : kSslBadHandle;
+}
+HLE_AS(ssl_ConnectionSetOption, "nnsslConnectionSetOption") {
+    SLOG("[ssl] SetOption(%u, %u)\n", (u32)c->x[1], (u32)c->x[2]);   // 0 = DoNotCloseSocket (always true here)
+    c->x[0] = kSslOk;
+}
+HLE_AS(ssl_ConnectionSetSocketDescriptor, "nnsslConnectionSetSocketDescriptor") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (k) {
+        k->fd = (int)c->x[1];
+        // The game hands over a socket it made blocking (the console's ssl service owns the I/O from then on) and
+        // picks blocking or not per connection with SetIoMode: our side always works non-blocking on the descriptor
+        // and waits itself in blocking mode (ssl_io).
+        sock_nonblock(k->fd);
+    }
+    c->x[0] = k ? kSslOk : kSslBadHandle;
+}
+HLE_AS(ssl_ConnectionSetHostName, "nnsslConnectionSetHostName") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (k && c->x[1]) k->host.assign((const char*)c->x[1], strnlen((const char*)c->x[1], (u32)c->x[2]));
+    c->x[0] = k ? kSslOk : kSslBadHandle;
+}
+HLE_AS(ssl_ConnectionSetVerifyOption, "nnsslConnectionSetVerifyOption") { c->x[0] = kSslOk; }
+HLE_AS(ssl_ConnectionSetSessionCacheMode, "nnsslConnectionSetSessionCacheMode") { c->x[0] = kSslOk; }
+HLE_AS(ssl_ConnectionSetIoMode, "nnsslConnectionSetIoMode") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (k) k->io_mode = (int)c->x[1];
+    SLOG("[ssl] SetIoMode(%u)\n", (u32)c->x[1]);
+    c->x[0] = k ? kSslOk : kSslBadHandle;
+}
+
+// One OpenSSL call; in blocking mode wait on the socket and retry. Returns the nn::Result.
+template <class F> static u32 ssl_io(SslConn* k, F op, int* out) {
+    for (;;) {
+        ERR_clear_error();
+        int r = op();
+        if (r > 0) { if (out) *out = r; return kSslOk; }
+        int e = SSL_get_error(k->ssl, r);
+        if (e == SSL_ERROR_ZERO_RETURN) { if (out) *out = 0; return kSslOk; }   // closed by the peer
+        if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
+            if (k->io_mode != 1) return kSslWouldBlock;
+            sock_wait(k->fd, e == SSL_ERROR_WANT_READ, 1000);
+            continue;
+        }
+        if (e == SSL_ERROR_SYSCALL && r == 0) { if (out) *out = 0; return kSslOk; }   // EOF without close_notify
+        unsigned long ee = ERR_peek_error();
+        printf("[ssl] %s: error %d (%s)\n", k->host.c_str(), e, ee ? ERR_error_string(ee, nullptr) : "socket");
+        return kSslFailure;
+    }
+}
+
+static bool pin_ok(SSL* ssl) {
+    const char* pin = getenv("INKSPLASH_TLS_PIN");
+    if (!pin || !*pin) return true;
+    X509* cert = SSL_get1_peer_certificate(ssl);
+    if (!cert) return false;
+    unsigned char* der = nullptr;
+    int n = i2d_X509_PUBKEY(X509_get_X509_PUBKEY(cert), &der);
+    X509_free(cert);
+    if (n <= 0) return false;
+    unsigned char h[32]; unsigned hl = 0;
+    EVP_Digest(der, (size_t)n, h, &hl, EVP_sha256(), nullptr);
+    OPENSSL_free(der);
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+    return strcasecmp(hex, pin) == 0;
+}
+
+// DoHandshakeWithCertBuffer(conn, u32* outCertBufferSize, u32* outCertCount)
+static void handshake(Ctx* c) {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (c->x[1]) *(u32*)c->x[1] = 0;
+    if (c->x[2]) *(u32*)c->x[2] = 0;
+    if (!k) { c->x[0] = kSslBadHandle; return; }
+    if (!k->ssl) {
+        k->ssl = SSL_new(host_ctx());
+        SSL_set_fd(k->ssl, k->fd);
+        if (!k->host.empty()) {
+            SSL_set_tlsext_host_name(k->ssl, k->host.c_str());
+            if (g_verify) SSL_set1_host(k->ssl, k->host.c_str());
+        }
+        printf("[ssl] handshake with %s (fd %d)\n", k->host.c_str(), k->fd);
+    }
+    if (k->done) { c->x[0] = kSslOk; return; }
+    u32 r = ssl_io(k, [&] { return SSL_connect(k->ssl); }, nullptr);
+    if (r == kSslOk && !pin_ok(k->ssl)) {
+        printf("[ssl] %s: server key does not match INKSPLASH_TLS_PIN, refused\n", k->host.c_str());
+        k->verify_err = kSslVerifyFailed;
+        r = kSslVerifyFailed;
+    } else if (r == kSslOk) {
+        k->done = true;
+        printf("[ssl] %s: connected (%s, %s)\n", k->host.c_str(), SSL_get_version(k->ssl), SSL_get_cipher(k->ssl));
+    } else if (r == kSslFailure && g_verify && SSL_get_verify_result(k->ssl) != X509_V_OK) {
+        long v = SSL_get_verify_result(k->ssl);
+        printf("[ssl] %s: certificate rejected (%s)\n", k->host.c_str(), X509_verify_cert_error_string(v));
+        k->verify_err = kSslVerifyFailed;
+        r = kSslVerifyFailed;
+    }
+    c->x[0] = r;
+}
+HLE_AS(ssl_DoHandshakeWithCertBuffer, "nnsslConnectionDoHandshakeWithCertBuffer") { handshake(c); }
+HLE_AS(ssl_DoHandshake, "nnsslConnectionDoHandshake") { handshake(c); }
+HLE_AS(ssl_GetVerifyCertError, "nnsslConnectionGetVerifyCertError") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = find(c->x[0]);
+    if (c->x[1]) *(u32*)c->x[1] = k ? k->verify_err : 0;
+    c->x[0] = kSslOk;
+}
+
+static SslConn* ready(Ctx* c) {
+    SslConn* k = find(c->x[0]);
+    return k && k->ssl && k->done ? k : nullptr;
+}
+// Read / Peek / Write (conn, buffer, int* outCount, u32 size)
+HLE_AS(ssl_Read, "nnsslConnectionRead") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = ready(c); int* out = (int*)c->x[2]; void* buf = (void*)c->x[1]; int n = (int)(u32)c->x[3];
+    if (out) *out = 0;
+    if (!k) { c->x[0] = kSslBadHandle; return; }
+    c->x[0] = ssl_io(k, [&] { return SSL_read(k->ssl, buf, n); }, out);
+    SLOG("[ssl] Read(%d) -> 0x%x, %d\n", n, (u32)c->x[0], out ? *out : -1);
+}
+HLE_AS(ssl_Peek, "nnsslConnectionPeek") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = ready(c); int* out = (int*)c->x[2]; void* buf = (void*)c->x[1]; int n = (int)(u32)c->x[3];
+    if (out) *out = 0;
+    if (!k) { c->x[0] = kSslBadHandle; return; }
+    c->x[0] = ssl_io(k, [&] { return SSL_peek(k->ssl, buf, n); }, out);
+}
+HLE_AS(ssl_Write, "nnsslConnectionWrite") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = ready(c); int* out = (int*)c->x[2]; const void* buf = (const void*)c->x[1]; int n = (int)(u32)c->x[3];
+    if (out) *out = 0;
+    if (!k) { c->x[0] = kSslBadHandle; return; }
+    c->x[0] = ssl_io(k, [&] { return SSL_write(k->ssl, buf, n); }, out);
+    SLOG("[ssl] Write(%d) -> 0x%x, %d\n", n, (u32)c->x[0], out ? *out : -1);
+}
+HLE_AS(ssl_Pending, "nnsslConnectionPending") {
+    std::lock_guard<std::mutex> l(g_m);
+    SslConn* k = ready(c);
+    if (c->x[1]) *(int*)c->x[1] = k ? SSL_pending(k->ssl) : 0;
+    c->x[0] = kSslOk;
+}
+
+// ---------------------------------------------------------------- nn::nsd
+// ResolveEx(Fqdn* out, const Fqdn& in): Nintendo host names carry '%' for the environment ("lp1" = retail).
+HLE_AS(nsd_ResolveEx, "_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_") {
+    char* out = (char*)c->x[0]; const char* in = (const char*)c->x[1];
+    std::string s;
+    for (const char* p = in; *p && s.size() < 250; p++) { if (*p == '%') s += "lp1"; else s += *p; }
+    snprintf(out, 256, "%s", s.c_str());
+    SLOG("[net] nsd %s -> %s\n", in, out);
+    c->x[0] = 0;
+}
+HLE_AS(nsd_Resolve, "_ZN2nn3nsd7ResolveEPNS0_4FqdnERKS1_") {
+    char* out = (char*)c->x[0]; const char* in = (const char*)c->x[1];
+    std::string s;
+    for (const char* p = in; *p && s.size() < 250; p++) { if (*p == '%') s += "lp1"; else s += *p; }
+    snprintf(out, 256, "%s", s.c_str());
+    c->x[0] = 0;
+}

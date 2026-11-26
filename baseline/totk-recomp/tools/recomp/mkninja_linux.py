@@ -144,7 +144,7 @@ with open(os.path.join(out, 'build.ninja'), 'w') as f:
         for extra in ('libglslang.a', 'libglslang-default-resource-limits.a', 'libSPIRV.a', 'libSPIRV-Tools-opt.a', 'libSPIRV-Tools.a'):
             if os.path.exists(os.path.join(sys_a, extra)): libs += f' {sys_a}/{extra}'
         libs += ' -Wl,--end-group'
-    libs += ' -ldl -lpthread -lm'
+    libs += ' -lssl -lcrypto -ldl -lpthread -lm'   # (OpenSSL: nn::ssl HLE, online)
     f.write('rule link\n  command = $cxx' + pgo_link + ' -fuse-ld=lld -no-pie -static-libstdc++ -static-libgcc -pthread -Wl,-z,noexecstack -Wl,-Map=$out.map '
             "-Wl,-rpath,'$$ORIGIN/lib' -o $out @$out.rsp " + libs + '\n'
             '  rspfile = $out.rsp\n  rspfile_content = $in\n  description = LINK $out\n')
