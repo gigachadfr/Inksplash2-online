@@ -24,6 +24,8 @@ const (
 	notifDisconnected        = 3007
 	notifEnded               = 3008
 	notifOwnerChanged        = 4000
+	gatherVerbose            = 0x400 // GatheringFlags.VerboseParticipants
+	gatherVerboseEx          = 0x800 // GatheringFlags.VerboseParticipantsEx
 	notifUnregistered        = 109000
 	notifHostChanged         = 110000
 )
@@ -243,12 +245,32 @@ func (a *App) notify(to uint64, source uint64, typ uint32, p1, p2 uint64, str st
 
 // join adds pid to s (lock held) and tells the owner.
 func (a *App) joinLocked(s *Session, pid uint64, msg string, count uint16) {
+	old := slices.Clone(s.Participants)
 	if !slices.Contains(s.Participants, pid) {
 		s.Participants = append(s.Participants, pid)
 	}
-	// the owner hears about every participation, its own included (the console client waits for it)
-	go a.notify(s.Owner, pid, notifParticipant, uint64(s.ID), pid, msg, uint64(count))
-	log.Printf("[match] pid %d joined session %d (%d/%d players, mode %d, attribs %v)", pid, s.ID, len(s.Participants), s.MaxP, s.GameMode, s.Attribs)
+	// the owner hears about every participation, its own included (the console client waits for it); with
+	// VerboseParticipants(Ex) every participant does
+	targets := []uint64{s.Owner}
+	if s.Flags&(gatherVerbose|gatherVerboseEx) != 0 {
+		targets = slices.Clone(s.Participants)
+	}
+	for _, t := range targets {
+		go a.notify(t, pid, notifParticipant, uint64(s.ID), pid, msg, uint64(count))
+	}
+	// The joiner hears about everyone already there (the owner / host first): without it, a player joining an
+	// existing session sent nothing more and gave up after 10 s with 2618-0562 (2026-11-28, 3 players). Sent shortly
+	// after the RMC response so the client already knows the gathering.
+	if pid != s.Owner && len(old) > 0 {
+		gid := uint64(s.ID)
+		others := slices.DeleteFunc(old, func(p uint64) bool { return p == pid })
+		time.AfterFunc(150*time.Millisecond, func() {
+			for _, p := range others {
+				a.notify(pid, p, notifParticipant, gid, p, "", 1)
+			}
+		})
+	}
+	log.Printf("[match] pid %d joined session %d (%d/%d players, mode %d, attribs %v, flags %#x)", pid, s.ID, len(s.Participants), s.MaxP, s.GameMode, s.Attribs, s.Flags)
 }
 
 func (a *App) createLocked(src *Session, owner uint64) *Session {
@@ -290,6 +312,10 @@ func (a *App) removeLocked(s *Session, pid uint64, reason uint32, msg string) {
 		s.Owner = s.Participants[0]
 		for _, p := range s.Participants {
 			go a.notify(p, pid, notifOwnerChanged, uint64(s.ID), s.Owner, "", 0)
+		}
+	} else if s.Flags&(gatherVerbose|gatherVerboseEx) != 0 {
+		for _, p := range s.Participants {
+			go a.notify(p, pid, reason, uint64(s.ID), pid, msg, 0)
 		}
 	} else {
 		go a.notify(s.Owner, pid, reason, uint64(s.ID), pid, msg, 0)
