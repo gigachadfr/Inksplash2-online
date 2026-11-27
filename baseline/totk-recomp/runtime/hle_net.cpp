@@ -453,32 +453,31 @@ static void s_poll(Ctx* c) {
     int timeout = (int)c->x[2];
 #ifdef _WIN32
     if (n == 0) { if (timeout > 0) Sleep(timeout); c->x[0] = 0; return; }   // (WSAPoll rejects an empty set)
-    // The guest's poll bits are the BSD/Linux ones (IN 0x1, PRI 0x2, OUT 0x4, ERR 0x8, HUP 0x10, NVAL 0x20,
-    // RDNORM 0x40, RDBAND 0x80, WRBAND 0x100); Winsock's differ (RDNORM 0x100, WRNORM 0x10, ERR 0x1...): translate
-    // both ways (WSAPoll also rejects POLLPRI and the output-only bits in events).
+    // The guest's poll bits are the Linux ones (IN 0x1, PRI 0x2, OUT 0x4, ERR 0x8, HUP 0x10, NVAL 0x20, RDNORM 0x40,
+    // RDBAND 0x80, WRNORM 0x100, WRBAND 0x200: the game's curl asks 0xc3 to read, 0x104 to write); Winsock's differ
+    // (RDNORM 0x100, WRNORM 0x10, ERR 0x1...): translate both ways. WSAPoll fails (WSAEINVAL) on any flag it does not
+    // take in events (POLLPRI, POLLWRBAND...): only POLLRDNORM / POLLWRNORM go in. (Tester logs: 0x100 was sent as
+    // POLLWRBAND, every poll failed, curl gave up after 20 s = error 2306-0502.)
     std::vector<WSAPOLLFD> w(n);
     for (unsigned long i = 0; i < n; i++) {
         short g = p[i].events, e = 0;
-        if (g & (0x1 | 0x40)) e |= POLLRDNORM;
-        if (g & 0x80) e |= POLLRDBAND;
-        if (g & 0x4) e |= POLLWRNORM;
-        if (g & 0x100) e |= POLLWRBAND;
+        if (g & (0x1 | 0x40 | 0x80)) e |= POLLRDNORM;
+        if (g & (0x4 | 0x100 | 0x200)) e |= POLLWRNORM;
         w[i] = WSAPOLLFD{hs(p[i].fd), e, 0};
     }
     long r = WSAPoll(w.data(), n, timeout);
     for (unsigned long i = 0; i < n; i++) {
         short h = w[i].revents, g = 0, want = p[i].events;
-        if (h & POLLRDNORM) g |= want & (0x1 | 0x40) ? (short)(want & (0x1 | 0x40)) : (short)0x1;
-        if (h & POLLRDBAND) g |= 0x80;
-        if (h & POLLWRNORM) g |= 0x4;
-        if (h & POLLWRBAND) g |= 0x100;
+        if (h & (POLLRDNORM | POLLRDBAND)) g |= want & (0x1 | 0x40) ? (short)(want & (0x1 | 0x40)) : (short)0x1;
+        if (h & POLLWRNORM) g |= want & (0x4 | 0x100) ? (short)(want & (0x4 | 0x100)) : (short)0x4;
         if (h & POLLERR) g |= 0x8;
         if (h & POLLHUP) g |= 0x10;
         if (h & POLLNVAL) g |= 0x20;
         p[i].revents = g;
     }
+    if (r < 0) { static int nlog; if (nlog++ < 8) printf("[net] poll failed (WSA error %d)\n", WSAGetLastError()); }
 #else
-    for (unsigned long i = 0; i < n; i++) p[i].events &= (POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND | POLLWRBAND);
+    for (unsigned long i = 0; i < n; i++) p[i].events &= (POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND | POLLWRNORM | POLLWRBAND);
     long r = poll((pollfd*)p, n, timeout);   // (same layout: int fd, short events, short revents)
 #endif
     c->x[0] = (u64)(s64)ret_or_fail(r);

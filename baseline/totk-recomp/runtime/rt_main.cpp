@@ -20,6 +20,8 @@
 #include <thread>
 #ifdef _WIN32
 #include <tlhelp32.h>
+#include <io.h>
+#include <fcntl.h>
 #include "win/plat_win.h"   // rt_posix_readable and friends (runtime/win/plat_win.cpp)
 #else
 #include <sys/resource.h>
@@ -701,12 +703,63 @@ static void print_stats() {
     for (auto& [n, i] : top) printf("  %10llu %s%s\n", n, g_hle[i] ? "" : "UNIMPL ", g_imp_names[i]);
 }
 
+#ifdef _WIN32
+// Log size guard (Windows: Play.bat sends stdout + stderr to %APPDATA%\Inksplash2\splat2.log). A tester got 80 GB of log
+// in under 10 minutes. Checked once a second by the flush thread: past TOTK_LOG_CAP_MB (default 512, 0 = off) the log
+// keeps its first part and the rest goes to splat2.more.log, which starts over (the previous one kept as
+// splat2.more.prev.log) each time it reaches half the cap: at most 2x the cap on disk, with the start and the latest
+// lines (the crash / the spam itself) kept.
+static void log_guard_tick() {
+    static long long cap = -1;
+    static int part;                      // 0: still the original file; n: n-th .more file
+    static std::wstring more, prev;
+    if (cap < 0) { const char* e = getenv("TOTK_LOG_CAP_MB"); cap = (e ? atoll(e) : 512) << 20; }
+    if (!cap) return;
+    HANDLE h = (HANDLE)_get_osfhandle(1);
+    if (h == INVALID_HANDLE_VALUE || GetFileType(h) != FILE_TYPE_DISK) return;
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < (part ? cap / 2 : cap)) return;
+    if (!part) {
+        wchar_t path[MAX_PATH * 2];
+        DWORD n = GetFinalPathNameByHandleW(h, path, MAX_PATH * 2, 0);
+        if (!n || n >= MAX_PATH * 2) { cap = 0; return; }
+        std::wstring base(path, n);
+        if (!base.compare(0, 4, L"\\\\?\\")) base.erase(0, 4);   // (\\?\ prefix)
+        size_t dot = base.find_last_of(L'.'), slash = base.find_last_of(L"\\/");
+        if (dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash)) base.resize(dot);
+        more = base + L".more.log"; prev = base + L".more.prev.log";
+    } else MoveFileExW(more.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);   // (opened with FILE_SHARE_DELETE)
+    HANDLE nh = CreateFileW(more.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (nh == INVALID_HANDLE_VALUE) { cap = 0; return; }
+    int fd = _open_osfhandle((intptr_t)nh, _O_WRONLY | _O_TEXT);
+    if (fd < 0) { CloseHandle(nh); cap = 0; return; }
+    printf("[log] log over %lld MB: continued in %ls (TOTK_LOG_CAP_MB)\n", (long long)(sz.QuadPart >> 20), more.c_str());
+    fflush(stdout); fflush(stderr);
+    _dup2(fd, 1); _dup2(fd, 2); _close(fd);
+    part++;
+    printf("[log] part %d of the log (started over at %lld MB; the part before is in %ls)\n", part, cap / 2 >> 20,
+           part == 1 ? L"the first log file" : prev.c_str());
+    fflush(stdout);
+}
+// Play at normal priority, without Windows 11's power throttling (EcoQoS: an IDLE_PRIORITY_CLASS process is put in
+// "efficiency mode", on slow cores at low clocks: testers saw shader builds ~10x slower than on Linux).
+static void set_process_priority() {
+    const char* pr = getenv("TOTK_PRIORITY");
+    if (pr && strcmp(pr, "idle") == 0) { SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS); return; }
+    struct { ULONG Version, ControlMask, StateMask; } st = {1, 0x1 | 0x4, 0};   // EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION: off
+    typedef BOOL(WINAPI * SetProcInfo)(HANDLE, int, LPVOID, DWORD);
+    if (auto f = (SetProcInfo)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation"))
+        f(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof st);
+}
+#endif
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
-    // Idle priority class by default: test runs shared the PC with the user's video playback and made its audio crackle
-    // (user 2026-10-14). TOTK_PRIORITY=normal opts out (e.g. for clean perf measurements).
+    // Normal priority by default (players); TOTK_PRIORITY=idle for background test runs (the idle class made a test
+    // share the PC with video playback without crackles, user 2026-10-14, but slows the game itself a lot on Windows 11).
 #ifdef _WIN32
-    { const char* pr = getenv("TOTK_PRIORITY"); if (!pr || strcmp(pr, "normal") != 0) SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS); }
+    set_process_priority();
 #else
     // Linux: normal priority by default (this is the game on the Deck); TOTK_PRIORITY=idle = nice 19 for background test runs
     { const char* pr = getenv("TOTK_PRIORITY"); if (pr && strcmp(pr, "idle") == 0) (void)!setpriority(PRIO_PROCESS, 0, 19); }
@@ -714,7 +767,11 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);   // a log piped into a closed reader must not end the game
 #endif
     // flush once a second: a run killed by `timeout` otherwise loses its last 64 KiB of log (run83 lost its ending)
+#ifdef _WIN32
+    CloseHandle(CreateThread(nullptr, 0, [](LPVOID) -> DWORD { for (;;) { Sleep(1000); fflush(stdout); fflush(stderr); log_guard_tick(); } }, nullptr, 0, nullptr));
+#else
     CloseHandle(CreateThread(nullptr, 0, [](LPVOID) -> DWORD { for (;;) { Sleep(1000); fflush(stdout); fflush(stderr); } }, nullptr, 0, nullptr));
+#endif
 #ifdef _WIN32
     std::string dir = argc > 1 ? argv[1] : getenv("TOTK_IMG") && *getenv("TOTK_IMG") ? getenv("TOTK_IMG") : [] {
         char b[MAX_PATH]; DWORD n = GetModuleFileNameA(nullptr, b, MAX_PATH);

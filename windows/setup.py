@@ -298,6 +298,15 @@ if not "%SERVER%"=="" (
     set "INKSPLASH_BCAT_DIR=%ST%\online\bcat"
   ) || echo Connexion au serveur impossible : le jeu demarre hors ligne.
 )
+rem un journal de plus d'1 Go (ancienne version sans limite) est supprime au lieu d'etre garde
+set "SZ="
+for %%F in ("%ST%\splat2.log") do set "SZ=%%~zF"
+if defined SZ if not "%SZ:~9%"=="" del /q "%ST%\splat2.log"
+set "SZ="
+for %%F in ("%ST%\splat2.prev.log") do set "SZ=%%~zF"
+if defined SZ if not "%SZ:~9%"=="" del /q "%ST%\splat2.prev.log"
+if exist "%ST%\splat2.more.log" del /q "%ST%\splat2.more.log"
+if exist "%ST%\splat2.more.prev.log" del /q "%ST%\splat2.more.prev.log"
 if exist "%ST%\splat2.log" move /y "%ST%\splat2.log" "%ST%\splat2.prev.log" >nul
 echo Journal : %ST%\splat2.log
 "%~dp0totk.exe" > "%ST%\splat2.log" 2>&1
@@ -306,6 +315,7 @@ if not "%CODE%"=="0" (
   echo.
   echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
   echo Envoie ce fichier pour le debogage : %ST%\splat2.log
+  if exist "%ST%\splat2.more.log" echo et aussi : %ST%\splat2.more.log ^(la fin du journal^)
   echo ^(le journal du lancement d'avant est dans splat2.prev.log^)
   explorer /select,"%ST%\splat2.log"
   pause

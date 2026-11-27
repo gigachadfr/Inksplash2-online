@@ -145,6 +145,14 @@ HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
         const DWORD ww = (hw ? *hw == '1' : rt_gpu_bo_available() != 0) ? MEM_WRITE_WATCH : 0;
 #endif
         if (want) g_heap_base = (u64)VirtualAlloc((void*)want, size, MEM_RESERVE | ww, PAGE_READWRITE);
+        // Taken (a Windows AMD tester: err 487, every run): the next fixed addresses, always in the same order, so the
+        // heap still lands at the same place from one run to the next and the shader caches stay valid (a heap placed
+        // "anywhere" set cache/precompile.bin aside every run = minutes of shader compiles entering each area).
+        for (u64 k = 1; want && !g_heap_base && k < 12; k++) {
+            u64 alt = want + k * 0x800000000ull;   // (32 GiB steps, below the images at 0x7100000000)
+            g_heap_base = (u64)VirtualAlloc((void*)alt, size, MEM_RESERVE | ww, PAGE_READWRITE);
+            if (g_heap_base) printf("[os] heap: %llx is taken, fixed fallback address %llx\n", want, alt);
+        }
         if (want && !g_heap_base) printf("[os] heap: %llx is taken (err %lu), placing it anywhere\n", want, GetLastError());
         if (!g_heap_base) g_heap_base = (u64)VirtualAlloc(nullptr, size, MEM_RESERVE | ww, PAGE_READWRITE);
         g_heap_ww = g_heap_base && ww;
