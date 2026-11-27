@@ -1,5 +1,6 @@
 #include <string>
 #include <cstring>
+#include <cstdlib>
 // HLE: nn::oe (applet / operation environment). We present a docked console in boost performance mode, in focus,
 // language en-US, with no pending notification messages. Setters stay default stubs (logged, return 0).
 #include "hle.h"

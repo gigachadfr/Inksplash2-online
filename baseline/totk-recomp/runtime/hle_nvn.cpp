@@ -3,6 +3,7 @@
 // NVN_TRUE so init proceeds; everything else returns 0 until the Vulkan backend implements it.
 #include "hle.h"
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <unordered_map>
