@@ -3,9 +3,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <vma/vk_mem_alloc.h>
 
-struct VmaAllocator_T { VkDevice dev; VkPhysicalDeviceMemoryProperties mp; uint64_t vram_cap; uint32_t vram_heap; };
+struct VmaAllocator_T {
+    VkDevice dev; VkPhysicalDevice phys; VkPhysicalDeviceMemoryProperties mp; uint64_t vram_cap; uint32_t vram_heap;
+    bool budget;                   // no LARECOMP_VRAM_CAP_MB: the limit follows the system's budget (VK_EXT_memory_budget)
+    _Atomic uint64_t budget_cap;   // that limit, in terms of our own live bytes (heap_bytes), refreshed by budget_limit()
+    _Atomic uint64_t budget_at_ms;
+};
 struct VmaAllocation_T { VkDeviceMemory mem; void *mapped; uint32_t type; VkDeviceSize size; uint32_t tag; };
 // Live bytes per caller tag (Deck d16 2026-10-16: 3 GB asked for in a 1 GB VRAM carve-out; which kind of image holds it?).
 // The caller sets vma_shim_tag around a create (textures.c: 1 ASTC decoded to RGBA8, 2 other texture images, 3 block shadows).
@@ -33,7 +39,8 @@ VkResult vmaCreateAllocator(const VmaAllocatorCreateInfo *ci, VmaAllocator *out)
     // when the carve-out is full: it evicts other buffers (ours and the compositor's) to GTT and moves them back at later
     // submits. Deck v2 log (2026-10-16): VRAM 1016/1024 MB, then a 6 s stall inside vkQueueSubmit2 with the whole Deck lagging.
     // There VRAM is the same memory as GTT, so past the cap allocations simply take the other heap's types.
-    // LARECOMP_VRAM_CAP_MB=<MB> (0 = no cap); default on an integrated GPU: the device-local heap minus 384 MB, at least half of it.
+    // LARECOMP_VRAM_CAP_MB=<MB> (0 = no cap); default on an integrated GPU: the device-local heap minus 384 MB, at least half of it;
+    // on a discrete GPU 56 % of the heap.
     VkPhysicalDeviceProperties pp;
     vkGetPhysicalDeviceProperties(ci->physicalDevice, &pp);
     for (uint32_t h = 0; h < a->mp.memoryHeapCount; h++)
@@ -41,11 +48,26 @@ VkResult vmaCreateAllocator(const VmaAllocatorCreateInfo *ci, VmaAllocator *out)
             (!a->vram_cap || a->mp.memoryHeaps[h].size > a->mp.memoryHeaps[a->vram_heap].size))
             a->vram_heap = h, a->vram_cap = 1;
     uint64_t hs = a->vram_cap ? a->mp.memoryHeaps[a->vram_heap].size : 0, cap = 0;
+    a->phys = ci->physicalDevice;
     const char *e = getenv("LARECOMP_VRAM_CAP_MB");
     if (e) cap = strtoull(e, NULL, 0) << 20;
     else if (pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && hs) cap = hs - (hs / 2 < (384ull << 20) ? hs / 2 : 384ull << 20);
+    else if (hs) {
+        // Discrete GPU: left uncapped the game fills VRAM (textures it keeps alive) until the NVIDIA driver fails (a hang on
+        // Linux, an access violation inside vkQueueSubmit on Windows: tester log 2026-11-27, usage 7.3 GB > budget 7.2 GB).
+        // The limit follows what the system gives this process (VK_EXT_memory_budget: VRAM minus what the desktop and the
+        // other programs use, updated as they change), minus a margin for the driver; 56 % of VRAM without that extension.
+        uint32_t n = 0;
+        vkEnumerateDeviceExtensionProperties(a->phys, NULL, &n, NULL);
+        VkExtensionProperties *ex = calloc(n ? n : 1, sizeof *ex);
+        vkEnumerateDeviceExtensionProperties(a->phys, NULL, &n, ex);
+        for (uint32_t i = 0; i < n; i++) if (!strcmp(ex[i].extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) a->budget = true;
+        free(ex);
+        cap = a->budget ? ~0ull : hs / 100 * 56;
+    }
     a->vram_cap = cap;
-    if (cap) fprintf(stderr, "[vma] VRAM cap %llu MB of the %llu MB device-local heap %u (LARECOMP_VRAM_CAP_MB): allocations past it go to the other heap\n",
+    if (a->budget) fprintf(stderr, "[vma] VRAM limit: the system's budget for this process (VK_EXT_memory_budget) minus a margin; LARECOMP_VRAM_CAP_MB=<MB> to fix it\n");
+    else if (cap) fprintf(stderr, "[vma] VRAM cap %llu MB of the %llu MB device-local heap %u (LARECOMP_VRAM_CAP_MB): allocations past it go to the other heap\n",
                      (unsigned long long)(cap >> 20), (unsigned long long)(hs >> 20), a->vram_heap);
     *out = a;
     return VK_SUCCESS;
@@ -64,6 +86,28 @@ static int pick_type(VmaAllocator a, uint32_t bits, VkMemoryPropertyFlags need, 
     return best;
 }
 
+static uint64_t now_ms(void) { struct timespec ts; timespec_get(&ts, TIME_UTC); return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
+// The VRAM limit in terms of our live bytes. Budget mode: re-read the budget at most every 250 ms; allowed = what we hold now
+// + (budget - process usage - margin), margin = max(512 MB, 8 % of the heap) for the driver's own allocations.
+static uint64_t vram_limit(VmaAllocator a) {
+    if (!a->budget) return a->vram_cap;
+    uint64_t t = now_ms();
+    if (a->budget_cap && t - a->budget_at_ms < 250) return a->budget_cap;
+    a->budget_at_ms = t;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT bud = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 mp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bud};
+    vkGetPhysicalDeviceMemoryProperties2(a->phys, &mp);
+    uint64_t hs = a->mp.memoryHeaps[a->vram_heap].size, b = bud.heapBudget[a->vram_heap], u = bud.heapUsage[a->vram_heap];
+    uint64_t margin = hs / 100 * 8 > (512ull << 20) ? hs / 100 * 8 : 512ull << 20, ours = heap_bytes[a->vram_heap];
+    uint64_t cap = b == 0 ? hs / 100 * 56 : b > u + margin ? ours + (b - u - margin) : (ours > (u + margin - b) ? ours - (u + margin - b) : 0);
+    static int logged;
+    if (!logged++) fprintf(stderr, "[vma] VRAM budget %llu MB (heap %llu MB), process usage %llu MB: limit for our allocations %llu MB\n",
+                           (unsigned long long)(b >> 20), (unsigned long long)(hs >> 20), (unsigned long long)(u >> 20),
+                           (unsigned long long)(cap >> 20));
+    a->budget_cap = cap ? cap : 1;
+    return a->budget_cap;
+}
+
 static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out,
                           VmaAllocationInfo *info) {
     bool host = ai->flags & (VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
@@ -76,13 +120,13 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
     // next best type of the same request is tried before giving up (`need` flags stay required, so the alias mirror's
     // DEVICE_LOCAL buffer still fails cleanly and exec.c falls back).
     uint32_t bits = req.memoryTypeBits;
-    if (a->vram_cap && !(need & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && heap_bytes[a->vram_heap] + req.size > a->vram_cap) {
+    if (a->vram_cap && !(need & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && heap_bytes[a->vram_heap] + req.size > vram_limit(a)) {
         uint32_t other = 0;
         for (uint32_t i = 0; i < a->mp.memoryTypeCount; i++)
             if (a->mp.memoryTypes[i].heapIndex != a->vram_heap) other |= 1u << i;
         if (bits & other) {
             static int logged;
-            if (!logged++) fprintf(stderr, "[vma] VRAM cap reached (%llu MB in use): further allocations in the other heap\n",
+            if (!logged++) fprintf(stderr, "[vma] VRAM limit reached (%llu MB in use): further allocations in the other heap\n",
                                    (unsigned long long)(heap_bytes[a->vram_heap] >> 20));
             bits &= other;
             want &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;

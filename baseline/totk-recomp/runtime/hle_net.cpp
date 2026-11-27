@@ -453,10 +453,30 @@ static void s_poll(Ctx* c) {
     int timeout = (int)c->x[2];
 #ifdef _WIN32
     if (n == 0) { if (timeout > 0) Sleep(timeout); c->x[0] = 0; return; }   // (WSAPoll rejects an empty set)
+    // The guest's poll bits are the BSD/Linux ones (IN 0x1, PRI 0x2, OUT 0x4, ERR 0x8, HUP 0x10, NVAL 0x20,
+    // RDNORM 0x40, RDBAND 0x80, WRBAND 0x100); Winsock's differ (RDNORM 0x100, WRNORM 0x10, ERR 0x1...): translate
+    // both ways (WSAPoll also rejects POLLPRI and the output-only bits in events).
     std::vector<WSAPOLLFD> w(n);
-    for (unsigned long i = 0; i < n; i++) w[i] = WSAPOLLFD{hs(p[i].fd), (short)(p[i].events & (POLLRDNORM | POLLRDBAND | POLLWRNORM | POLLIN | POLLOUT)), 0};
+    for (unsigned long i = 0; i < n; i++) {
+        short g = p[i].events, e = 0;
+        if (g & (0x1 | 0x40)) e |= POLLRDNORM;
+        if (g & 0x80) e |= POLLRDBAND;
+        if (g & 0x4) e |= POLLWRNORM;
+        if (g & 0x100) e |= POLLWRBAND;
+        w[i] = WSAPOLLFD{hs(p[i].fd), e, 0};
+    }
     long r = WSAPoll(w.data(), n, timeout);
-    for (unsigned long i = 0; i < n; i++) p[i].revents = w[i].revents;
+    for (unsigned long i = 0; i < n; i++) {
+        short h = w[i].revents, g = 0, want = p[i].events;
+        if (h & POLLRDNORM) g |= want & (0x1 | 0x40) ? (short)(want & (0x1 | 0x40)) : (short)0x1;
+        if (h & POLLRDBAND) g |= 0x80;
+        if (h & POLLWRNORM) g |= 0x4;
+        if (h & POLLWRBAND) g |= 0x100;
+        if (h & POLLERR) g |= 0x8;
+        if (h & POLLHUP) g |= 0x10;
+        if (h & POLLNVAL) g |= 0x20;
+        p[i].revents = g;
+    }
 #else
     for (unsigned long i = 0; i < n; i++) p[i].events &= (POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND | POLLWRBAND);
     long r = poll((pollfd*)p, n, timeout);   // (same layout: int fd, short events, short revents)

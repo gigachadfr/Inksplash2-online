@@ -38,7 +38,8 @@ export LARECOMP_OCCLUSION="${LARECOMP_OCCLUSION:-real}"
 export LARECOMP_VK_WB_ALWAYS="${LARECOMP_VK_WB_ALWAYS:-0}"
 # mémoire vidéo max pour le jeu (le reste va en RAM) : la carte a 8 Go et le bureau en utilise ~2,3 ;
 # sans limite le jeu remplit la VRAM et le pilote NVIDIA finit par se bloquer (NV_ERR_NO_MEMORY puis STATE_IN_USE)
-export LARECOMP_VRAM_CAP_MB="${LARECOMP_VRAM_CAP_MB:-4500}"
+# (par défaut : le budget que le système donne au jeu, moins une marge ; LARECOMP_VRAM_CAP_MB=4500 pour l'ancien plafond fixe)
+[ -n "${LARECOMP_VRAM_CAP_MB:-}" ] && export LARECOMP_VRAM_CAP_MB
 # en ligne (serveur Inksplash2) : INKSPLASH_ONLINE=https://serveur -> connexion Discord (navigateur la 1re fois), jeton,
 # horaires BCAT et réglages réseau via inksplash2-login ; INKSPLASH_ONLINE=local -> serveur de test sur ce PC
 # compte : $state/online/account.txt ; contenu BCAT (horaires) : $state/online/bcat ; INKSPLASH_RELOGIN=1 pour changer de compte
