@@ -36,12 +36,27 @@ def die(msg):
     sys.exit(1)
 
 
-def done(step):
-    return os.path.exists(os.path.join(WORK, '.done_' + step))
+def done(step, stamp=None):
+    p = os.path.join(WORK, '.done_' + step)
+    if not os.path.exists(p):
+        return False
+    return stamp is None or stamp in open(p).read()
 
 
-def mark(step):
-    open(os.path.join(WORK, '.done_' + step), 'w').write(time.ctime() + '\n')
+def mark(step, stamp=None):
+    open(os.path.join(WORK, '.done_' + step), 'w').write(time.ctime() + '\n' + (stamp + '\n' if stamp else ''))
+
+
+def recomp_stamp():
+    """Empreinte du recompilateur : si une mise à jour (update.bat) le change, le code du jeu est regénéré."""
+    import glob
+    h = hashlib.sha256()
+    files = [os.path.join(TR, 'tools', 'nso.py'), os.path.join(TR, 'tools', 'funcs.py')]
+    files += [f for f in sorted(glob.glob(os.path.join(TR, 'tools', 'recomp', '*.py'))) if 'mkninja' not in f]
+    for f in files:
+        if os.path.exists(f):
+            h.update(open(f, 'rb').read())
+    return 'recomp ' + h.hexdigest()
 
 
 # ---------------------------------------------------------------- machine checks
@@ -194,13 +209,16 @@ def lift(data):
         for m in ('main', 'sdk'):
             run([py, os.path.join(TR, 'tools', 'funcs.py'), os.path.join(img, m), os.path.join(img, f'funcs_{m}.json')], f'funcs_{m}.log')
         mark('funcs')
-    if not done('gen'):
+    stamp = recomp_stamp()
+    if not done('gen', stamp) and done('gen') and not open(os.path.join(WORK, '.done_gen')).read().count('recomp '):
+        mark('gen', stamp)   # (installé avant l'empreinte : on suppose le code à jour)
+    if not done('gen', stamp):
         shutil.rmtree(gen, ignore_errors=True)
         g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
         run([py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main')], 'gen_main.log')
         run([py, g, os.path.join(img, 'sdk'), os.path.join(img, 'funcs_sdk.json'), os.path.join(gen, 'sdk'),
              '--base', '0x7180000000', '--prefix', 's', '--plt-all'], 'gen_sdk.log')
-        mark('gen')
+        mark('gen', stamp)
     return img, gen
 
 

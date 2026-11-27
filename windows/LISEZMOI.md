@@ -21,6 +21,12 @@ dossier `Splatoon2` que l'installateur crée est pour toi seul (ne le partage pa
    En cas de souci, envoie `windows\cache\setup.log` (et le dernier journal de `windows\cache`).
 4. Lance le jeu avec `windows\Splatoon2\Jouer.bat`.
 
+## Mettre à jour
+
+Double-clique sur `windows\update.bat` : il télécharge la dernière version depuis GitHub, remplace les fichiers du
+projet (sans toucher à `windows\jeu`, `work`, `cache` ni `Splatoon2`) puis relance `setup.bat`, qui ne recompile que
+ce qui a changé. Pas besoin de retélécharger le ZIP.
+
 ## En ligne
 
 La première fois, `Jouer.bat` ouvre ton navigateur pour te connecter avec **Discord** (ton pseudo Discord devient ton nom

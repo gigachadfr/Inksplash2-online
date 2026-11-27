@@ -13,7 +13,7 @@ système de la Switch sont réécrites en C++ (réseau, comptes, sauvegardes, so
 ## 🎮 Jouer
 
 - **Windows 10/11 :** suis le guide [`windows/LISEZMOI.md`](windows/LISEZMOI.md). En résumé : tes `.nsp` et
-  `prod.keys` dans `windows\jeu`, double-clic sur `windows\setup.bat`, puis `Jouer.bat`.
+  `prod.keys` dans `windows\jeu`, double-clic sur `windows\setup.bat`, puis `Jouer.bat`. Pour mettre à jour : `windows\update.bat`.
 - **Linux :** lanceur [`linux/inksplash2.sh`](linux/inksplash2.sh) (compilation : voir
   [`notes/HANDOFF.md`](notes/HANDOFF.md) et [`notes/INK_NOTES.md`](notes/INK_NOTES.md)).
 
