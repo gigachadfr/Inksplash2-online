@@ -202,9 +202,13 @@ def lift(data):
     img = os.path.join(WORK, 'img')
     gen = os.path.join(WORK, 'gen')
     moved = os.path.join(OUT, 'data', 'img')   # (assemble() moved the images into the game folder)
-    if not os.path.isdir(os.path.join(img, 'main')) and os.path.isdir(os.path.join(moved, 'main')):
+    if not os.path.exists(os.path.join(img, 'main.json')) and os.path.exists(os.path.join(moved, 'main.json')):
         shutil.rmtree(img, ignore_errors=True)
         shutil.move(moved, img)
+    if not os.path.exists(os.path.join(img, 'main.json')):   # images gone: redo them (needs work\data\exefs)
+        for st in ('nso', 'funcs'):
+            if done(st):
+                os.remove(os.path.join(WORK, '.done_' + st))
     if not done('nso'):
         os.makedirs(img, exist_ok=True)
         for m in ('main', 'sdk', 'rtld'):
