@@ -111,7 +111,17 @@ static bool io_log_ok(long r) {
 // (main+0x2522060) treats 4/11/12/16 as "retry" and 100/104/107/110 as connection loss. On a Linux host: unchanged.
 // (Socket option levels/names, msg flags and sockaddr are FreeBSD's; fcntl flags are Linux's, O_NONBLOCK 0x800.)
 static thread_local int t_errno;
-static int fail() { t_errno = host_errno(); return -1; }
+extern thread_local const char* t_hle_cur;   // (rt_main.cpp: the import running on this thread)
+// Every failed socket call is logged (not "would block" / "in progress" / "already"), at most 200 lines, without
+// INKSPLASH_NET_LOG: a joiner's 2618-0007 (Pia 0x10c07) right after GetSessionURLs left no trace (2026-11-28).
+static int fail() {
+    t_errno = host_errno();
+    if (t_errno != 11 && t_errno != 115 && t_errno != 114) {
+        static std::atomic<int> n{0};
+        if (n++ < 200) printf("[net] %s failed: errno %d\n", t_hle_cur ? t_hle_cur : "socket call", t_errno);
+    }
+    return -1;
+}
 static long ret_or_fail(long r) { if (r < 0) return fail(); return r; }
 
 // ---------------------------------------------------------------- sockaddr (BSD <-> Linux)
