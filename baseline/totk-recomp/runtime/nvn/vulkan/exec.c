@@ -1150,10 +1150,33 @@ static void *worker(void *a) {
 }
 
 static bool g_bake_sync;  // draw_(): the draw renders into a 3D / BC target (one-shot bake): its program builds now
+// LARECOMP_SYNC_SHADERS: unset = async (draws skipped while their program builds on the workers), 1 = every build on
+// first use, blocking, one after the other; "persistent" = async for the render targets the game draws every frame (a
+// skipped draw there is redrawn the next frame) and blocking for the others: one-shot / intermittent targets (BRDF LUT,
+// static shadow map, ink paint, bakes) that nothing redraws (INK_NOTES: black eyes when the LUT draw was skipped).
+// Windows AMD tester: the driver takes 1.5-3 s per new program, 79 at once entering the tutorial = 124 s for one frame
+// with =1; the workers build them side by side instead.
+static int shader_mode(void) {   // 0 async, 1 sync, 2 persistent
+    static int m = -1;
+    if (m < 0) {
+        const char *e = getenv("LARECOMP_SYNC_SHADERS");
+        m = !e || !*e || !strcmp(e, "0") ? 0 : !strcmp(e, "persistent") ? 2 : 1;
+    }
+    return m;
+}
 static bool sync_shaders(void) {
-    static int v = -1;
-    if (v < 0) v = getenv("LARECOMP_SYNC_SHADERS") != NULL;
-    return v || g_bake_sync;
+    return shader_mode() == 1 || g_bake_sync;
+}
+// "persistent" mode: was this render target (by storage address) also drawn in one of the two previous frames?
+uint64_t renderer_present_count(void);
+static bool target_continuous(uint64_t addr) {
+    static struct { uint64_t addr, cur, prev; } tab[4096];
+    uint64_t f = renderer_present_count() + 1;
+    uint32_t i = (uint32_t)((addr >> 8) * 0x9E3779B97F4A7C15ull >> 52) & 4095;
+    for (int n = 0; n < 8 && tab[i].addr && tab[i].addr != addr; n++) i = (i + 1) & 4095;
+    if (tab[i].addr != addr) { tab[i].addr = addr; tab[i].cur = f; tab[i].prev = 0; return false; }
+    if (tab[i].cur != f) { tab[i].prev = tab[i].cur; tab[i].cur = f; }
+    return tab[i].prev && tab[i].prev + 2 >= f;
 }
 
 // Shader translation: one dedicated thread (the translator isn't re-entrant - translate.c's RSC2 string ring - and
@@ -6305,7 +6328,8 @@ static CsProg *compute_program(NvnProgram *np) {
     if (ck) { pc_cs_get(ck, cp); pc_record_comp(ss->code_addr, cmax, csize, chash, ck, local); }
     // SPIR-V already in the disk cache: build it here (module + pipeline-cache hit, about a millisecond) instead of
     // skipping the dispatch, which holds the frame (the user's 10-15 PC session: 20 holds for a compute shader alone)
-    if (vk_spirv_cached(cp->si->msl, STAGE_COMPUTE)) build_compute(cp);
+    // ("persistent" mode: compute builds block, a skipped dispatch is lost work: the BC encodes at the tutorial)
+    if (vk_spirv_cached(cp->si->msl, STAGE_COMPUTE) || shader_mode() == 2) build_compute(cp);
     else run_job(build_compute, cp);
     return cp;
 }
@@ -6314,6 +6338,10 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
     if (!st.program || !gx || !gy || !gz) return;
     CsProg *cp = compute_program(st.program);
+    if (cp && atomic_load(&cp->p.state) == 0 && shader_mode() == 2) {   // (queued by the precompile: wait for it)
+        uint64_t t0 = SDL_GetTicksNS();
+        while (atomic_load(&cp->p.state) == 0 && SDL_GetTicksNS() - t0 < 60000000000ull) SDL_Delay(1);
+    }
     if (!cp || atomic_load(&cp->p.state) != 1) { stat_skipped++; stat_skip_why[6]++; if (cp && atomic_load(&cp->p.state) == 0) g_skip_comp_frame++; return; }
     // more than 2^28 threads in one dispatch is a garbage size, not TotK: skipped instead of hanging the GPU
     uint64_t threads = (uint64_t)gx * gy * gz * cp->local[0] * cp->local[1] * cp->local[2];
@@ -6418,12 +6446,19 @@ static void draw_(CmdRec *r, bool indexed) {
         NvnTexture *t = st.rt.color[i];
         if (t && (t->target == 2 || (t->format >= 0x41 && t->format <= 0x50))) g_draw_bake = true;
     }
+    if (shader_mode() == 2) {   // (every target checked: each one's history must be kept up to date)
+        bool once = false;
+        for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i] && !target_continuous(st.rt.color[i]->addr)) once = true;
+        if (st.rt.depth && !target_continuous(st.rt.depth->addr)) once = true;
+        if (once) g_draw_bake = true;
+    }
     g_bake_sync = g_draw_bake;
     Prog *pr = get_program(st.program, &vkey, &fkey);
     g_bake_sync = false;
     if (g_draw_bake && pr && atomic_load(&pr->state) == 0) {   // (queued earlier, or by the precompile: wait for it)
         uint64_t t0 = SDL_GetTicksNS();
-        while (atomic_load(&pr->state) == 0 && SDL_GetTicksNS() - t0 < 3000000000ull) SDL_Delay(1);
+        uint64_t limit = shader_mode() == 2 ? 60000000000ull : 3000000000ull;   // (persistent: behind a worker backlog)
+        while (atomic_load(&pr->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
         prof_bake_waits++;
         prof_bake_wait_ns += SDL_GetTicksNS() - t0;
     }
@@ -6802,7 +6837,7 @@ static void draw_(CmdRec *r, bool indexed) {
             build_pipeline_body(pp);
             prof_pipe_inline++;
         } else {
-            uint64_t limit = g_draw_bake ? 3000000000ull : 100000000ull;
+            uint64_t limit = g_draw_bake ? (shader_mode() == 2 ? 60000000000ull : 3000000000ull) : 100000000ull;
             while (atomic_load(&pp->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
             prof_pipe_waited++;
         }

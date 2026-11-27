@@ -287,7 +287,7 @@ set TOTK_NVN_INT=0=53
 set TOTK_FPS=0
 set TOTK_AUX=bypass
 set TOTK_SHADOW_SCALE=1
-set LARECOMP_SYNC_SHADERS=1
+set LARECOMP_SYNC_SHADERS=persistent
 set LARECOMP_OCCLUSION=real
 rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVER= (vide) pour jouer hors ligne
 if not defined SERVER set "SERVER=__SERVER__"
@@ -298,15 +298,9 @@ if not "%SERVER%"=="" (
     set "INKSPLASH_BCAT_DIR=%ST%\online\bcat"
   ) || echo Connexion au serveur impossible : le jeu demarre hors ligne.
 )
-rem un journal de plus d'1 Go (ancienne version sans limite) est supprime au lieu d'etre garde
-set "SZ="
-for %%F in ("%ST%\splat2.log") do set "SZ=%%~zF"
-if defined SZ if not "%SZ:~9%"=="" del /q "%ST%\splat2.log"
-set "SZ="
-for %%F in ("%ST%\splat2.prev.log") do set "SZ=%%~zF"
-if defined SZ if not "%SZ:~9%"=="" del /q "%ST%\splat2.prev.log"
-if exist "%ST%\splat2.more.log" del /q "%ST%\splat2.more.log"
-if exist "%ST%\splat2.more.prev.log" del /q "%ST%\splat2.more.prev.log"
+rem un journal de plus d'1 Go (ancienne version sans limite) est supprime ; les suites (.more) du lancement d'avant aussi
+for %%F in ("%ST%\splat2*.log") do if %%~zF GEQ 1000000000 del /q "%%~fF"
+del /q "%ST%\splat2.more*.log" 2>nul
 if exist "%ST%\splat2.log" move /y "%ST%\splat2.log" "%ST%\splat2.prev.log" >nul
 echo Journal : %ST%\splat2.log
 "%~dp0totk.exe" > "%ST%\splat2.log" 2>&1
