@@ -32,7 +32,7 @@
     },
     "login": {
       "release": "inksplash2-login.exe",
-      "sha256": "c419aff49c90cd8bc2c91205f0012696bede447d9d0cad3a48e6daa321f16fb7"
+      "sha256": "aac224a766dbc2794f6f37b2412127413591d0ebceef04b5be7df90cf203fc16"
     }
   }
 }

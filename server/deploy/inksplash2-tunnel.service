@@ -1,0 +1,15 @@
+# Temporary hosting on a home machine behind a Cloudflare tunnel (no open port, no UDP): user service.
+#   ~/.config/systemd/user/inksplash2.service ; systemctl --user enable --now inksplash2
+#   (sudo loginctl enable-linger <user> so it keeps running without an open session)
+[Unit]
+Description=Inksplash2 online server (behind the Cloudflare tunnel)
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/inksplash2/inksplash2.env
+ExecStart=%h/inksplash2/bin/inksplash2-server -listen 127.0.0.1:8650 -behind-proxy -public-addr g2df33d01-lp1.s.n.srv.nintendo.net -public-port 443 -data %h/inksplash2/data
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

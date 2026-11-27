@@ -8,6 +8,7 @@
 // nintendo.net / nintendo.com resolve to INKSPLASH_SERVER_IP, the second NAT-check host (nncs2-*) to INKSPLASH_NAT_IP
 // (default: the server address; the NAT check compares two vantage points, so a real deployment gives a second one),
 // the first one (nncs1-*) to INKSPLASH_NCS_IP when set (when INKSPLASH_SERVER_IP is a host name).
+// INKSPLASH_NATCHECK=local (server behind an HTTP-only tunnel, no UDP): the NAT check is answered here, see below.
 // Other names resolve normally unless INKSPLASH_NET_STRICT=1 (then they fail). INKSPLASH_NET_LOG=1 logs every call.
 #include "hle.h"
 #include <cstdio>
@@ -161,6 +162,74 @@ static bool map_sockopt(int lvl, int name, int* hl, int* hn) {
     return false;
 }
 
+// ---------------------------------------------------------------- local NAT check (INKSPLASH_NATCHECK=local)
+// The NAT check servers (nncs1 / nncs2, 16-byte {type, external port, external ip, server ip} on 10025 / 10125;
+// 33334 / 33335 only receive) need UDP, which an HTTP tunnel does not carry. Here nncs1/nncs2 resolve to TEST-NET
+// addresses that never leave the machine: a message sent to them is answered by a loopback helper socket standing
+// for the right server address/port (same, other port, other address: like the real server), so the reply goes
+// through the kernel (Poll sees it) and RecvFrom rewrites its source. The external address reported is
+// INKSPLASH_PUBLIC_IP (what our server saw, from inksplash2-login) with the socket's own port: an endpoint-
+// independent, port-preserving NAT, which is what most home routers are.
+static constexpr u32 kFakeNcs1 = 0xC0000201, kFakeNcs2 = 0xC0000202;   // 192.0.2.1 / 192.0.2.2
+static bool natcheck_local() {
+    static const bool on = env_s("INKSPLASH_NATCHECK") && !strcmp(env_s("INKSPLASH_NATCHECK"), "local");
+    return on;
+}
+struct FakeNcs { u32 ip; u16 port; u32 bind_ip; HSock h; u16 hport; };
+static std::mutex g_fake_m;
+static std::vector<FakeNcs> g_fake;
+static u16 nat_alt_port(u16 p) { return p == 10025 ? 10125 : p == 10125 ? 10025 : p == 33334 ? 33335 : p == 33335 ? 33334 : p; }
+static FakeNcs* fake_helper(u32 ip, u16 port, u32 bind_ip) {   // (g_fake_m held)
+    for (auto& f : g_fake) if (f.ip == ip && f.port == port && f.bind_ip == bind_ip) return &f;
+    HSock h = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(bind_ip);
+    socklen_t l = sizeof a;
+    if (bind(h, (sockaddr*)&a, sizeof a) != 0 || getsockname(h, (sockaddr*)&a, &l) != 0) return nullptr;
+    g_fake.push_back({ip, port, bind_ip, h, ntohs(a.sin_port)});
+    return &g_fake.back();
+}
+static bool is_fake_ncs(const sockaddr_in& a) {
+    u32 ip = ntohl(a.sin_addr.s_addr);
+    return natcheck_local() && a.sin_family == AF_INET && (ip == kFakeNcs1 || ip == kFakeNcs2);
+}
+// a message to a fake NAT check server: answer it (nothing goes on the network); returns the "sent" length
+static long natcheck_send(int fd, const u8* b, size_t n, const sockaddr_in& to) {
+    u32 ip = ntohl(to.sin_addr.s_addr); u16 port = ntohs(to.sin_port);
+    if (port == 33334 || port == 33335 || n != 16) { NLOG("[net] natcheck: %zu bytes to %s (no reply)\n", n, addr_str(to).c_str()); return (long)n; }
+    sockaddr_in me{}; socklen_t ml = sizeof me;
+    if (getsockname(hs(fd), (sockaddr*)&me, &ml) != 0) return (long)n;
+    u32 typ = (u32)b[0] << 24 | (u32)b[1] << 16 | (u32)b[2] << 8 | b[3];
+    u32 src_ip = ip; u16 src_port = port;
+    if (typ == 2) { src_ip = ip == kFakeNcs1 ? kFakeNcs2 : kFakeNcs1; src_port = nat_alt_port(port); }
+    else if (typ == 3 || typ == 102) src_port = nat_alt_port(port);
+    u8 out[16];
+    memcpy(out, b, 4);
+    u32 ext = 0;
+    if (const char* p = env_s("INKSPLASH_PUBLIC_IP")) { in_addr a; if (inet_pton(AF_INET, p, &a) == 1) ext = ntohl(a.s_addr); }
+    u16 eport = ntohs(me.sin_port);
+    u8 tail[12] = {0, 0, (u8)(eport >> 8), (u8)eport, (u8)(ext >> 24), (u8)(ext >> 16), (u8)(ext >> 8), (u8)ext,
+                   (u8)(kFakeNcs1 >> 24), (u8)(kFakeNcs1 >> 16), (u8)(kFakeNcs1 >> 8), (u8)kFakeNcs1};
+    memcpy(out + 4, tail, 12);
+    u32 dst_ip = ntohl(me.sin_addr.s_addr) ? ntohl(me.sin_addr.s_addr) : 0x7f000001;
+    std::lock_guard<std::mutex> l(g_fake_m);
+    FakeNcs* f = fake_helper(src_ip, src_port, dst_ip);
+    if (!f) return (long)n;
+    sockaddr_in d{}; d.sin_family = AF_INET; d.sin_addr.s_addr = htonl(dst_ip); d.sin_port = me.sin_port;
+    sendto(f->h, (const char*)out, 16, 0, (sockaddr*)&d, sizeof d);
+    sockaddr_in from{}; from.sin_family = AF_INET; from.sin_addr.s_addr = htonl(src_ip); from.sin_port = htons(src_port);
+    printf("[net] natcheck (local): type %u to %s, reply from %s\n", typ, addr_str(to).c_str(), addr_str(from).c_str());
+    return (long)n;
+}
+// RecvFrom: a reply from a helper socket comes "from" the NAT check server it stands for
+static void natcheck_source(sockaddr_storage* st) {
+    if (!natcheck_local() || st->ss_family != AF_INET) return;
+    sockaddr_in* a = (sockaddr_in*)st;
+    u32 ip = ntohl(a->sin_addr.s_addr); u16 port = ntohs(a->sin_port);
+    std::lock_guard<std::mutex> l(g_fake_m);
+    for (auto& f : g_fake)
+        if (f.hport == port && f.bind_ip == ip) { a->sin_addr.s_addr = htonl(f.ip); a->sin_port = htons(f.port); return; }
+}
+
 // ---------------------------------------------------------------- name resolution (with the server redirect)
 static bool ends_with(const std::string& s, const char* suf) { size_t n = strlen(suf); return s.size() >= n && s.compare(s.size() - n, n, suf) == 0; }
 static bool redirect_ip(const char* name, in_addr* out) {
@@ -168,6 +237,10 @@ static bool redirect_ip(const char* name, in_addr* out) {
     std::string n = name;
     for (auto& ch : n) ch = (char)tolower((unsigned char)ch);
     if (!ends_with(n, ".nintendo.net") && !ends_with(n, ".nintendo.com") && n != "nintendo.net") return false;
+    if (natcheck_local() && (n.rfind("nncs1-", 0) == 0 || n.rfind("nncs2-", 0) == 0)) {
+        out->s_addr = htonl(n[4] == '1' ? kFakeNcs1 : kFakeNcs2);
+        return true;
+    }
     const char* ip = env_s("INKSPLASH_SERVER_IP");
     if (n.rfind("nncs1-", 0) == 0 && env_s("INKSPLASH_NCS_IP")) ip = env_s("INKSPLASH_NCS_IP");
     if (n.rfind("nncs2-", 0) == 0 && env_s("INKSPLASH_NAT_IP")) ip = env_s("INKSPLASH_NAT_IP");
@@ -355,6 +428,7 @@ HLE_AS(sock_Recv, "_ZN2nn6socket4RecvEiPvmi") { s_recv(c); }
 HLE_AS(nnsock_Recv, "nnsocketRecv") { s_recv(c); }
 HLE_AS(sock_SendTo, "_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj") {
     sockaddr_in a; bool has = to_host_addr((const void*)c->x[4], (u32)c->x[5], &a);
+    if (has && is_fake_ncs(a)) { c->x[0] = (u64)natcheck_send((int)c->x[0], (const u8*)c->x[1], (size_t)c->x[2], a); return; }
     DONTWAIT_CHECK((int)c->x[0], (int)c->x[3], POLLWRNORM)
     long r = sendto(hs((int)c->x[0]), (const char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]), has ? (sockaddr*)&a : nullptr, has ? sizeof a : 0);
     NLOG("[net] sendto(%d, %llu, %s) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], has ? addr_str(a).c_str() : "-", r);
@@ -367,7 +441,7 @@ HLE_AS(sock_RecvFrom, "_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj") {
 #ifdef _WIN32
     if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) r = (long)c->x[2];   // (truncated datagram: POSIX returns the cut length)
 #endif
-    if (r >= 0) to_guest_addr(&a, (void*)c->x[4], (u32*)c->x[5]);
+    if (r >= 0) { natcheck_source(&a); to_guest_addr(&a, (void*)c->x[4], (u32*)c->x[5]); }
     NLOG("[net] recvfrom(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
     c->x[0] = (u64)(s64)ret_or_fail(r);
 }

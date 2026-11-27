@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,16 +68,31 @@ type session struct {
 	conns map[[2]uint8]*Conn // (client port, server port)
 }
 
+// TrustProxy: the listener is a loopback behind an HTTPS proxy (Cloudflare tunnel); the client's address is in
+// CF-Connecting-IP / X-Forwarded-For (first entry). Otherwise those headers are ignored.
+var TrustProxy bool
+
+// ClientAddr: the client's address ("ip" behind a proxy, else "ip:port").
+func ClientAddr(r *http.Request) string {
+	if TrustProxy {
+		if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
+		}
+		if f := r.Header.Get("X-Forwarded-For"); f != "" {
+			ip, _, _ := strings.Cut(f, ",")
+			return strings.TrimSpace(ip)
+		}
+	}
+	return r.RemoteAddr
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws, err := upgrade(w, r)
 	if err != nil {
 		http.Error(w, "websocket only", http.StatusBadRequest)
 		return
 	}
-	addr := r.RemoteAddr
-	if f := r.Header.Get("X-Forwarded-For"); f != "" {
-		addr = f
-	}
+	addr := ClientAddr(r)
 	log.Printf("[prudp] %s: websocket open (host %s)", addr, r.Host)
 	ss := &session{ws: ws, srv: s, addr: addr, conns: map[[2]uint8]*Conn{}}
 	defer func() {

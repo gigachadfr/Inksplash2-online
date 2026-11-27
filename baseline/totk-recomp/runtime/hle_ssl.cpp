@@ -10,17 +10,24 @@
 //                             writes it after checking the server over HTTPS with the system's certificate store
 //   INKSPLASH_CA=<pem file>   verify the server against this CA (chain + host name = the name the game asked for)
 //   (neither)                 no verification (local tests with a self-signed server certificate)
+//   INKSPLASH_SERVER_HOST=<name>  the server sits behind an HTTPS proxy (Cloudflare tunnel): connections to Nintendo
+//                             host names use this name instead (TLS SNI, certificate check against the system's
+//                             certificate store, and the HTTP Host header), so the proxy routes them to our server
 // INKSPLASH_NET_LOG=1 logs every TLS call.
 #include "hle.h"
 #ifdef _WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #define strcasecmp _stricmp
+#define strncasecmp _strnicmp
 static void sock_nonblock(int fd) { u_long v = 1; ioctlsocket((SOCKET)(uintptr_t)(unsigned)fd, FIONBIO, &v); }
 static void sock_wait(int fd, bool read, int ms) { WSAPOLLFD p{(SOCKET)(uintptr_t)(unsigned)fd, (short)(read ? POLLRDNORM : POLLWRNORM), 0}; WSAPoll(&p, 1, ms); }
 #else
 #include <poll.h>
 #include <fcntl.h>
+#include <strings.h>
+#include <arpa/inet.h>
 static void sock_nonblock(int fd) { int fl = fcntl(fd, F_GETFL, 0); if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK); }
 static void sock_wait(int fd, bool read, int ms) { pollfd p{fd, (short)(read ? POLLIN : POLLOUT), 0}; poll(&p, 1, ms); }
 #endif
@@ -28,6 +35,9 @@ static void sock_wait(int fd, bool read, int ms) { pollfd p{fd, (short)(read ? P
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 #include <openssl/evp.h>
+#ifdef _WIN32
+#include <wincrypt.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -52,6 +62,7 @@ struct SslConn {
     int fd = -1;
     int io_mode = 1;                  // 1 blocking, 2 non-blocking
     std::string host;
+    bool proxied = false;             // Nintendo host name sent to INKSPLASH_SERVER_HOST (SNI + Host header)
     SSL* ssl = nullptr;
     bool done = false;                // handshake finished
     u32 verify_err = 0;
@@ -64,13 +75,43 @@ SSL_CTX* g_sslctx;
 bool g_verify;
 }
 
+static const char* server_host() { const char* e = getenv("INKSPLASH_SERVER_HOST"); return e && *e ? e : nullptr; }
+static bool nintendo_host(const std::string& h) {
+    std::string n = h; for (auto& ch : n) ch = (char)tolower((unsigned char)ch);
+    auto ends = [&](const char* suf) { size_t l = strlen(suf); return n.size() >= l && n.compare(n.size() - l, l, suf) == 0; };
+    return ends(".nintendo.net") || ends(".nintendo.com") || n == "nintendo.net";
+}
+static void load_system_roots(SSL_CTX* ctx) {
+#ifdef _WIN32
+    // (a static OpenSSL does not know the Windows store: copy its trusted roots)
+    X509_STORE* st = SSL_CTX_get_cert_store(ctx);
+    int n = 0;
+    if (HCERTSTORE hs = CertOpenSystemStoreW(0, L"ROOT")) {
+        for (PCCERT_CONTEXT pc = nullptr; (pc = CertEnumCertificatesInStore(hs, pc));) {
+            const unsigned char* p = pc->pbCertEncoded;
+            if (X509* x = d2i_X509(nullptr, &p, (long)pc->cbCertEncoded)) { if (X509_STORE_add_cert(st, x) == 1) n++; X509_free(x); }
+        }
+        CertCloseStore(hs, 0);
+    }
+    printf("[ssl] %d root certificates from the Windows store\n", n);
+#else
+    SSL_CTX_set_default_verify_paths(ctx);
+#endif
+}
+
 static SSL_CTX* host_ctx() {
     if (g_sslctx) return g_sslctx;
     OPENSSL_init_ssl(0, nullptr);
     g_sslctx = SSL_CTX_new(TLS_client_method());
     SSL_CTX_set_min_proto_version(g_sslctx, TLS1_2_VERSION);
+    SSL_CTX_set_mode(g_sslctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);   // (Write may retry from a rewritten copy)
     const char* ca = getenv("INKSPLASH_CA");
-    if (ca && *ca) {
+    if (server_host()) {
+        load_system_roots(g_sslctx);
+        g_verify = true;
+        SSL_CTX_set_verify(g_sslctx, SSL_VERIFY_PEER, nullptr);
+        printf("[ssl] server behind a proxy: %s, system certificate store\n", server_host());
+    } else if (ca && *ca) {
         if (SSL_CTX_load_verify_locations(g_sslctx, ca, nullptr) == 1) {
             g_verify = true;
             SSL_CTX_set_verify(g_sslctx, SSL_VERIFY_PEER, nullptr);
@@ -234,9 +275,14 @@ static void handshake(Ctx* c) {
     if (!k->ssl) {
         k->ssl = SSL_new(host_ctx());
         SSL_set_fd(k->ssl, k->fd);
-        if (!k->host.empty()) {
-            SSL_set_tlsext_host_name(k->ssl, k->host.c_str());
-            if (g_verify) SSL_set1_host(k->ssl, k->host.c_str());
+        // (the game also connects by IP: the secure server's station URL, resolved by the game; behind the proxy
+        // every server it reaches is ours)
+        in_addr ip4;
+        k->proxied = server_host() && (nintendo_host(k->host) || inet_pton(AF_INET, k->host.c_str(), &ip4) == 1);
+        const char* name = k->proxied ? server_host() : k->host.c_str();
+        if (*name) {
+            SSL_set_tlsext_host_name(k->ssl, name);
+            if (g_verify) SSL_set1_host(k->ssl, name);
         }
         printf("[ssl] handshake with %s (fd %d)\n", k->host.c_str(), k->fd);
     }
@@ -286,12 +332,33 @@ HLE_AS(ssl_Peek, "nnsslConnectionPeek") {
     if (!k) { c->x[0] = kSslBadHandle; return; }
     c->x[0] = ssl_io(k, [&] { return SSL_peek(k->ssl, buf, n); }, out);
 }
+// An HTTP request (method line + headers in one write, as curl sends them): Host -> the proxy's name.
+static bool host_rewrite(const char* b, int n, const char* host, std::string& out) {
+    int i = 0;
+    while (i < n && i < 10 && b[i] >= 'A' && b[i] <= 'Z') i++;
+    if (i == 0 || i >= n || b[i] != ' ') return false;
+    std::string s(b, (size_t)n);
+    size_t end = s.find("\r\n\r\n");
+    for (size_t p = s.find("\r\n"); p != std::string::npos && (end == std::string::npos || p < end); p = s.find("\r\n", p + 2)) {
+        if (strncasecmp(s.c_str() + p + 2, "host:", 5) != 0) continue;
+        size_t v = p + 7, e = s.find("\r\n", v);
+        if (e == std::string::npos) return false;
+        out = s.substr(0, v) + " " + host + s.substr(e);
+        return true;
+    }
+    return false;
+}
 HLE_AS(ssl_Write, "nnsslConnectionWrite") {
     std::lock_guard<std::mutex> l(g_m);
     SslConn* k = ready(c); int* out = (int*)c->x[2]; const void* buf = (const void*)c->x[1]; int n = (int)(u32)c->x[3];
     if (out) *out = 0;
     if (!k) { c->x[0] = kSslBadHandle; return; }
-    c->x[0] = ssl_io(k, [&] { return SSL_write(k->ssl, buf, n); }, out);
+    std::string req;
+    if (k->proxied && host_rewrite((const char*)buf, n, server_host(), req)) {
+        c->x[0] = ssl_io(k, [&] { return SSL_write(k->ssl, req.data(), (int)req.size()); }, out);
+        if (c->x[0] == kSslOk && out) *out = n;   // (SSL_write sends all or nothing)
+    } else
+        c->x[0] = ssl_io(k, [&] { return SSL_write(k->ssl, buf, n); }, out);
     SLOG("[ssl] Write(%d) -> 0x%x, %d\n", n, (u32)c->x[0], out ? *out : -1);
 }
 HLE_AS(ssl_Pending, "nnsslConnectionPending") {

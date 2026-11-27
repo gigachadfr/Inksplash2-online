@@ -9,6 +9,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -45,7 +46,11 @@ func main() {
 		os.Exit(2)
 	}
 	*server = strings.TrimRight(*server, "/")
-	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: *insecure,
+	// IPv4 only: the game reaches the server over IPv4, the address the server sees must be that one
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "tcp4", addr)
+	}, TLSClientConfig: &tls.Config{InsecureSkipVerify: *insecure,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) > 0 {
 				s := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
@@ -189,12 +194,23 @@ func writeEnv() error {
 	var cfg struct {
 		NatIP    string `json:"nat_ip"`
 		NatAltIP string `json:"nat_alt_ip"`
+		ClientIP string `json:"client_ip"`
+		Proxy    bool   `json:"proxy"`
 	}
 	if _, err := getJSON("/api/config", &cfg); err != nil {
 		return err
 	}
 	u, _ := url.Parse(*server)
 	host, port := u.Hostname(), u.Port()
+	if cfg.Proxy {
+		// server behind an HTTPS tunnel (Cloudflare): the game connects by name and checks the certificate normally,
+		// and answers the NAT check itself with the address the server saw
+		lines := []string{"INKSPLASH_SERVER_IP=" + host, "INKSPLASH_SERVER_HOST=" + host, "INKSPLASH_NATCHECK=local"}
+		if ip := net.ParseIP(cfg.ClientIP); ip != nil && ip.To4() != nil {
+			lines = append(lines, "INKSPLASH_PUBLIC_IP="+cfg.ClientIP)
+		}
+		return os.WriteFile(filepath.Join(*state, "online.env"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	}
 	lines := []string{"INKSPLASH_SERVER_IP=" + host, "INKSPLASH_TLS_PIN=" + spkiPin}
 	if cfg.NatAltIP != "" {
 		lines = append(lines, "INKSPLASH_NAT_IP="+cfg.NatAltIP)

@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +20,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"inksplash2/server/prudp"
 )
 
 // Web side: Discord login (device flow for the launcher), token refresh, client config and BCAT content.
@@ -42,6 +45,7 @@ type Web struct {
 	mu       sync.Mutex
 	devices  map[string]*device
 	devLogin bool // local tests: sign in with a typed name instead of Discord
+	proxy    bool // behind an HTTPS tunnel: clients run the NAT check themselves
 }
 
 type device struct {
@@ -303,7 +307,15 @@ func (w *Web) token(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *Web) config(rw http.ResponseWriter, r *http.Request) {
-	writeJSON(rw, 200, map[string]string{"nat_ip": w.natIP, "nat_alt_ip": w.natAlt})
+	host, _, err := net.SplitHostPort(prudp.ClientAddr(r))
+	if err != nil {
+		host = prudp.ClientAddr(r)
+	}
+	cfg := map[string]any{"nat_ip": w.natIP, "nat_alt_ip": w.natAlt, "client_ip": host}
+	if w.proxy {
+		cfg["proxy"] = true
+	}
+	writeJSON(rw, 200, cfg)
 }
 
 // ---- BCAT content (schedules)

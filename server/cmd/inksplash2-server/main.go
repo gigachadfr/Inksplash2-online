@@ -45,6 +45,8 @@ func main() {
 	devLogin := flag.Bool("dev-login", false, "local tests: sign in with a typed name (only on a loopback listener)")
 	acmeDomain := flag.String("acme-domain", "", "get a Let's Encrypt certificate for this domain (TLS-ALPN on the listener, port 443)")
 	natOnly := flag.Bool("nat-only", false, "run only the NAT check responder (second instance with the other public address)")
+	behindProxy := flag.Bool("behind-proxy", false, "plain HTTP on a loopback -listen behind an HTTPS tunnel (Cloudflare): "+
+		"client address from CF-Connecting-IP, no UDP NAT check (the clients answer it themselves)")
 	flag.Parse()
 	if *natOnly {
 		startNATCheck(*natIP, "", *verbose)
@@ -66,7 +68,15 @@ func main() {
 	app.registerDataStore()
 	app.registerNATTraversal()
 
-	startNATCheck(*natIP, *natAlt, *verbose)
+	if *behindProxy {
+		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {
+			log.Fatal("-behind-proxy needs a loopback -listen address")
+		}
+		prudp.TrustProxy = true
+		*natIP, *natAlt = "", ""
+	} else {
+		startNATCheck(*natIP, *natAlt, *verbose)
+	}
 	if *natPub != "" && *natPub != "0.0.0.0" {
 		natReportIP = net.ParseIP(*natPub)
 	}
@@ -79,6 +89,7 @@ func main() {
 		*natAltPub = *natAlt
 	}
 	web := newWeb(store, *natPub, *natAltPub)
+	web.proxy = *behindProxy
 	if *devLogin {
 		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {
 			log.Fatal("-dev-login needs a loopback -listen address")
@@ -121,6 +132,11 @@ func main() {
 			}
 			log.Printf("self-signed certificate written to %s", *cert)
 		}
+	}
+	if *behindProxy {
+		hs := &http.Server{Addr: *listen, Handler: root, ReadHeaderTimeout: 10 * time.Second}
+		log.Printf("Inksplash2 server on http://%s behind a proxy", *listen)
+		log.Fatal(hs.ListenAndServe())
 	}
 	hs := &http.Server{Addr: *listen, Handler: root, TLSConfig: tlsConf, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("Inksplash2 server on %s (public %s:%d)", *listen, *pub, *pubPort)

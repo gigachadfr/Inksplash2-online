@@ -64,3 +64,23 @@ Deuxième instance : même utilisateur et binaire, puis `deploy/inksplash2-nat.s
 
 Copier le nouveau binaire dans `/opt/inksplash2/` puis `sudo systemctl restart inksplash2`. Les comptes et la clé
 secrète sont dans `/var/lib/inksplash2` (à sauvegarder).
+
+## 7. Variante : machine perso derrière un tunnel Cloudflare (temporaire)
+
+Sans port ouvert ni UDP (box Starlink, CGNAT) : le serveur écoute en HTTP sur 127.0.0.1 et le tunnel Cloudflare
+lui amène le HTTPS de `splat.giga-chad.eu` (WebSocket compris).
+
+- `inksplash2-server -behind-proxy` : adresse du joueur lue dans `CF-Connecting-IP`, pas de test NAT UDP ;
+  `/api/config` répond `"proxy": true` et l'IP vue du joueur.
+- `inksplash2-login` écrit alors `INKSPLASH_SERVER_HOST`, `INKSPLASH_NATCHECK=local` et `INKSPLASH_PUBLIC_IP` :
+  le jeu passe par ce nom de domaine (certificat vérifié normalement) et répond lui-même au test NAT.
+- `-public-addr` : un nom Nintendo (redirigé par le jeu vers le serveur), pas `127.0.0.1`.
+- Tunnel (config locale `~/.cloudflared/config.yml`), avant la règle `http_status:404` :
+
+      - hostname: splat.giga-chad.eu
+        service: http://127.0.0.1:8650
+
+  puis `cloudflared tunnel route dns <tunnel> splat.giga-chad.eu` et redémarrer cloudflared.
+- Service : `deploy/inksplash2-tunnel.service` (service utilisateur, voir l'en-tête).
+
+Pour revenir sur Oracle : supprimer l'enregistrement CNAME `splat` (tunnel) et remettre l'enregistrement A en DNS only.
