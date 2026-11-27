@@ -826,5 +826,14 @@ func (a *App) hostURLsLocked(pid uint64) []string {
 	if c != nil && len(local) > 0 {
 		out = append(out, publicURL(c, local[0]))
 	}
-	return append(out, local...)
+	out = append(out, local...)
+	// station URLs name their station: PID and RVCID (the registered ones have neither)
+	for i, u := range out {
+		u = withParam(u, "PID", strconv.FormatUint(pid, 10))
+		if c != nil {
+			u = withParam(u, "RVCID", strconv.FormatUint(uint64(c.CID), 10))
+		}
+		out[i] = u
+	}
+	return out
 }

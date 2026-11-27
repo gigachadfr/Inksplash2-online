@@ -51,6 +51,28 @@ func publicURL(c *prudp.Conn, local string) string {
 	return u
 }
 
+// urlKey: scheme + address + port of a station URL (the parameters that identify it).
+func urlKey(u string) string {
+	scheme, rest, _ := strings.Cut(u, "/")
+	var addr, port string
+	for _, p := range strings.Split(rest, ";") {
+		if v, ok := strings.CutPrefix(p, "address="); ok {
+			addr = v
+		} else if v, ok := strings.CutPrefix(p, "port="); ok {
+			port = v
+		}
+	}
+	return scheme + "/" + addr + ":" + port
+}
+
+// withParam adds k=v to a station URL that has no k yet.
+func withParam(u, k, v string) string {
+	if strings.Contains(u, "/"+k+"=") || strings.Contains(u, ";"+k+"=") {
+		return u
+	}
+	return u + ";" + k + "=" + v
+}
+
 func (a *App) register(c *prudp.Conn, urls []string) (uint32, string) {
 	a.online.mu.Lock()
 	a.online.conns[c.PID] = c
@@ -86,12 +108,24 @@ func (a *App) registerSecure() {
 	a.handle(protoSecure, 7, "SecureConnection.ReplaceURL", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		old, nu := r.String(), r.String()
 		log.Printf("[secure] pid %d replace url %s -> %s", c.PID, old, nu)
+		// The client's old URL carries PID/RVCID that the registered one lacks: match on scheme, address and port.
+		// The replaced URL (Pia's real UDP port after the NAT check) goes first: hostURLsLocked builds the public
+		// URL from it (2026-11-28: the joiner got the registered virtual ports 3/4 and left at once).
 		a.online.mu.Lock()
-		for i, u := range a.online.urls[c.PID] {
-			if u == old {
-				a.online.urls[c.PID][i] = nu
+		list := a.online.urls[c.PID]
+		replaced := false
+		for i, u := range list {
+			if urlKey(u) == urlKey(old) {
+				list = append(append([]string{nu}, list[:i]...), list[i+1:]...)
+				replaced = true
+				break
 			}
 		}
+		if !replaced {
+			list = append([]string{nu}, list...)
+			log.Printf("[secure] pid %d replace url: no registered URL matched, added", c.PID)
+		}
+		a.online.urls[c.PID] = list
 		a.online.mu.Unlock()
 		return nex.ResultSuccess
 	})

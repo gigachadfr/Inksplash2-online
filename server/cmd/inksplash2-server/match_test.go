@@ -65,3 +65,17 @@ func TestMatchesLoose(t *testing.T) {
 		t.Fatal("loose match must keep the lock rule")
 	}
 }
+
+func TestURLKey(t *testing.T) {
+	reg := "prudp:/address=192.168.1.200;port=4;Pl=3;Tpt=2;natf=0;natm=0;pmp=0;sid=30;upnp=0"
+	old := "prudp:/address=192.168.1.200;port=4;PID=1001;Pl=3;RVCID=2;Tpt=2;natf=0;natm=0;pmp=0;sid=30;upnp=0"
+	if urlKey(reg) != urlKey(old) {
+		t.Fatalf("%s != %s", urlKey(reg), urlKey(old))
+	}
+	if urlKey(reg) == urlKey(strings.Replace(old, "port=4", "port=53131", 1)) {
+		t.Fatal("port must be part of the key")
+	}
+	if withParam(old, "PID", "9") != old || withParam(reg, "PID", "9") != reg+";PID=9" {
+		t.Fatal("withParam")
+	}
+}
