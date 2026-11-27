@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <atomic>
 #include <unordered_set>
 #ifdef _WIN32
 #include <winsock2.h>
@@ -86,6 +87,24 @@ static const char* env_s(const char* n) { const char* e = getenv(n); return e &&
 static bool net_online() { static const bool on = env_s("INKSPLASH_SERVER_IP") != nullptr; return on; }
 static bool net_log() { static const bool on = getenv("INKSPLASH_NET_LOG") && atoi(getenv("INKSPLASH_NET_LOG")); return on; }
 #define NLOG(...) do { if (net_log()) printf(__VA_ARGS__); } while (0)
+// send / recv lines (INKSPLASH_NET_LOG=1): the game polls its UDP sockets non-stop, so "would block" results are not
+// logged and the others thin out after 5000 lines (a lobby run wrote 80 GB of recvfrom lines in under 10 minutes).
+// The host error is saved around the printf: the caller reads it afterwards (ret_or_fail).
+#ifdef _WIN32
+static int io_err_save() { return WSAGetLastError(); }
+static void io_err_restore(int e) { WSASetLastError(e); }
+#else
+static int io_err_save() { return errno; }
+static void io_err_restore(int e) { errno = e; }
+#endif
+static bool io_log_ok(long r) {
+    if (!net_log()) return false;
+    if (r < 0 && host_errno() == 11) return false;
+    static std::atomic<unsigned long long> n{0};
+    unsigned long long k = n++;
+    return k < 5000 || k % 1000 == 0;
+}
+#define NLOG_IO(r, ...) do { if (io_log_ok(r)) { int se_ = io_err_save(); printf(__VA_ARGS__); io_err_restore(se_); } } while (0)
 
 // ---------------------------------------------------------------- errno
 // nn::socket::Errno uses the Linux numbers (EAGAIN 11, EINPROGRESS 115, ECONNRESET 104...): Pia's errno table
@@ -413,7 +432,7 @@ HLE_AS(nnsock_GetSockName, "nnsocketGetSockName") { s_name(c, false); }
 static void s_send(Ctx* c) {
     DONTWAIT_CHECK((int)c->x[0], (int)c->x[3], POLLWRNORM)
     long r = send(hs((int)c->x[0]), (const char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]));
-    NLOG("[net] send(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
+    NLOG_IO(r, "[net] send(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
     c->x[0] = (u64)(s64)ret_or_fail(r);
 }
 HLE_AS(sock_Send, "_ZN2nn6socket4SendEiPKvmi") { s_send(c); }
@@ -421,7 +440,7 @@ HLE_AS(nnsock_Send, "nnsocketSend") { s_send(c); }
 static void s_recv(Ctx* c) {
     DONTWAIT_CHECK((int)c->x[0], (int)c->x[3], POLLRDNORM)
     long r = recv(hs((int)c->x[0]), (char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]) & ~MSG_NOSIGNAL);
-    NLOG("[net] recv(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
+    NLOG_IO(r, "[net] recv(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
     c->x[0] = (u64)(s64)ret_or_fail(r);
 }
 HLE_AS(sock_Recv, "_ZN2nn6socket4RecvEiPvmi") { s_recv(c); }
@@ -431,7 +450,7 @@ HLE_AS(sock_SendTo, "_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj") {
     if (has && is_fake_ncs(a)) { c->x[0] = (u64)natcheck_send((int)c->x[0], (const u8*)c->x[1], (size_t)c->x[2], a); return; }
     DONTWAIT_CHECK((int)c->x[0], (int)c->x[3], POLLWRNORM)
     long r = sendto(hs((int)c->x[0]), (const char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]), has ? (sockaddr*)&a : nullptr, has ? sizeof a : 0);
-    NLOG("[net] sendto(%d, %llu, %s) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], has ? addr_str(a).c_str() : "-", r);
+    NLOG_IO(r, "[net] sendto(%d, %llu, %s) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], has ? addr_str(a).c_str() : "-", r);
     c->x[0] = (u64)(s64)ret_or_fail(r);
 }
 HLE_AS(sock_RecvFrom, "_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj") {
@@ -442,7 +461,7 @@ HLE_AS(sock_RecvFrom, "_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj") {
     if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) r = (long)c->x[2];   // (truncated datagram: POSIX returns the cut length)
 #endif
     if (r >= 0) { natcheck_source(&a); to_guest_addr(&a, (void*)c->x[4], (u32*)c->x[5]); }
-    NLOG("[net] recvfrom(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
+    NLOG_IO(r, "[net] recvfrom(%d, %llu) = %ld\n", (int)c->x[0], (unsigned long long)c->x[2], r);
     c->x[0] = (u64)(s64)ret_or_fail(r);
 }
 HLE_AS(sock_Shutdown, "_ZN2nn6socket8ShutdownEii") { c->x[0] = (u64)(s64)ret_or_fail(shutdown(hs((int)c->x[0]), (int)c->x[1])); }

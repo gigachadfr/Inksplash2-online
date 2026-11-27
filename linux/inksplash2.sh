@@ -65,7 +65,27 @@ fi
 export LD_LIBRARY_PATH="$work/deps/sdl3-install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 cd "$state/run"
-mkdir -p logs   # (chaque log précédent est gardé, horodaté : run/logs/splat2-AAAAMMJJ-HHMMSS.log)
-[ -f splat2.log ] && cp -f splat2.log "logs/splat2-$(date -r splat2.log +%Y%m%d-%H%M%S).log" && mv -f splat2.log splat2.prev.log
+# Logs précédents gardés, horodatés (run/logs/splat2-AAAAMMJJ-HHMMSS.log) : les 10 derniers, aucun de plus de 200 Mo
+# (un lancement avec INKSPLASH_NET_LOG=1 a écrit 80 Go en moins de 10 min, puis sa copie ici).
+mkdir -p logs
+if [ -f splat2.log ]; then
+    [ "$(stat -c %s splat2.log)" -le $((200 << 20)) ] && cp -f splat2.log "logs/splat2-$(date -r splat2.log +%Y%m%d-%H%M%S).log"
+    mv -f splat2.log splat2.prev.log
+fi
+find logs -name 'splat2-*.log' -size +200M -delete 2>/dev/null
+ls -1t logs/splat2-*.log 2>/dev/null | tail -n +11 | xargs -r rm -f --
+rm -f splat2.more.log splat2.more.prev.log
 echo "log : $state/run/splat2.log"
-exec "${TOTK_BIN:-$gb}" "$@" 2>&1 | tee splat2.log
+# Taille du log plafonnée (TOTK_LOG_CAP_MB, 512 par défaut, 0 = sans limite) : au-delà, la suite va dans
+# splat2.more.log, qui repart à zéro à chaque moitié du plafond (le précédent gardé en splat2.more.prev.log).
+cap=$(( ${TOTK_LOG_CAP_MB:-512} * 1048576 ))
+"${TOTK_BIN:-$gb}" "$@" 2>&1 | awk -v cap="$cap" '
+    BEGIN { f = "splat2.log"; lim = cap }
+    { print; print > f; n += length($0) + 1
+      if (cap && n >= lim) {
+          close(f)
+          if (f != "splat2.log") system("mv -f splat2.more.log splat2.more.prev.log")
+          else print "[log] log over " int(cap / 1048576) " MB: continued in splat2.more.log (TOTK_LOG_CAP_MB)" >> f
+          close(f); f = "splat2.more.log"; lim = cap / 2; n = 0
+      } }'
+exit "${PIPESTATUS[0]}"
