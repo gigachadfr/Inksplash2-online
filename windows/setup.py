@@ -288,8 +288,18 @@ if not "%SERVER%"=="" (
     set "INKSPLASH_BCAT_DIR=%ST%\online\bcat"
   ) || echo Connexion au serveur impossible : le jeu demarre hors ligne.
 )
+if exist "%ST%\splat2.log" move /y "%ST%\splat2.log" "%ST%\splat2.prev.log" >nul
 echo Journal : %ST%\splat2.log
 "%~dp0totk.exe" > "%ST%\splat2.log" 2>&1
+set "CODE=%ERRORLEVEL%"
+if not "%CODE%"=="0" (
+  echo.
+  echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
+  echo Envoie ce fichier pour le debogage : %ST%\splat2.log
+  echo ^(le journal du lancement d'avant est dans splat2.prev.log^)
+  explorer /select,"%ST%\splat2.log"
+  pause
+)
 '''
 
 
