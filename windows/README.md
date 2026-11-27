@@ -1,0 +1,38 @@
+# Splatoon 2 on PC (Windows) — Inksplash2-online
+
+The game is **recompiled on your PC from YOUR copy** of Splatoon 2: no game file is provided here, and the
+`Splatoon2` folder the installer creates is for you only (do not share it).
+
+## What you need
+
+- Windows 10 or 11, 64-bit, a **Vulkan** graphics card (up-to-date drivers: NVIDIA, AMD, Intel Arc).
+- 16 GB of RAM recommended (12 minimum), about **25 GB free**, a CPU with AVX2 (every Ryzen, Intel since 2013;
+  otherwise a slower build is compiled).
+- From **your Switch**: `prod.keys` and the Splatoon 2 `.nsp` files — the game, **update 5.5.2**, and the DLC if you
+  have it (Octo Expansion…).
+
+## Install
+
+1. Download this repository (green **Code → Download ZIP** button) and unzip it in a folder with **no spaces or
+   accents** in its path, for example `C:\Inksplash2`.
+2. Put `prod.keys` and your `.nsp` files in the `windows\game` folder (create it if it does not exist).
+3. Double-click `windows\setup.bat`. It downloads the tools, extracts the game, recompiles it and builds it:
+   **15 minutes to 1 hour** depending on the PC. If it stops on an error, run it again: it resumes where it was.
+   If something goes wrong, send `windows\cache\setup.log` (and the latest log in `windows\cache`).
+4. Start the game with `windows\Splatoon2\Play.bat`.
+
+## Update
+
+Double-click `windows\update.bat`: it downloads the latest version from GitHub, replaces the project files (without
+touching `windows\game`, `work`, `cache` or `Splatoon2`) and runs `setup.bat` again, which only rebuilds what changed.
+No need to download the ZIP again.
+
+## Online
+
+The first time, `Play.bat` opens your browser to sign in with **Discord** (your Discord name becomes your in-game
+name, 10 characters max). After that it is automatic. Matches are **peer-to-peer**, like on the Switch: the server
+only handles sign-in and matchmaking.
+
+To play offline: run `Play.bat` with an empty `SERVER` variable (`set SERVER=` in a command prompt, then `Play.bat`).
+
+Saves and logs: `%APPDATA%\Inksplash2`.

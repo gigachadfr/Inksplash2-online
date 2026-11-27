@@ -1,5 +1,5 @@
 @echo off
-rem Inksplash2 : installation de Splatoon 2 pour Windows (a partir de TON jeu : prod.keys + fichiers .nsp dans le dossier "jeu")
+rem Inksplash2 : installation de Splatoon 2 pour Windows (a partir de TON jeu : prod.keys + fichiers .nsp dans le dossier "game")
 setlocal
 cd /d "%~dp0"
 if not exist "cache\python\python.exe" (
@@ -11,7 +11,7 @@ if not exist "cache\python\python.exe" (
 )
 cache\python\python.exe "%~dp0setup.py" %* || goto :fail
 echo.
-echo Termine. Lance le jeu avec Splatoon2\Jouer.bat
+echo Termine. Lance le jeu avec Splatoon2\Play.bat
 pause
 exit /b 0
 :fail

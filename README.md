@@ -1,86 +1,86 @@
 # Inksplash2-online
 
-**Splatoon 2 sur PC (Windows et Linux), recompilé à partir de ta propre copie du jeu, avec le jeu en ligne sur notre
-propre serveur.**
+**Splatoon 2 on PC (Windows and Linux), recompiled from your own copy of the game, with online play on our own
+server.**
 
-Le code du jeu (le module `main` de Splatoon 2, version **5.5.2**) est traduit de l'ARM de la Switch vers du C, puis
-compilé pour ton processeur (Intel ou AMD). Il n'y a pas d'émulateur : le jeu tourne nativement. Les parties du
-système de la Switch sont réécrites en C++ (réseau, comptes, sauvegardes, son…), et le rendu passe par Vulkan.
+The game's code (Splatoon 2's `main` module, version **5.5.2**) is translated from the Switch's ARM code to C, then
+compiled for your CPU (Intel or AMD). There is no emulator: the game runs natively. The parts of the Switch's system
+are rewritten in C++ (network, accounts, saves, sound…), and rendering goes through Vulkan.
 
-> **Aucun fichier du jeu, aucune clé ni aucun code du jeu dans ce dépôt.** Il te faut ton propre Splatoon 2 dumpé
-> depuis ta Switch (`prod.keys` + les `.nsp`). L'installateur fabrique le jeu chez toi, à partir de tes fichiers.
+> **No game files, keys or game code in this repository.** You need your own Splatoon 2 dumped from your Switch
+> (`prod.keys` + the `.nsp` files). The installer builds the game on your PC, from your files.
 
-## 🎮 Jouer
+## 🎮 Play
 
-- **Windows 10/11 :** suis le guide [`windows/LISEZMOI.md`](windows/LISEZMOI.md). En résumé : tes `.nsp` et
-  `prod.keys` dans `windows\jeu`, double-clic sur `windows\setup.bat`, puis `Jouer.bat`. Pour mettre à jour : `windows\update.bat`.
-- **Linux :** lanceur [`linux/inksplash2.sh`](linux/inksplash2.sh) (compilation : voir
-  [`notes/HANDOFF.md`](notes/HANDOFF.md) et [`notes/INK_NOTES.md`](notes/INK_NOTES.md)).
+- **Windows 10/11:** follow [`windows/README.md`](windows/README.md). In short: your `.nsp` files and `prod.keys` in
+  `windows\game`, double-click `windows\setup.bat`, then `Play.bat`. To update: `windows\update.bat`.
+- **Linux:** launcher [`linux/inksplash2.sh`](linux/inksplash2.sh) (building: see
+  [`notes/HANDOFF.md`](notes/HANDOFF.md) and [`notes/INK_NOTES.md`](notes/INK_NOTES.md)).
 
-Il faut une carte graphique compatible **Vulkan**, environ 25 Go libres pour l'installation et 16 Go de RAM conseillés.
+You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB of RAM recommended.
 
-## ✅ Ce qui marche
+## ✅ What works
 
-**Solo**
-- Le jeu complet en **5.5.2**, avec le **DLC Octo Expansion** si tu l'as.
-- Création du personnage, **tutoriel terminé**, **Chromapolis** (la ville), **mode Héros** (histoire).
-- **Encre et peinture**, **nage en calamar**, escalade des murs, tirs et armes.
-- **Son**, **ombres**, **éclairage** (lumière ambiante, lumières des réservoirs d'encre).
-- **Manette** (visée gyroscopique simulée avec le stick, manettes Bluetooth), clavier et souris ;
-  60 i/s en combat, 30 en ville comme sur Switch.
+**Single player**
+- The full game in **5.5.2**, with the **Octo Expansion DLC** if you own it.
+- Character creation, **the tutorial (completed)**, **Inkopolis Square** (the hub), **Hero Mode** (story).
+- **Ink and painting**, **swimming as a squid**, wall climbing, shooting and weapons.
+- **Sound**, **shadows**, **lighting** (ambient light, ink tank glow).
+- **Controllers** (gyro aiming simulated with the stick, Bluetooth pads), keyboard and mouse;
+  60 fps in battle, 30 in the hub like on the Switch.
 
-**En ligne** (serveur Inksplash2, dossier [`server/`](server/))
-- **Connexion avec Discord** : ton pseudo Discord devient ton nom en jeu.
-- Connexion au serveur, **hall**, **recherche de partie** et **matchmaking** (Guerre de territoire) : on arrive jusqu'à
-  « En attente de joueurs… » avec les stages du moment.
-- Horaires des stages / modes et contenu des festivals (BCAT) envoyés par le serveur.
-- Les parties se jouent en **pair-à-pair** comme sur Switch : le serveur ne fait que la connexion et le matchmaking.
+**Online** (Inksplash2 server, [`server/`](server/))
+- **Sign-in with Discord**: your Discord name becomes your in-game name.
+- Server connection, **the lobby**, **match search** and **matchmaking** (Turf War): it reaches "Waiting for
+  players…" with the current stages.
+- Stage / mode schedules and Splatfest content (BCAT) sent by the server.
+- Matches are **peer-to-peer** like on the Switch: the server only handles sign-in and matchmaking.
 
-## 🚧 En cours / pas encore testé
+## 🚧 In progress / not tested yet
 
-- **Première vraie partie à plusieurs** : c'est le test en cours avec les premiers joueurs Windows.
-- Joueurs derrière un **CGNAT** (Starlink, certaines box 4G/5G) : il manque encore un relais. Ils arrivent au hall,
-  mais les parties avec eux peuvent échouer.
-- Salons privés et Salmon Run en ligne : pas encore testés. Liste d'amis, classements et rediffusions (stockage des
-  données) : pas encore faits.
-- Problèmes connus : un visage manque parfois, les méduses de la ville sont étirées, une partie de l'effet audio
-  (réverbération) est désactivée, et le texte de version de l'écran titre s'affiche mal sous Windows.
+- **The first real multiplayer match**: being tested right now with the first Windows players.
+- Players behind **CGNAT** (Starlink, some 4G/5G boxes): a relay is still missing. They reach the lobby, but matches
+  with them may fail.
+- Private battles and online Salmon Run: not tested yet. Friend list, rankings and replays (data storage): not done
+  yet.
+- Known issues: a face is sometimes missing, the hub's jellyfish are stretched, part of the audio effects (reverb) is
+  disabled, and the title screen's version text is garbled on Windows.
 
-## 🖥️ Le serveur
+## 🖥️ The server
 
-Le serveur est écrit en Go ([`server/`](server/)). Il fait :
-- la connexion Discord (OAuth) et les jetons des joueurs ;
-- le protocole en ligne du jeu (NEX par WebSocket : authentification, matchmaking, NAT traversal) ;
-- le test de NAT ;
-- la distribution du contenu BCAT.
+The server is written in Go ([`server/`](server/)). It handles:
+- Discord sign-in (OAuth) and the players' tokens;
+- the game's online protocol (NEX over WebSocket: authentication, matchmaking, NAT traversal);
+- the NAT check;
+- BCAT content delivery.
 
-Il est actuellement hébergé temporairement derrière un tunnel Cloudflare, en attendant une instance Oracle Cloud.
-Installation et variantes : [`server/DEPLOY.md`](server/DEPLOY.md).
+It is currently hosted temporarily behind a Cloudflare tunnel, until an Oracle Cloud instance is available.
+Setup and variants: [`server/DEPLOY.md`](server/DEPLOY.md).
 
-## 🔧 Comment c'est fait (pour les curieux)
+## 🔧 How it is built
 
-| Dossier | Contenu |
+| Folder | Contents |
 |---|---|
-| `baseline/totk-recomp/` | Runtime et recompilateur (`tools/recomp/gen.py` : AArch64 → C), HLE des services Switch (`runtime/hle_*.cpp` : réseau, TLS, comptes, BCAT, son, manettes…), rendu NVN → Vulkan |
-| `windows/` | Installateur Windows (`setup.bat` / `setup.py`) et guide des joueurs |
-| `linux/` | Lanceur Linux |
-| `server/` | Serveur en ligne (Go) et outil de connexion `inksplash2-login` |
-| `tools/extract/` | Extraction des `.nsp` (ExeFS, RomFS, mise à jour, DLC) avec LibHac |
-| `tools/windows/` | Construction des bibliothèques Windows (SDL3, Opus, libvpx, OpenSSL) |
-| `notes/` | Notes de recherche et de débogage (encre, éclairage, réseau, portage Windows…) |
-| `net/` | Recherche sur le réseau de Splatoon 2 (Pia, NEX) |
+| `baseline/totk-recomp/` | Runtime and recompiler (`tools/recomp/gen.py`: AArch64 → C), HLE of the Switch services (`runtime/hle_*.cpp`: network, TLS, accounts, BCAT, sound, controllers…), NVN → Vulkan rendering |
+| `windows/` | Windows installer (`setup.bat` / `setup.py`), updater (`update.bat`) and player guide |
+| `linux/` | Linux launcher |
+| `server/` | Online server (Go) and the `inksplash2-login` sign-in tool |
+| `tools/extract/` | `.nsp` extraction (ExeFS, RomFS, update, DLC) with LibHac |
+| `tools/windows/` | Build of the Windows libraries (SDL3, Opus, libvpx, OpenSSL) |
+| `notes/` | Research and debugging notes (ink, lighting, network, Windows port…) |
+| `net/` | Research on Splatoon 2's network stack (Pia, NEX) |
 
-## Crédits et licence
+## Credits and license
 
-- **[totk-recomp](https://github.com/Muhammad1259-sigma/totk-recomp)** par les contributeurs de totk-recomp (MIT) :
-  le runtime de recompilation statique (portage Linux / Steam Deck de *Tears of the Kingdom*) sur lequel ce projet
-  repose, sous `baseline/totk-recomp/`, avec sa propre `LICENSE` et ses notices tierces.
-- **[Inksplash2](https://github.com/azlekayn/Inksplash2)** par azlekayn : le portage de Splatoon 2 sur ce runtime,
-  dont ce dépôt est un fork.
-- **[sp2decomp](https://github.com/bangmcpe3321/sp2decomp)** par bangmcpe3321 (MIT) : les notes de rétro-ingénierie de
-  Splatoon 2 et les outils NSO (`tools/nso`, `tools/static`).
-- **[LibHac](https://github.com/Thealexbarney/LibHac)** (MIT) : lecture des `.nsp` dans l'outil d'extraction
+- **[totk-recomp](https://github.com/Muhammad1259-sigma/totk-recomp)** by the totk-recomp contributors (MIT): the
+  static-recompilation runtime (the *Tears of the Kingdom* Linux / Steam Deck port) this project is built on, under
+  `baseline/totk-recomp/`, with its own `LICENSE` and third-party notices.
+- **[Inksplash2](https://github.com/azlekayn/Inksplash2)** by azlekayn: the Splatoon 2 port on this runtime, which this
+  repository is a fork of.
+- **[sp2decomp](https://github.com/bangmcpe3321/sp2decomp)** by bangmcpe3321 (MIT): the Splatoon 2 reverse-engineering
+  notes and NSO tooling (`tools/nso`, `tools/static`).
+- **[LibHac](https://github.com/Thealexbarney/LibHac)** (MIT): `.nsp` reading in the extraction tool
   (`tools/extract/LICENSE-LibHac.txt`).
 
-Ce projet est sous licence MIT (voir [`LICENSE`](LICENSE)).
-Splatoon est une marque de Nintendo. Ce projet n'est ni affilié à Nintendo, ni approuvé par Nintendo.
+This project is MIT-licensed (see [`LICENSE`](LICENSE)).
+Splatoon is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.

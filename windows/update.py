@@ -1,6 +1,6 @@
 """Inksplash2 : mise à jour depuis GitHub (dernière version de la branche main), sans toucher à tes fichiers.
 
-Remplace les fichiers du dépôt par ceux de la dernière version. Ne touche jamais à windows\\jeu (tes .nsp / clés),
+Remplace les fichiers du dépôt par ceux de la dernière version. Ne touche jamais à windows\\game (tes .nsp / clés),
 windows\\work, windows\\cache ni windows\\Splatoon2. Les fichiers supprimés dans la nouvelle version sont supprimés
 aussi (seulement ceux que la mise à jour précédente avait installés). update.bat relance ensuite setup.bat, qui ne
 recompile que ce qui a changé.
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(HERE)
 CACHE = os.path.join(HERE, 'cache')
 REPO = json.load(open(os.path.join(HERE, 'manifest.json'))).get('repo', 'gigachadfr/Inksplash2-online')
 BRANCH = 'main'
-KEEP = ('windows/jeu/', 'windows/work/', 'windows/cache/', 'windows/Splatoon2/')   # jamais modifiés
+KEEP = ('windows/game/', 'windows/jeu/', 'windows/work/', 'windows/cache/', 'windows/Splatoon2/')   # jamais modifiés
 VERSION = os.path.join(CACHE, 'version.txt')    # commit installé
 FILES = os.path.join(CACHE, 'files.txt')        # fichiers installés par la dernière mise à jour
 

@@ -1,13 +1,13 @@
 """Inksplash2 Windows installer: builds Splatoon 2 for Windows from the player's own dump.
 
-Put prod.keys (from your Switch) and the Splatoon 2 .nsp files (base game, update 5.5.2, DLC) in windows\\jeu, then run
+Put prod.keys (from your Switch) and the Splatoon 2 .nsp files (base game, update 5.5.2, DLC) in windows\\game, then run
 setup.bat. Steps (each one is skipped when already done, so the installer can be re-run after an error):
   1. tools: LLVM-mingw (compiler), ninja, capstone (for the recompiler), the Windows libraries and tools of the Inksplash2
      release (no game code in them) - every download is SHA-256 checked
   2. extraction of the dump (inksplash2-extract.exe: exefs of the update, romfs with the update applied, DLC)
   3. NSO images, function list, recompilation of the game code to C++ (tools/recomp/gen.py)
   4. compilation (ninja + clang): 15 min to 1 h depending on the PC, about 1.5-2 GB of RAM per parallel job
-  5. the game folder: windows\\Splatoon2 (Jouer.bat starts the game)
+  5. the game folder: windows\\Splatoon2 (Play.bat starts the game)
 Nothing built from the game may be shared: the Splatoon2 folder is for you only.
 """
 import ctypes, hashlib, json, os, shutil, subprocess, sys, time, urllib.request, zipfile
@@ -16,7 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TR = os.path.join(ROOT, 'baseline', 'totk-recomp')
 CACHE = os.path.join(HERE, 'cache')
-GAME = os.path.join(HERE, 'jeu')
+GAME = os.path.join(HERE, 'game')
+OLD_GAME = os.path.join(HERE, 'jeu')   # (first installs used the French name)
 WORK = os.path.join(HERE, 'work')
 OUT = os.path.join(HERE, 'Splatoon2')
 WIN = os.name == 'nt'
@@ -260,7 +261,7 @@ def build(t, gen):
     return os.path.join(bdir, 'totk.exe')
 
 
-JOUER = r'''@echo off
+PLAY_BAT = r'''@echo off
 rem Splatoon 2 (Inksplash2). Sauvegardes et journaux : %APPDATA%\Inksplash2
 setlocal
 cd /d "%~dp0"
@@ -278,10 +279,10 @@ set TOTK_AUX=bypass
 set TOTK_SHADOW_SCALE=1
 set LARECOMP_SYNC_SHADERS=1
 set LARECOMP_OCCLUSION=real
-rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVEUR= (vide) pour jouer hors ligne
-if not defined SERVEUR set "SERVEUR=__SERVER__"
-if not "%SERVEUR%"=="" (
-  "%~dp0inksplash2-login.exe" -server %SERVEUR% -state "%ST%\online" && (
+rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVER= (vide) pour jouer hors ligne
+if not defined SERVER set "SERVER=__SERVER__"
+if not "%SERVER%"=="" (
+  "%~dp0inksplash2-login.exe" -server %SERVER% -state "%ST%\online" && (
     for /f "usebackq tokens=1,* delims==" %%a in ("%ST%\online\online.env") do set "%%a=%%b"
     set "INKSPLASH_ACCOUNT_FILE=%ST%\online\account.txt"
     set "INKSPLASH_BCAT_DIR=%ST%\online\bcat"
@@ -304,13 +305,17 @@ def assemble(t, data, img, exe):
         dst = os.path.join(OUT, 'data', name)
         if os.path.isdir(src) and not os.path.isdir(dst):
             shutil.move(src, dst)
-    bat = JOUER.replace('__SERVER__', MANIFEST.get('server', '')).replace('__LANG__', system_language())
-    open(os.path.join(OUT, 'Jouer.bat'), 'w', newline='\r\n').write(bat)
-    say(f'  jeu prêt : {OUT}\\Jouer.bat')
+    bat = PLAY_BAT.replace('__SERVER__', MANIFEST.get('server', '')).replace('__LANG__', system_language())
+    open(os.path.join(OUT, 'Play.bat'), 'w', newline='\r\n').write(bat)
+    if os.path.exists(os.path.join(OUT, 'Jouer.bat')):
+        os.remove(os.path.join(OUT, 'Jouer.bat'))   # (old name)
+    say(f'  jeu prêt : {OUT}\\Play.bat')
 
 
 def main():
     global LOG
+    if os.path.isdir(OLD_GAME) and not os.path.isdir(GAME):
+        os.rename(OLD_GAME, GAME)
     os.makedirs(CACHE, exist_ok=True); os.makedirs(WORK, exist_ok=True); os.makedirs(GAME, exist_ok=True)
     LOG = open(os.path.join(CACHE, 'setup.log'), 'a')
     say('Inksplash2 - installation de Splatoon 2 pour Windows')
