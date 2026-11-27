@@ -66,8 +66,8 @@ NVN(nvnDeviceFinalize) { (void)c; }
 NVN(nvnDeviceSetDebugLabel) { (void)c; }
 NVN(nvnDeviceGetInteger) {
     uint32_t w = (uint32_t)A(1), v = device_integer(w);
-    static uint8_t seen[256];
-    if (w < 256 && !seen[w]++) LOG("[nvn] DeviceGetInteger(%u) = %u (%#x) lr=%llx\n", w, v, v, (unsigned long long)c->x[30]);
+    static uint8_t seen[256];   // (once per query: a uint8_t counter wrapped every 256 calls = 1650 lines a run)
+    if (w < 256 && !seen[w] && (seen[w] = 1)) LOG("[nvn] DeviceGetInteger(%u) = %u (%#x) lr=%llx\n", w, v, v, (unsigned long long)c->x[30]);
     *(int32_t *)AP(2) = (int32_t)v;
 }
 NVN(nvnDeviceGetCurrentTimestampInNanoseconds) {
@@ -260,8 +260,10 @@ NVN(nvnMemoryPoolInitialize) {
     p->size = G(uint64_t, A(1), 0x18);
     p->flags = G(uint32_t, A(1), 8);
     SET_HOST(A(0), p);
-    LOG("[nvn] pool init %llx flags %x storage %llx size %llx\n", (unsigned long long)A(0), p->flags,
+    static int npool;   // (~3000 a run: the first ones, then every 500th)
+    if (rt_verbose() || npool < 16 || !(npool % 500)) LOG("[nvn] pool init #%d %llx flags %x storage %llx size %llx\n", npool, (unsigned long long)A(0), p->flags,
         (unsigned long long)p->storage, (unsigned long long)p->size);
+    npool++;
     RET(1);
 }
 NVN(nvnMemoryPoolFinalize) { void *p = HOST(NvnPool, A(0)); SET_HOST(A(0), 0); if (p) backend_async_call(free, p); }
@@ -1039,7 +1041,7 @@ NVN(nvnQueuePresentTexture) {
     struct timespec ts; timespec_get(&ts, TIME_UTC);
     double t = ts.tv_sec + ts.tv_nsec * 1e-9;
     if (!n++) { t_last = t; LOG("[nvn] first present (texture %d)\n", i); }
-    else if (t - t_last >= 2.0) { LOG("[nvn] present #%llu: %.1f fps\n", (unsigned long long)n, (n - n_last) / (t - t_last)); n_last = n; t_last = t; }
+    else if (t - t_last >= (rt_verbose() ? 2.0 : 30.0)) { LOG("[nvn] present #%llu: %.1f fps\n", (unsigned long long)n, (n - n_last) / (t - t_last)); n_last = n; t_last = t; }
 }
 
 // ================================================================== small state objects

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <thread>
 #include <string>
+extern "C" int rt_verbose(void);   // (rt_main.cpp: INKSPLASH_VERBOSE)
 
 using Clock = std::chrono::steady_clock;
 static const u64 kTickHz = 19200000;            // Switch system tick (19.2 MHz)
@@ -260,7 +261,7 @@ HLE_AS(os_SleepThread, "_ZN2nn2os11SleepThreadENS_8TimeSpanE") {
     g_sl_n[b]++; g_sl_req[b] += ns > 0 ? (u64)ns : 0; g_sl_act[b] += (u64)(t1 - t0);
     u64 last = g_sl_t0.load();
     if (!last) g_sl_t0.compare_exchange_strong(last, (u64)t1);
-    else if ((u64)t1 - last > 5000000000ull && g_sl_t0.compare_exchange_strong(last, (u64)t1)) {
+    else if ((u64)t1 - last > (rt_verbose() ? 5000000000ull : 60000000000ull) && g_sl_t0.compare_exchange_strong(last, (u64)t1)) {
         static const char* nm[4] = {"yield", "<1ms", "1-2ms", ">2ms"};
         char buf[1024]; int o = snprintf(buf, sizeof buf, "[sleep] %.1f s:", ((u64)t1 - last) / 1e9);
         for (int i = 0; i < 4; i++) {

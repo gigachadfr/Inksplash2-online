@@ -1339,7 +1339,7 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
     {   // "[drs]": the 3D resolution (G-buffer size, begin_pass) whenever it changes, for the game's dynamic resolution
         static uint32_t lw, lh;
         static int n;
-        if (g_drs_w && (g_drs_w != lw || g_drs_h != lh) && n < 500) {
+        if (g_drs_w && (g_drs_w != lw || g_drs_h != lh) && n < (rt_verbose() ? 500 : 30)) {
             LOG("[drs] frame %llu: 3D %ux%u\n", (unsigned long long)frame, g_drs_w, g_drs_h);
             n++; lw = g_drs_w; lh = g_drs_h;
         }

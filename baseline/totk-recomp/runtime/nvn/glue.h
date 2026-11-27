@@ -35,6 +35,7 @@ void nvn_register_impl(const char *name, HostFn fn);
     static void fn(Cpu *c)
 
 #define LOG(...) printf(__VA_ARGS__)
+int rt_verbose(void);   // runtime/rt_main.cpp: INKSPLASH_VERBOSE=1 (periodic stats every 2 s, no repeat limits)
 _Noreturn void rt_fatal_guest(const char *msg);    // runtime/rt_main.cpp: message + guest backtrace, exit 4
 #define FATAL(...) do { char fatal_[768]; snprintf(fatal_, sizeof fatal_, __VA_ARGS__); rt_fatal_guest(fatal_); } while (0)
 #define ENV(name) getenv(name)

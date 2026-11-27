@@ -36,3 +36,6 @@ only handles sign-in and matchmaking.
 To play offline: run `Play.bat` with an empty `SERVER` variable (`set SERVER=` in a command prompt, then `Play.bat`).
 
 Saves and logs: `%APPDATA%\Inksplash2`.
+
+**Reporting a problem:** send `%APPDATA%\Inksplash2\splat2.short.log` (a short summary of the game's log, written
+when the game closes). Send the full `splat2.log` only if you are asked for it.

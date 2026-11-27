@@ -110,7 +110,8 @@ static CmdChunk *cmd_chunk_add(uint64_t base, uint64_t size) {
         total += size * CMD_SHADOW_K; count++;
         static int logged; if (logged++ < 16) LOG("[nvn] command shadow %llx +%llx (host total %llu KiB)\n",
                                                  (unsigned long long)base, (unsigned long long)size, (unsigned long long)(total >> 10));
-        if (total >= next_report) { next_report += 256ull << 20;
+        if (total >= next_report) { next_report = rt_verbose() ? next_report + (256ull << 20) : next_report * 2;   // (cumulative: x2 for players)
+           
             LOG("[nvn] command shadows: %llu, %llu MiB host (latest %llx +%llx)\n", (unsigned long long)count,
                 (unsigned long long)(total >> 20), (unsigned long long)base, (unsigned long long)size); }
     }

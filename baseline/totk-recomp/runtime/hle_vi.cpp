@@ -12,6 +12,7 @@
 #include <thread>
 #define NOMINMAX
 #include <windows.h>
+extern "C" int rt_verbose(void);   // (rt_main.cpp: INKSPLASH_VERBOSE)
 
 void hle_sysevent_init(u64 ev, bool autoclear);
 void hle_sysevent_signal(u64 ev);
@@ -52,7 +53,7 @@ static void vsync_thread() {
         double g = std::chrono::duration<double, std::milli>(now - prev).count();
         prev = now;
         gmin = std::min(gmin, g); gmax = std::max(gmax, g);
-        if (++ticks % 600 == 0) {
+        if (++ticks % (rt_verbose() ? 600 : 18000) == 0) {
             printf("[vsync] %llu ticks, interval min %.2f max %.2f ms (%s)\n", (unsigned long long)ticks, gmin, gmax,
                    getenv("TOTK_VSYNC_SLEEP") ? "sleep_until" : "high-res timer");
             gmin = 1e9; gmax = 0;

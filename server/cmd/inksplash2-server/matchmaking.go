@@ -196,6 +196,27 @@ func (c criteria) matches(s *Session, count uint16) bool {
 	return true
 }
 
+// matchesLoose: c.matches with the attribute criteria replaced by "the same first 5 attributes as the seeker's session".
+func (c criteria) matchesLoose(s, src *Session, count uint16) bool {
+	if s.GameMode != src.GameMode || s.SystemType != src.SystemType {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		var a, b uint32
+		if i < len(s.Attribs) {
+			a = s.Attribs[i]
+		}
+		if i < len(src.Attribs) {
+			b = src.Attribs[i]
+		}
+		if a != b {
+			return false
+		}
+	}
+	c.Attribs, c.GameMode = nil, ""
+	return c.matches(s, count)
+}
+
 func (a *App) conn(pid uint64) *prudp.Conn {
 	a.online.mu.Lock()
 	defer a.online.mu.Unlock()
@@ -293,12 +314,29 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 			a.removeLocked(s, c.PID, notifEnded, "")
 		}
 	}
-	var best *Session
-	for _, s := range a.mm.sessions {
-		for _, cr := range crit {
-			if cr.matches(s, count) && (best == nil || len(s.Participants) > len(best.Participants)) {
-				best = s
+	for i, cr := range crit {
+		log.Printf("[match] pid %d search %d/%d: mode %q players %q..%q type %q attribs %q vacant %v locked-out %v codeword %q",
+			c.PID, i+1, len(crit), cr.GameMode, cr.MinP, cr.MaxP, cr.SystemType, cr.Attribs, cr.VacantOnly, cr.ExcludeLocked, cr.Codeword)
+	}
+	pick := func(ok func(cr criteria, s *Session) bool) *Session {
+		var best *Session
+		for _, s := range a.mm.sessions {
+			for _, cr := range crit {
+				if ok(cr, s) && (best == nil || len(s.Participants) > len(best.Participants)) {
+					best = s
+				}
 			}
+		}
+		return best
+	}
+	best := pick(func(cr criteria, s *Session) bool { return cr.matches(s, count) })
+	if best == nil {
+		// Few players: the console servers' attribute ranges (attribute 5 differs between two players searching the same
+		// Turf War at the same second, 2026-11-28: 20 vs 0) would leave everyone alone in their own session. Second pass:
+		// same session type (attributes 0-4: rules / version) and the usual vacancy / lock / codeword rules.
+		best = pick(func(cr criteria, s *Session) bool { return cr.matchesLoose(s, src, count) })
+		if best != nil {
+			log.Printf("[match] pid %d: no exact match, loose match with session %d (attribs %v, ours %v)", c.PID, best.ID, best.Attribs, src.Attribs)
 		}
 	}
 	if best == nil {

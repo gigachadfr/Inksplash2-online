@@ -88,4 +88,13 @@ cap=$(( ${TOTK_LOG_CAP_MB:-512} * 1048576 ))
           else print "[log] log over " int(cap / 1048576) " MB: continued in splat2.more.log (TOTK_LOG_CAP_MB)" >> f
           close(f); f = "splat2.more.log"; lim = cap / 2; n = 0
       } }'
-exit "${PIPESTATUS[0]}"
+code=${PIPESTATUS[0]}
+# Résumé court du log (quelques dizaines de Ko, tools/logsum.py) : c'est lui qu'il faut envoyer en cas de problème
+for ls in "$here/Inksplash2/tools/logsum.py" "$here/tools/logsum.py" "$here/../tools/logsum.py"; do
+    if [ -f "$ls" ] && command -v python3 >/dev/null; then
+        python3 -I "$ls" splat2.log splat2.more.prev.log splat2.more.log -o splat2.short.log &&
+            echo "résumé du log : $state/run/splat2.short.log"
+        break
+    fi
+done
+exit "$code"

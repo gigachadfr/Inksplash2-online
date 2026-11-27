@@ -204,6 +204,13 @@ void rt_call_indirect(Ctx* c, u64 t) {
 }
 static thread_local Ctx* t_ctx;     // guest context of this host thread (crash reports, rt_fatal_guest)
 // Fatal error from host code (NVN layer etc.): message + the current guest thread's x29 backtrace.
+// Log volume: players' logs stay small (stats every 30 s, repeated lines capped); INKSPLASH_VERBOSE=1 restores the
+// development rate (stats every 2 s, no caps).
+extern "C" int rt_verbose(void) {
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("INKSPLASH_VERBOSE"); v = e && *e && *e != '0'; }
+    return v;
+}
 extern "C" [[noreturn]] void rt_fatal_guest(const char* msg) {
     fflush(stdout);
     fprintf(stderr, "[fatal] %s", msg);
@@ -417,6 +424,21 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
             gf >> 40 == 1 ? "s" : "f", gf & 0xFFFFFFFFFFull, er->NumberParameters > 1 ? (u64)er->ExceptionInformation[1] : 0ull,
             g_stage, g_stage_idx);
     fprintf(stderr, "[crash] exe+%llx  in HLE: %s\n", rip - (u64)GetModuleHandleW(nullptr), t_hle_cur ? t_hle_cur : "(none: generated code)");
+    {   // host return addresses on the stack (exe offsets; first = the caller when rip jumped into data: 2026-11-28 RTX 4060
+        // crash at a heap address "in nvnQueueSubmitCommands" with no clue which call it was)
+        u64 base = (u64)GetModuleHandleW(nullptr);
+        auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+        u64 end = base + nt->OptionalHeader.SizeOfImage, rsp = ep->ContextRecord->Rsp;
+        MEMORY_BASIC_INFORMATION mi{};
+        u64 top = VirtualQuery((void*)rsp, &mi, sizeof mi) ? (u64)mi.BaseAddress + mi.RegionSize : rsp;
+        fprintf(stderr, "[crash] host stack:");
+        int shown = 0;
+        for (u64 a = rsp; a + 8 <= top && a < rsp + 0x2000 && shown < 16; a += 8) {
+            u64 v = *(u64*)a;
+            if (v > base + 0x1000 && v < end) { fprintf(stderr, " exe+%llx", v - base); shown++; }
+        }
+        fprintf(stderr, "\n");
+    }
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters > 1) {   // what the faulting page is
         MEMORY_BASIC_INFORMATION mi{};
         u64 fa = (u64)er->ExceptionInformation[1];

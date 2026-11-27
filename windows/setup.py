@@ -300,18 +300,24 @@ if not "%SERVER%"=="" (
 )
 rem un journal de plus d'1 Go (ancienne version sans limite) est supprime ; les suites (.more) du lancement d'avant aussi
 for %%F in ("%ST%\splat2*.log") do if %%~zF GEQ 1000000000 del /q "%%~fF"
-del /q "%ST%\splat2.more*.log" 2>nul
+del /q "%ST%\splat2.more*.log" "%ST%\splat2.short.log" 2>nul
 if exist "%ST%\splat2.log" move /y "%ST%\splat2.log" "%ST%\splat2.prev.log" >nul
 echo Journal : %ST%\splat2.log
 "%~dp0totk.exe" > "%ST%\splat2.log" 2>&1
 set "CODE=%ERRORLEVEL%"
+rem resume court du journal (quelques dizaines de Ko) : c'est lui qu'il faut envoyer
+set "PY=%~dp0..\cache\python\python.exe"
+if exist "%PY%" if exist "%~dp0logsum.py" "%PY%" -I "%~dp0logsum.py" "%ST%\splat2.log" "%ST%\splat2.more.prev.log" "%ST%\splat2.more.log" -o "%ST%\splat2.short.log"
+set "SEND=%ST%\splat2.short.log"
+if not exist "%SEND%" set "SEND=%ST%\splat2.log"
+echo.
+echo En cas de probleme, envoie ce fichier : %SEND%
 if not "%CODE%"=="0" (
   echo.
   echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
-  echo Envoie ce fichier pour le debogage : %ST%\splat2.log
-  if exist "%ST%\splat2.more.log" echo et aussi : %ST%\splat2.more.log ^(la fin du journal^)
-  echo ^(le journal du lancement d'avant est dans splat2.prev.log^)
-  explorer /select,"%ST%\splat2.log"
+  echo Envoie ce fichier pour le debogage : %SEND%
+  echo ^(le journal complet splat2.log seulement si on te le demande^)
+  explorer /select,"%SEND%"
   pause
 )
 '''
@@ -320,7 +326,7 @@ if not "%CODE%"=="0" (
 def assemble(t, data, img, exe):
     say('[5/5] dossier du jeu')
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
-    for f in (exe, t['login']):
+    for f in (exe, t['login'], os.path.join(ROOT, 'tools', 'logsum.py')):
         shutil.copy2(f, OUT)
     for dll in os.listdir(os.path.join(t['windeps'], 'bin')):
         if dll.lower().endswith('.dll'):

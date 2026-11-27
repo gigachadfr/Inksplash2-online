@@ -44,3 +44,24 @@ func TestSessionRoundTrip(t *testing.T) {
 		t.Fatalf("parse error %v, %d left", p.Err(), p.Remaining())
 	}
 }
+
+func TestMatchesLoose(t *testing.T) {
+	src := &Session{GameMode: 0, Attribs: []uint32{0, 0, 0, 0, 4279437056, 0}, MaxP: 8}
+	s := &Session{GameMode: 0, Attribs: []uint32{0, 0, 0, 0, 4279437056, 20}, MaxP: 8, Open: true, Participants: []uint64{1001}}
+	cr := criteria{Attribs: []string{"", "", "", "", "4279437056", "0"}, VacantOnly: true, ExcludeLocked: true}
+	if cr.matches(s, 1) {
+		t.Fatal("strict match should fail on attribute 5")
+	}
+	if !cr.matchesLoose(s, src, 1) {
+		t.Fatal("loose match should accept attribute 5 difference")
+	}
+	src.Attribs[4] = 1
+	if cr.matchesLoose(s, src, 1) {
+		t.Fatal("loose match must keep attributes 0-4")
+	}
+	src.Attribs[4] = 4279437056
+	s.Open = false
+	if cr.matchesLoose(s, src, 1) {
+		t.Fatal("loose match must keep the lock rule")
+	}
+}

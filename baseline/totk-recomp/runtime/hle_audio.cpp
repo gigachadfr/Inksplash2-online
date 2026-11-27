@@ -34,6 +34,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+extern "C" int rt_verbose(void);   // (rt_main.cpp: INKSPLASH_VERBOSE)
 
 void hle_sysevent_init(u64 ev, bool autoclear);
 void hle_sysevent_signal(u64 ev);
@@ -459,7 +460,7 @@ void render_out(int n, float* out, int out_ch) {
 void frame_done() {
     g_frames++;
     if (g_running.load()) if (u64 ev = g_event.load()) hle_sysevent_signal(ev);
-    if (g_frames % 2000 == 0) {
+    if (g_frames % (rt_verbose() ? 2000 : 12000) == 0) {
         std::lock_guard<std::mutex> l(g_mtx);
         size_t busy = 0, playing = 0; for (auto& kv : g_voices) { busy += !kv.second.pending.empty(); playing += kv.second.state == 0; }
         printf("[audio] frame %llu: %zu voices (%zu playing, %zu with buffers), %zu mixes, %zu effects, %llu buffers appended, %llu released\n",
@@ -624,7 +625,7 @@ HLE_AS(audio_RequestUpdateAudioRenderer, "_ZN2nn5audio26RequestUpdateAudioRender
         if (v.pending_state != v.state) {
             // play-state log (user 2026-10-15: skipped cooking cutscene keeps its full audio -> which voices stop when)
             static int n_ps = 0;
-            if (n_ps++ < 600)
+            if (n_ps++ < (rt_verbose() ? 600 : 30))
                 printf("[audio] frame %llu: voice %llx %s -> %s (%d Hz %d ch fmt %d, volume %.2f, %zu buffers queued, %llu samples played)\n",
                        (unsigned long long)g_frames.load(), (unsigned long long)a, v.state == 0 ? "play" : v.state == 1 ? "stop" : "pause",
                        v.pending_state == 0 ? "play" : v.pending_state == 1 ? "stop" : "pause", v.rate, v.nch, v.fmt, v.volume,
@@ -672,7 +673,7 @@ HLE_AS(audio_ReleaseVoiceSlot, "_ZN2nn5audio16ReleaseVoiceSlotEPNS0_19AudioRende
     std::lock_guard<std::mutex> l(g_mtx);
     static int n_rel = 0;
     auto it = g_voices.find(c->x[1]);
-    if (it != g_voices.end() && it->second.state == 0 && n_rel++ < 300)
+    if (it != g_voices.end() && it->second.state == 0 && n_rel++ < (rt_verbose() ? 300 : 20))
         printf("[audio] frame %llu: voice %llx released while playing (%zu buffers queued)\n", (unsigned long long)g_frames.load(),
                (unsigned long long)c->x[1], it->second.pending.size());
     g_voices.erase(c->x[1]); handle_clear(c->x[1]);
