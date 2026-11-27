@@ -201,6 +201,10 @@ def lift(data):
     py = sys.executable
     img = os.path.join(WORK, 'img')
     gen = os.path.join(WORK, 'gen')
+    moved = os.path.join(OUT, 'data', 'img')   # (assemble() moved the images into the game folder)
+    if not os.path.isdir(os.path.join(img, 'main')) and os.path.isdir(os.path.join(moved, 'main')):
+        shutil.rmtree(img, ignore_errors=True)
+        shutil.move(moved, img)
     if not done('nso'):
         os.makedirs(img, exist_ok=True)
         for m in ('main', 'sdk', 'rtld'):
@@ -213,6 +217,8 @@ def lift(data):
     stamp = recomp_stamp()
     if not done('gen', stamp) and done('gen') and not open(os.path.join(WORK, '.done_gen')).read().count('recomp '):
         mark('gen', stamp)   # (installé avant l'empreinte : on suppose le code à jour)
+    if done('gen') and not (os.path.isdir(os.path.join(gen, 'main')) and os.listdir(os.path.join(gen, 'main'))):
+        os.remove(os.path.join(WORK, '.done_gen'))   # (an older setup.py deleted work\gen after building)
     if not done('gen', stamp):
         shutil.rmtree(gen, ignore_errors=True)
         g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
@@ -337,10 +343,8 @@ def main():
     img, gen = lift(data)
     exe = build(t, gen)
     assemble(t, data, img, exe)
-    if '--keep' not in sys.argv:
-        say('  nettoyage des fichiers intermédiaires…')
-        for d in ('gen', 'obj'):
-            shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
+    # (work\gen and work\obj are kept: ~700 MB, and update.bat only rebuilds what changed thanks to them)
+
 
 
 if __name__ == '__main__':
