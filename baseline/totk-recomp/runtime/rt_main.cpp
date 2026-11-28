@@ -839,6 +839,14 @@ int main(int argc, char** argv) {
     load_module(g_sdk, dir + "/sdk.bin");
     relocate(g_sdk);
     relocate(g_main);
+    // sdk data exports set by the sdk's own static constructors (its init_array never runs here: the image is mapped for its
+    // data only). The one Splatoon 2 imports from .bss: nn::hid::VibrationNode::DefaultVibrationSampleInterval (nn::TimeSpan,
+    // ns). Left 0, the game's vibration thread (main 0x197955c) slept 0 between rounds (2.7 million VibrationNode::Update
+    // calls a second, one core busy) and its effects advanced by 0 per round: rumble that never stopped (user 2026-11-28).
+    if (auto e = g_sdk.exports.find("_ZN2nn3hid13VibrationNode30DefaultVibrationSampleIntervalE"); e != g_sdk.exports.end() && !*(s64*)e->second) {
+        *(s64*)e->second = 5000000;   // 5 ms (200 Hz)
+        printf("[ld] sdk: VibrationNode::DefaultVibrationSampleInterval = 5 ms\n");
+    }
 
     // function table: every FDE start, plus the import fake addresses
     g_ftab_n = (IMP_FAKE - MAIN_BASE) / 4 + kMaxImports + kMaxHostFns;
