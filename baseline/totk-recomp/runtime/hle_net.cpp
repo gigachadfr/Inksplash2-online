@@ -27,6 +27,9 @@
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #endif
+#ifndef SIO_UDP_NETRESET
+#define SIO_UDP_NETRESET _WSAIOW(IOC_VENDOR, 15)
+#endif
 typedef SOCKET HSock;
 #define MSG_NOSIGNAL 0
 static HSock hs(int fd) { return (HSock)(uintptr_t)(unsigned)fd; }
@@ -356,9 +359,10 @@ static void s_socket(Ctx* c) {
     HSock h = socket(dom == 2 ? AF_INET : dom, type, proto);
 #ifdef _WIN32
     int fd = h == INVALID_SOCKET ? -1 : (int)h;
-    if (fd >= 0 && type == SOCK_DGRAM) {   // (no WSAECONNRESET on UDP after an ICMP "port unreachable": Pia would drop)
-        BOOL no = FALSE; DWORD ret = 0;
+    if (fd >= 0 && type == SOCK_DGRAM) {   // (no WSAECONNRESET on UDP after an ICMP "port unreachable", no WSAENETRESET
+        BOOL no = FALSE; DWORD ret = 0;     // after an ICMP "TTL expired": Pia drops the session on either, 2618-0006)
         WSAIoctl(h, SIO_UDP_CONNRESET, &no, sizeof no, nullptr, 0, &ret, nullptr, nullptr);
+        WSAIoctl(h, SIO_UDP_NETRESET, &no, sizeof no, nullptr, 0, &ret, nullptr, nullptr);
     }
 #else
     int fd = h;
@@ -468,6 +472,14 @@ HLE_AS(sock_RecvFrom, "_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj") {
     DONTWAIT_CHECK((int)c->x[0], (int)c->x[3], POLLRDNORM)
     long r = recvfrom(hs((int)c->x[0]), (char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]) & ~MSG_NOSIGNAL, (sockaddr*)&a, &l);
 #ifdef _WIN32
+    // an ICMP error for an earlier datagram (unreachable / TTL expired) surfaces here as WSAECONNRESET / WSAENETRESET
+    // on a UDP socket, where POSIX stacks ignore it: skip it and read on (the call then blocks or says EWOULDBLOCK)
+    for (int k = 0; r < 0 && k < 64 && (WSAGetLastError() == WSAECONNRESET || WSAGetLastError() == WSAENETRESET); k++) {
+        static int nlog;
+        if (nlog++ < 5) printf("[net] recvfrom(%d): ICMP error %d for an earlier datagram, ignored\n", (int)c->x[0], WSAGetLastError());
+        l = sizeof a;
+        r = recvfrom(hs((int)c->x[0]), (char*)c->x[1], (int)c->x[2], msg_flags((int)c->x[3]) & ~MSG_NOSIGNAL, (sockaddr*)&a, &l);
+    }
     if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) r = (long)c->x[2];   // (truncated datagram: POSIX returns the cut length)
 #endif
     if (r >= 0) { natcheck_source(&a); to_guest_addr(&a, (void*)c->x[4], (u32*)c->x[5]); }
