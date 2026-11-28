@@ -826,7 +826,12 @@ func (a *App) hostURLsLocked(pid uint64) []string {
 	if c != nil && len(local) > 0 {
 		out = append(out, publicURL(c, local[0]))
 	}
-	out = append(out, local...)
+	// public + the primary local URL only: Pia takes 1 or 2 station URLs (main 0x15508b4: any other count is
+	// 0x10c07 = 2618-0007, the joiner quitting right after GetSessionURLs, 2026-11-28); the other registered URL is the
+	// unused second PRUDP port
+	if len(local) > 0 {
+		out = append(out, local[0])
+	}
 	// station URLs name their station: PID and RVCID (the registered ones have neither)
 	for i, u := range out {
 		u = withParam(u, "PID", strconv.FormatUint(pid, 10))
