@@ -37,5 +37,13 @@ To play offline: run `Play.bat` with an empty `SERVER` variable (`set SERVER=` i
 
 Saves and logs: `%APPDATA%\Inksplash2`.
 
+**Controllers:** Xbox pads, DualSense and the **Pro Controller** (USB or Bluetooth) work, with rumble. To aim with the
+**gyro**, turn on motion controls in the game's options; pads without a gyro tilt with the right stick instead.
+
+**If the game crashes now and then (NVIDIA):** close OBS (or its game capture) and turn off the NVIDIA overlay
+(Alt+Z → settings) before starting the game.
+
+**Salmon Run below level 4 (tests):** in a command prompt, `set INKSPLASH_TEST_LEVEL=4` then run `Play.bat`.
+
 **Reporting a problem:** send `%APPDATA%\Inksplash2\splat2.short.log` (a short summary of the game's log, written
 when the game closes). Send the full `splat2.log` only if you are asked for it.

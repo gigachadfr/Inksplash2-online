@@ -22,36 +22,45 @@ You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB 
 ## ✅ What works
 
 **Single player**
-- The full game in **5.5.2**, with the **Octo Expansion DLC** if you own it.
-- Character creation, **the tutorial (completed)**, **Inkopolis Square** (the hub), **Hero Mode** (story).
+- The full game in **5.5.2**: character creation, **the tutorial**, **Inkopolis Square** (the hub), **Hero Mode**.
 - **Ink and painting**, **swimming as a squid**, wall climbing, shooting and weapons.
 - **Sound**, **shadows**, **lighting** (ambient light, ink tank glow).
-- **Controllers** (gyro aiming simulated with the stick, Bluetooth pads), keyboard and mouse;
+- **Controllers**: Xbox / generic pads, DualSense, **Pro Controller and Joy-Con with their real gyro** (motion
+  aiming), gyro aiming simulated with the right stick on pads without one, **rumble**, keyboard and mouse;
   60 fps in battle, 30 in the hub like on the Switch.
 
 **Online** (Inksplash2 server, [`server/`](server/))
 - **Sign-in with Discord**: your Discord name becomes your in-game name.
-- Server connection, **the lobby**, **match search** and **matchmaking** (Turf War): it reaches "Waiting for
-  players…" with the current stages.
-- Stage / mode schedules and Splatfest content (BCAT) sent by the server.
-- Matches are **peer-to-peer** like on the Switch: the server only handles sign-in and matchmaking.
+- **Real matches between players at home** (Turf War, ranked rules): matchmaking on the server, then
+  **peer-to-peer** like on the Switch. Each game learns its public address and port from a public STUN server, so
+  home routers that change the port work.
+- **Private battles** (join a friend's room) and **private Salmon Run** jobs.
+- **Friend list**: every player on the server is your friend, with their **Discord avatar** and online status.
+- Stage / mode schedules, Salmon Run shifts and Splatfest content (BCAT) sent by the server.
 
 ## 🚧 In progress / not tested yet
 
-- **The first real multiplayer match**: being tested right now with the first Windows players.
-- Players behind **CGNAT** (Starlink, some 4G/5G boxes): a relay is still missing. They reach the lobby, but matches
-  with them may fail.
-- Private battles and online Salmon Run: not tested yet. Friend list, rankings and replays (data storage): not done
-  yet.
+- **Octo Expansion DLC**: crashed when it loaded its music (its data mount was missing); a fix is in, not tested yet.
+- Players behind **CGNAT** (Starlink, some 4G/5G boxes) or a symmetric NAT: a relay is still missing. They reach the
+  lobby, but matches with them may fail.
+- Some **NVIDIA PCs on Windows** crash now and then while a frame is shown, inside the driver: overlays (OBS game
+  capture, NVIDIA overlay, Steam / Epic overlays) are the main suspects.
+- A private room made **"with the Nintendo Switch Online app"** (lounge, app voice chat) can still fail: make the
+  room without it.
+- Rankings and replays (data storage): not done yet.
 - Known issues: a face is sometimes missing, the hub's jellyfish are stretched, part of the audio effects (reverb) is
   disabled, and the title screen's version text is garbled on Windows.
+
+**Test option:** `INKSPLASH_TEST_LEVEL=4` (environment variable) makes the game see a player level of at least 4,
+enough for Salmon Run (10 for ranked battles). The save itself is not changed.
 
 ## 🖥️ The server
 
 The server is written in Go ([`server/`](server/)). It handles:
 - Discord sign-in (OAuth) and the players' tokens;
-- the game's online protocol (NEX over WebSocket: authentication, matchmaking, NAT traversal);
-- the NAT check;
+- the game's online protocol (NEX over WebSocket: authentication, matchmaking, private rooms, NAT traversal);
+- friends, presence and Discord avatars (for the game's friend list);
+- the Nintendo Switch Online app calls a private room makes (answered, no app behind them);
 - BCAT content delivery.
 
 It is currently hosted temporarily behind a Cloudflare tunnel, until an Oracle Cloud instance is available.
