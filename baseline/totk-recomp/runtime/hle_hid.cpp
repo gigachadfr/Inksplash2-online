@@ -639,6 +639,10 @@ static void gp_close_locked() {
     pad->live = false; pad->has_imu = false; pad->buttons = 0;
 }
 static void pad_read(HostInput* in) {
+    // TOTK_NO_PAD=1: no gamepad at all (a second instance on the same PC, driven by its keyboard: SDL reads the pads in the
+    // background too, so both games would follow the same controller)
+    static const bool no_pad = getenv("TOTK_NO_PAD") && strcmp(getenv("TOTK_NO_PAD"), "0") != 0;
+    if (no_pad) return;
     static const bool labels = getenv("TOTK_PAD_LABELS") != nullptr;
     static bool inited, init_ok;
     static u64 next_scan;
