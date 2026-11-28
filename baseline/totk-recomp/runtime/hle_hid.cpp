@@ -121,21 +121,27 @@ struct HostInput { u64 buttons; s32 lx, ly, rx, ry; };
 // receives it and replays it TOTK_MIRROR_DELAY_MS later (default 1500), on top of the local keyboard / pads.
 struct MirrorRec { u64 t_ns; HostInput in; };
 static u64 mirror_now_ns() { timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec; }
-static void mirror_send(const HostInput& in) {
+static void mirror_send(const HostInput& in) {   // (TOTK_MIRROR_OUT=47990,47991,...: several bots)
     static int fd = -2;
-    static sockaddr_in to{};
+    static std::vector<sockaddr_in> to;
     if (fd == -2) {
         const char* e = getenv("TOTK_MIRROR_OUT");
         fd = -1;
-        if (e && atoi(e) > 0) {
-            fd = socket(AF_INET, SOCK_DGRAM, 0);
-            to.sin_family = AF_INET; to.sin_port = htons((u16)atoi(e)); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            printf("[hid] input mirror: sending to 127.0.0.1:%d\n", atoi(e));
+        for (const char* p = e; p && *p; ) {
+            int port = atoi(p);
+            if (port > 0 && port < 65536) {
+                sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u16)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                to.push_back(a);
+                printf("[hid] input mirror: sending to 127.0.0.1:%d\n", port);
+            }
+            p = strchr(p, ',');
+            if (p) p++;
         }
+        if (!to.empty()) fd = socket(AF_INET, SOCK_DGRAM, 0);
     }
     if (fd < 0) return;
     MirrorRec r{mirror_now_ns(), in};
-    sendto(fd, &r, sizeof r, MSG_DONTWAIT, (sockaddr*)&to, sizeof to);
+    for (const sockaddr_in& a : to) sendto(fd, &r, sizeof r, MSG_DONTWAIT, (const sockaddr*)&a, sizeof a);
 }
 static std::mutex g_mirror_mu;
 static std::deque<MirrorRec> g_mirror_q;
