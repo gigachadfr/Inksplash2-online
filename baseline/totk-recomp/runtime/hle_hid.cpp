@@ -311,6 +311,7 @@ static std::atomic<bool> g_stick_gyro_live{false};   // pad 0's motion is synthe
 struct HidPad {
     std::atomic<u64> buttons{0}; std::atomic<s32> lx{0}, ly{0}, rx{0}, ry{0}; std::atomic<bool> live{false};
     std::mutex mmu; Motion m; std::atomic<bool> has_imu{false};
+    std::atomic<bool> real_imu{false};   // has_imu from the pad's own sensor (motion_fuse), not from stick_gyro
     // rumble output: a second handle (synchronous ReadFile on the read handle would hold WriteFile until a report lands)
     std::atomic<HANDLE> wr{INVALID_HANDLE_VALUE}; std::atomic<int> kind{PadNone}; bool bt = false; int outlen = 64; u8 seq = 0;
 };
@@ -466,6 +467,7 @@ static void motion_fuse(HidPad* pad, Fusion* f, const float acc[3], const float 
     m.dt_ns = (s64)(dt * 1e9f);
     m.n++;
     pad->has_imu = true;
+    pad->real_imu = true;
     if (f->logged < 3 && m.n % 2000 == 1) {
         f->logged++;
         printf("[hid] motion: accel %.2f %.2f %.2f g, gyro %.3f %.3f %.3f rev/s, bias %.4f %.4f %.4f\n", acc[0], acc[1], acc[2], g[0], g[1],
@@ -474,6 +476,42 @@ static void motion_fuse(HidPad* pad, Fusion* f, const float acc[3], const float 
 }
 static bool ds_haptics_on() { static const bool on = getenv("TOTK_DS_HAPTICS") && atoi(getenv("TOTK_DS_HAPTICS")) != 0; return on; }
 static bool gyro_on() { static const bool on = !getenv("TOTK_GYRO") || strcmp(getenv("TOTK_GYRO"), "0") != 0; return on; }
+// (shared by both platforms: Linux adds the SDL gamepad check in stick_gyro below, Windows calls it directly)
+static void stick_gyro_pitch(s32 ry) {
+    static const bool on = gyro_on() && (!getenv("TOTK_STICK_GYRO") || strcmp(getenv("TOTK_STICK_GYRO"), "0") != 0);
+    if (!on) return;
+    static const float speed = (getenv("TOTK_STICK_GYRO_SPEED") ? (float)atof(getenv("TOTK_STICK_GYRO_SPEED")) : 0.35f) *
+                               (getenv("TOTK_STICK_GYRO_INVERT") && atoi(getenv("TOTK_STICK_GYRO_INVERT")) ? -1.0f : 1.0f);
+#ifdef _WIN32
+    for (auto& hp : g_hidpad)   // a Pro Controller / Joy-Con / DualSense read directly over HID has its own gyro: leave it alone
+        if (hp.live && hp.real_imu) { g_stick_gyro_live = false; return; }
+#endif
+    g_stick_gyro_live = true;
+    static auto last = std::chrono::steady_clock::now();
+    static float pitch = 0;   // revolutions
+    static bool logged;
+    auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - last).count();
+    last = now;
+    if (!(dt > 0 && dt < 0.1f)) dt = 0.001f;
+    float v = ry / 32767.0f;
+    float rate = v * fabsf(v) * speed;   // squared response: fine aim near the centre, full speed at the edge
+    pitch += rate * dt;
+    if (pitch > 1) pitch -= 1; else if (pitch < -1) pitch += 1;
+    float a = pitch * 6.2831853f, cs = cosf(a), sn = sinf(a);
+    const float r[9] = {1, 0, 0, 0, cs, -sn, 0, sn, cs};   // Rx(pitch): the pad's axes in the world frame
+    HidPad* pad = &g_hidpad[0];
+    std::lock_guard<std::mutex> l(pad->mmu);
+    Motion& m = pad->m;
+    m.gyro[0] = rate; m.gyro[1] = m.gyro[2] = 0;
+    m.angle[0] = pitch; m.angle[1] = m.angle[2] = 0;
+    m.acc[0] = 0; m.acc[1] = -sn; m.acc[2] = -cs;          // gravity (0, 0, -1) seen from the tilted pad: R^T g
+    for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m.dir[c * 3 + k] = r[k * 3 + c];
+    m.dt_ns = (s64)(dt * 1e9f);
+    m.n++;
+    pad->has_imu = true;
+    if (!logged) { logged = true; printf("[hid] stick-to-gyro: right stick vertical -> pad pitch (%.2f rev/s)\n", speed); }
+}
 static s16 le16(const u8* p) { return (s16)(p[0] | p[1] << 8); }
 
 // DualSense calibration (feature report 0x05; w30: SDL formulas): gyro dps = (raw - gb) * gs, accel g = (raw - ab) * as.
@@ -573,7 +611,7 @@ static void hidpad_thread(int slot, std::wstring path, PadKind kind, bool bt, HA
     }
     // rumble writes go through their own handle (rumble_thread); motion/rumble state on the pad
     HANDLE w = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    pad->bt = bt; pad->outlen = outlen; pad->seq = 0; pad->has_imu = false;
+    pad->bt = bt; pad->outlen = outlen; pad->seq = 0; pad->has_imu = false; pad->real_imu = false;
     { std::lock_guard<std::mutex> l(pad->mmu); pad->m = Motion{}; }
     if (kind == PadPro || kind == PadJoyL || kind == PadJoyR) {
         if (!bt) {   // USB: handshake, 3 Mbit, handshake, HID only (no timeout) before Bluetooth-style subcommands work
@@ -632,7 +670,7 @@ static void hidpad_thread(int slot, std::wstring path, PadKind kind, bool bt, HA
         last = b;
     }
     printf("[hid] slot %d disconnected (%lu)\n", slot, GetLastError());
-    pad->live = false; pad->has_imu = false; pad->buttons = 0; pad->lx = pad->ly = pad->rx = pad->ry = 0;
+    pad->live = false; pad->has_imu = false; pad->real_imu = false; pad->buttons = 0; pad->lx = pad->ly = pad->rx = pad->ry = 0;
     pad->kind = PadNone;
     HANDLE ow = pad->wr.exchange(INVALID_HANDLE_VALUE);
     Sleep(20);   // (rumble_thread may be mid-write on the old handle)
@@ -747,7 +785,7 @@ static void gp_open_first() {   // g_gp_mu held; called at most once a second wh
         { std::lock_guard<std::mutex> l(pad->mmu); pad->m = Motion{}; }
         g_gp_fus = Fusion{}; g_gp_gyro_ts = 0;
         g_gp_has_gyro = gyr;
-        pad->has_imu = false; pad->live = true; pad->kind = PadPro;
+        pad->has_imu = false; pad->real_imu = false; pad->live = true; pad->kind = PadPro;
         g_gp_preferred = gp_name_wanted(ids[i]);
         printf("[hid] SDL gamepad \"%s\" (type %d, rumble %s, accel %s, gyro %s)\n", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?",
                (int)SDL_GetGamepadType(g), g_gp_rumble ? "yes" : "no", acc ? "yes" : "no", gyr ? "yes" : "no");
@@ -760,7 +798,7 @@ static void gp_close_locked() {
     SDL_CloseGamepad(g_gp);
     g_gp = nullptr; g_gp_rumble = false; g_gp_has_gyro = false;
     HidPad* pad = &g_hidpad[0];
-    pad->live = false; pad->has_imu = false; pad->buttons = 0;
+    pad->live = false; pad->has_imu = false; pad->real_imu = false; pad->buttons = 0;
 }
 static void pad_read(HostInput* in) {
     // TOTK_NO_PAD=1: no gamepad at all (a second instance on the same PC, driven by its keyboard: SDL reads the pads in the
@@ -828,39 +866,11 @@ static void pad_read(HostInput* in) {
 // pad being tilted. With the game's motion controls off the stick still works as is. TOTK_STICK_GYRO=0 off,
 // TOTK_STICK_GYRO_SPEED=<rev/s at full deflection> (default 0.35), TOTK_STICK_GYRO_INVERT=1 flips the direction.
 static void stick_gyro(s32 ry) {
-    static const bool on = gyro_on() && (!getenv("TOTK_STICK_GYRO") || strcmp(getenv("TOTK_STICK_GYRO"), "0") != 0);
-    if (!on) return;
-    static const float speed = (getenv("TOTK_STICK_GYRO_SPEED") ? (float)atof(getenv("TOTK_STICK_GYRO_SPEED")) : 0.35f) *
-                               (getenv("TOTK_STICK_GYRO_INVERT") && atoi(getenv("TOTK_STICK_GYRO_INVERT")) ? -1.0f : 1.0f);
     {
         std::lock_guard<std::mutex> l(g_gp_mu);
         if (g_gp && g_gp_has_gyro) { g_stick_gyro_live = false; return; }   // (no pad at all: keyboard + mouse aim, same problem)
     }
-    g_stick_gyro_live = true;
-    static auto last = std::chrono::steady_clock::now();
-    static float pitch = 0;   // revolutions
-    static bool logged;
-    auto now = std::chrono::steady_clock::now();
-    float dt = std::chrono::duration<float>(now - last).count();
-    last = now;
-    if (!(dt > 0 && dt < 0.1f)) dt = 0.001f;
-    float v = ry / 32767.0f;
-    float rate = v * fabsf(v) * speed;   // squared response: fine aim near the centre, full speed at the edge
-    pitch += rate * dt;
-    if (pitch > 1) pitch -= 1; else if (pitch < -1) pitch += 1;
-    float a = pitch * 6.2831853f, cs = cosf(a), sn = sinf(a);
-    const float r[9] = {1, 0, 0, 0, cs, -sn, 0, sn, cs};   // Rx(pitch): the pad's axes in the world frame
-    HidPad* pad = &g_hidpad[0];
-    std::lock_guard<std::mutex> l(pad->mmu);
-    Motion& m = pad->m;
-    m.gyro[0] = rate; m.gyro[1] = m.gyro[2] = 0;
-    m.angle[0] = pitch; m.angle[1] = m.angle[2] = 0;
-    m.acc[0] = 0; m.acc[1] = -sn; m.acc[2] = -cs;          // gravity (0, 0, -1) seen from the tilted pad: R^T g
-    for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m.dir[c * 3 + k] = r[k * 3 + c];
-    m.dt_ns = (s64)(dt * 1e9f);
-    m.n++;
-    pad->has_imu = true;
-    if (!logged) { logged = true; printf("[hid] stick-to-gyro: right stick vertical -> pad pitch (%.2f rev/s)\n", speed); }
+    stick_gyro_pitch(ry);
 }
 // Sensor events from the UI thread (shim_sdl3.c): accelerometer samples are kept, each gyroscope sample is fused with the latest one
 // using the sensor's own timestamps. SDL frame (x right, y up, z toward the player; accel m/s^2, gyro rad/s) -> Switch frame as
@@ -994,6 +1004,10 @@ static void deck_imu_start() {
     std::thread(deck_imu_thread).detach();
 }
 #endif
+#ifdef _WIN32
+static void stick_gyro(s32 ry) { stick_gyro_pitch(ry); }   // (XInput pads have no gyro; HID pads with one: stick_gyro_pitch backs off)
+#endif
+
 static void rumble_start();   // below the vibration graph
 static void hidpad_read(HostInput* in) {
 #ifdef _WIN32
@@ -1252,9 +1266,7 @@ static HostInput host_input() {
         mirror_send(in);               // (TOTK_MIRROR_OUT: before the replayed input, so two instances never echo)
         mirror_merge(in);              // (TOTK_MIRROR_IN)
         input_replay(in);              // (TOTK_INPUT_REPLAY)
-#ifndef _WIN32
         stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
-#endif
         // Graphics menu (hle_osd.cpp): L3 + R3 or F10; while it is open the game sees no input
         if (osd_menu_input(in.buttons | scripted_buttons(), g_f10_down)) in = {};
         {   // Shader warm-up screen (TOTK_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background
@@ -1537,6 +1549,15 @@ VIB_CTOR(hid_VibMixerC2, "_ZN2nn3hid14VibrationMixerC2Ev", Mixer)
 VIB_CTOR(hid_VibPlayerC2, "_ZN2nn3hid15VibrationPlayerC2Ev", Player)
 VIB_CTOR(hid_VibWriterC1, "_ZN2nn3hid15VibrationWriterC1Ev", Writer)
 #undef VIB_CTOR
+// Splatoon 2 never calls Disconnect: it ends an effect by destroying the connection (or the target). Without these the
+// connection stayed in the graph, the effect played on forever and new ones piled up on it (user 2026-11-28).
+HLE_AS(hid_VibConnD1, "_ZN2nn3hid23VibrationNodeConnectionD1Ev") { std::lock_guard<std::mutex> l(vib::g_mu); vib::forget(c->x[0]); }
+HLE_AS(hid_VibTargetD1, "_ZN2nn3hid15VibrationTargetD1Ev") { std::lock_guard<std::mutex> l(vib::g_mu); vib::forget(c->x[0]); }
+HLE_AS(hid_VibNodeGetCurrent, "_ZNK2nn3hid13VibrationNode19GetCurrentVibrationEv") {   // (VibrationValue: 4 floats in s0..s3)
+    vib::Val v;
+    { std::lock_guard<std::mutex> l(vib::g_mu); v = vib::eval(c->x[0], vib::now_us(), 0); }
+    c->v[0] = vS(v.alo); c->v[1] = vS(v.flo); c->v[2] = vS(v.ahi); c->v[3] = vS(v.fhi);
+}
 HLE_AS(hid_VibMixerD2, "_ZN2nn3hid14VibrationMixerD2Ev") { std::lock_guard<std::mutex> l(vib::g_mu); vib::forget(c->x[0]); }
 HLE_AS(hid_VibPlayerD2, "_ZN2nn3hid15VibrationPlayerD2Ev") { std::lock_guard<std::mutex> l(vib::g_mu); vib::forget(c->x[0]); }
 HLE_AS(hid_VibConnConnect, "_ZN2nn3hid23VibrationNodeConnection7ConnectEPNS0_13VibrationNodeES3_") {
@@ -1869,18 +1890,49 @@ HLE_AS(hid_GetSixAxisSensorStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18Si
         c->x[0] = (u64)fill;
         return;
     }
+    if (n > 0 && p) {
+        // A pad's own gyro: the same batch as above (sead::NinSixAxisSensorAddon drops all 16 entries if one of them has a
+        // zero accelerometer or an exact identity direction; one filled entry left the 15 others stale, so real gyros
+        // were ignored, user 2026-11-28). The samples since this handle's last read, 5 ms apart, newest first.
+        static std::mutex rmu;
+        static std::unordered_map<u32, std::pair<s64, std::chrono::steady_clock::time_point>> rlast;
+        u32 h = *(u32*)c->x[2];
+        auto now = std::chrono::steady_clock::now();
+        int fill = n < 16 ? n : 16;
+        s64 seq;
+        {
+            std::lock_guard<std::mutex> l(rmu);
+            auto it = rlast.find(h);
+            double el = it == rlast.end() ? 5.0 : std::chrono::duration<double, std::milli>(now - it->second.second).count();
+            int k = (int)(el / 5.0);
+            if (k < 1) k = 1;
+            if (k > fill) k = fill;
+            seq = (it == rlast.end() ? 0 : it->second.first) + k;
+            if (it == rlast.end() || el >= 5.0) rlast[h] = {seq, now};
+            else seq = it->second.first;   // polled again within 5 ms: the same newest sample
+        }
+        Motion m;
+        { std::lock_guard<std::mutex> l(p->mmu); m = p->m; }
+        if (m.acc[0] == 0 && m.acc[1] == 0 && m.acc[2] == 0) m.acc[2] = -1.0f;
+        static const float id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (!memcmp(m.dir, id, sizeof id)) m.dir[4] = 0.99999994f;   // (never exactly identity, like real noise)
+        for (int i = 0; i < fill; i++) {
+            SixAxisState& o = s[i];
+            memset(&o, 0, sizeof o);
+            o.sampling_number = seq - i; o.delta_time = 5000000;
+            memcpy(o.acc, m.acc, sizeof m.acc); memcpy(o.gyro, m.gyro, sizeof m.gyro);
+            for (int a = 0; a < 3; a++) o.angle[a] = m.angle[a] - m.gyro[a] * 0.005f * i;
+            memcpy(o.dir, m.dir, sizeof m.dir);
+            o.attributes = 1;                                          // IsConnected
+        }
+        c->x[0] = (u64)fill;
+        return;
+    }
     s32 k = n > 0 ? 1 : 0;
-    for (s32 i = 0; i < k; i++) {
+    for (s32 i = 0; i < k; i++) {   // no motion source: lying still
         memset(&s[i], 0, sizeof s[i]);
         s[i].sampling_number = g_sample++; s[i].delta_time = 5000000;   // 5 ms
         s[i].acc[2] = -1.0f; s[i].dir[0] = s[i].dir[4] = s[i].dir[8] = 1.0f;
-        if (p) {
-            std::lock_guard<std::mutex> l(p->mmu);
-            const Motion& m = p->m;
-            s[i].delta_time = m.dt_ns;
-            memcpy(s[i].acc, m.acc, sizeof m.acc); memcpy(s[i].gyro, m.gyro, sizeof m.gyro);
-            memcpy(s[i].angle, m.angle, sizeof m.angle); memcpy(s[i].dir, m.dir, sizeof m.dir);
-        }
         s[i].attributes = 1;                                           // IsConnected
     }
     c->x[0] = (u64)k;
