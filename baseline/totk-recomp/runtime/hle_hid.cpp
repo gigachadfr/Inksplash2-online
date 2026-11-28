@@ -176,9 +176,57 @@ static void mirror_merge(HostInput& in) {
     if (!in.lx && !in.ly) { in.lx = last.lx; in.ly = last.ly; }
     if (!in.rx && !in.ry) { in.rx = last.rx; in.ry = last.ry; }
 }
+// Input recording / replay (online tests run without a player, user 2026-11-28): TOTK_INPUT_RECORD=<file> writes
+// "ms buttons lx ly rx ry" lines whenever the input changes (ms since this instance's first input poll);
+// TOTK_INPUT_REPLAY=<file> plays such a file back on the same clock, TOTK_INPUT_REPLAY_DELAY_MS later (default 0), on top
+// of the local input. Two instances replaying the same file with different delays = host + joiner.
+static u64 g_input_t0;
+static u64 input_ms() { u64 n = mirror_now_ns(); if (!g_input_t0) g_input_t0 = n; return (n - g_input_t0) / 1000000; }
+static void input_record(const HostInput& in) {
+    static FILE* f = [] { const char* e = getenv("TOTK_INPUT_RECORD"); FILE* r = e && *e ? fopen(e, "w") : nullptr;
+                          if (r) printf("[hid] recording input to %s\n", e); return r; }();
+    static HostInput last{~0ull, 0, 0, 0, 0};
+    u64 t = input_ms();
+    if (!f) return;
+    // sticks quantised (1/64 of the range) so a resting stick's noise doesn't write a line every poll
+    auto q = [](s32 v) { return v / 512 * 512; };
+    HostInput cur{in.buttons, q(in.lx), q(in.ly), q(in.rx), q(in.ry)};
+    if (!memcmp(&cur, &last, sizeof cur)) return;
+    last = cur;
+    fprintf(f, "%llu %llx %d %d %d %d\n", (unsigned long long)t, (unsigned long long)cur.buttons, cur.lx, cur.ly, cur.rx, cur.ry);
+    fflush(f);
+}
+static void input_replay(HostInput& in) {
+    struct Rec { u64 ms; HostInput in; };
+    static std::vector<Rec> recs;
+    static size_t next;
+    static u64 delay;
+    static HostInput cur{};
+    static bool on = [] {
+        const char* e = getenv("TOTK_INPUT_REPLAY");
+        FILE* f = e && *e ? fopen(e, "r") : nullptr;
+        if (!f) return false;
+        unsigned long long ms, b; int lx, ly, rx, ry;
+        while (fscanf(f, "%llu %llx %d %d %d %d", &ms, &b, &lx, &ly, &rx, &ry) == 6) recs.push_back({ms, {b, lx, ly, rx, ry}});
+        fclose(f);
+        const char* d = getenv("TOTK_INPUT_REPLAY_DELAY_MS");
+        delay = d ? strtoull(d, nullptr, 10) : 0;
+        printf("[hid] replaying %zu input changes from %s (+%llu ms)\n", recs.size(), e, (unsigned long long)delay);
+        return true;
+    }();
+    if (!on) return;
+    u64 t = input_ms();
+    while (next < recs.size() && recs[next].ms + delay <= t) cur = recs[next++].in;
+    if (next == recs.size() && recs.size()) { static bool said; if (!said) { said = true; printf("[hid] input replay finished\n"); } }
+    in.buttons |= cur.buttons;
+    if (!in.lx && !in.ly) { in.lx = cur.lx; in.ly = cur.ly; }
+    if (!in.rx && !in.ry) { in.rx = cur.rx; in.ry = cur.ry; }
+}
 #else
 static void mirror_send(const HostInput&) {}
 static void mirror_merge(HostInput&) {}
+static void input_record(const HostInput&) {}
+static void input_replay(HostInput&) {}
 #endif
 
 #ifdef _WIN32
@@ -1194,8 +1242,10 @@ static HostInput host_input() {
         g_f2_down = false;
         keyboard_read(&in);
         vpad_poll(); vpad_merge(in);   // host sequencer (TOTK_PAD_FILE)
+        input_record(in);              // (TOTK_INPUT_RECORD: the player's own input only)
         mirror_send(in);               // (TOTK_MIRROR_OUT: before the replayed input, so two instances never echo)
         mirror_merge(in);              // (TOTK_MIRROR_IN)
+        input_replay(in);              // (TOTK_INPUT_REPLAY)
 #ifndef _WIN32
         stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
 #endif
