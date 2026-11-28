@@ -258,10 +258,10 @@ func (a *App) joinLocked(s *Session, pid uint64, msg string, count uint16) {
 	for _, t := range targets {
 		go a.notify(t, pid, notifParticipant, uint64(s.ID), pid, msg, uint64(count))
 	}
-	// The joiner hears about everyone already there (the owner / host first): without it, a player joining an
-	// existing session sent nothing more and gave up after 10 s with 2618-0562 (2026-11-28, 3 players). Sent shortly
-	// after the RMC response so the client already knows the gathering.
-	if pid != s.Owner && len(old) > 0 {
+	// VerboseParticipants (not Ex) only: the joiner also hears about everyone already there, shortly after its RMC
+	// response. Splatoon 2 sessions are 0xa10 (Ex): the joiner waits for its own participation (2618-0562 after 10 s
+	// without it) and a "host joined" notification on top made it quit at once with 2618-0007 (2026-11-28).
+	if s.Flags&gatherVerbose != 0 && pid != s.Owner && len(old) > 0 {
 		gid := uint64(s.ID)
 		others := slices.DeleteFunc(old, func(p uint64) bool { return p == pid })
 		time.AfterFunc(150*time.Millisecond, func() {
