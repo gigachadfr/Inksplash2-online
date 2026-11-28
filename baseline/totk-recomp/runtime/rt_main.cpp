@@ -4,6 +4,9 @@
 #include "rt.h"
 #include "hle.h"
 #include <windows.h>
+#ifdef _WIN32
+#include <psapi.h>   // (K32EnumProcessModules: crash report module list)
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -431,13 +434,38 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
         u64 end = base + nt->OptionalHeader.SizeOfImage, rsp = ep->ContextRecord->Rsp;
         MEMORY_BASIC_INFORMATION mi{};
         u64 top = VirtualQuery((void*)rsp, &mi, sizeof mi) ? (u64)mi.BaseAddress + mi.RegionSize : rsp;
+        // every value pointing into executable image code, named by its module (an overlay's hook in vkQueuePresentKHR /
+        // vkQueueSubmit shows up as its DLL: 2026-11-28 RTX 4060 crashes jumping into a heap page during present/submit)
+        (void)end;
         fprintf(stderr, "[crash] host stack:");
         int shown = 0;
-        for (u64 a = rsp; a + 8 <= top && a < rsp + 0x2000 && shown < 16; a += 8) {
+        for (u64 a = rsp; a + 8 <= top && a < rsp + 0x2000 && shown < 24; a += 8) {
             u64 v = *(u64*)a;
-            if (v > base + 0x1000 && v < end) { fprintf(stderr, " exe+%llx", v - base); shown++; }
+            MEMORY_BASIC_INFORMATION vi{};
+            if (v < 0x10000 || !VirtualQuery((void*)v, &vi, sizeof vi) || vi.Type != MEM_IMAGE ||
+                !(vi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) continue;
+            HMODULE hm = (HMODULE)vi.AllocationBase;
+            char path[MAX_PATH] = "?";
+            GetModuleFileNameA(hm, path, sizeof path);
+            const char* nm = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+            fprintf(stderr, " %s+%llx", hm == (HMODULE)base ? "exe" : nm, v - (u64)hm);
+            shown++;
         }
         fprintf(stderr, "\n");
+        // modules loaded from outside Windows' own folders (drivers, overlays, hooks)
+        HMODULE mods[512]; DWORD need = 0;
+        if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) {
+            fprintf(stderr, "[crash] modules:");
+            for (DWORD i = 0; i < need / sizeof(HMODULE) && i < 512; i++) {
+                char path[MAX_PATH];
+                if (!GetModuleFileNameA(mods[i], path, sizeof path)) continue;
+                if (!_strnicmp(path, "C:\\Windows\\System32\\", 20) && !strstr(path, "nv") && !strstr(path, "amd") &&
+                    !strstr(path, "ati") && !strstr(path, "ig")) continue;   // (system DLLs; GPU drivers kept)
+                const char* nm = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+                fprintf(stderr, " %s", nm);
+            }
+            fprintf(stderr, "\n");
+        }
     }
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters > 1) {   // what the faulting page is
         MEMORY_BASIC_INFORMATION mi{};

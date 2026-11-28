@@ -77,6 +77,17 @@ static void create_instance(void) {
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
+    {   // installed layers (overlays hook Vulkan through implicit layers: Steam, OBS, RivaTuner...; VK_LOADER_LAYERS_DISABLE)
+        uint32_t nl = 0;
+        vkEnumerateInstanceLayerProperties(&nl, NULL);
+        VkLayerProperties lp[64];
+        if (nl > 64) nl = 64;
+        if (nl && vkEnumerateInstanceLayerProperties(&nl, lp) >= 0) {
+            char line[2048]; int o = snprintf(line, sizeof line, "[vk] layers installed (%u):", nl);
+            for (uint32_t i = 0; i < nl && o < (int)sizeof line - 80; i++) o += snprintf(line + o, sizeof line - o, " %s", lp[i].layerName);
+            LOG("%s\n", line);
+        }
+    }
     VkResult r = vkCreateInstance(&ci, NULL, &g_vk.inst);
     if (r != VK_SUCCESS && validate) {
         LOG("[vk] validation layer unavailable (%d); continuing without\n", r);

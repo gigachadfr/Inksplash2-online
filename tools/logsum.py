@@ -23,7 +23,7 @@ NOISE_TAGS = ('nvn', 'vram', 'audio', 'vk', 'drs', 'hitch', 'sleep', 'vsync', 'h
               'vma', 'os', 'imp', 'trace', 'fs', 'ld', 'cmd', 'vkq', 'sys', 'mem', 'cpu')
 IMPORTANT = re.compile(r'error|fail|fatal|crash|abort|assert|panic|exception|device lost|lost device|timeout|timed out|'
                        r'out of memory|unknown instruction|refused|unreachable|denied|corrupt|not found', re.I)
-HARDWARE = re.compile(r'^\[vk\] (gpu \d|using |driver|GPU checkpoints)|^\[vk\] .*(version|api 1\.)|^\[boot\] nnMain')
+HARDWARE = re.compile(r'^\[vk\] (gpu \d|using |driver|GPU checkpoints|layers installed)|^\[vk\] .*(version|api 1\.)|^\[boot\] nnMain')
 TAG = re.compile(r'^\[([a-z]+)[\] 0-9]')
 
 
