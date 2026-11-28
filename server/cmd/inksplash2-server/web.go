@@ -84,6 +84,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/presence", w.presenceUpdate)
 	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
+	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)
 	mux.HandleFunc("GET /{$}", func(rw http.ResponseWriter, r *http.Request) {
 		page(rw, "Inksplash2", "<p>Serveur en ligne Inksplash2. Connecte-toi depuis le lanceur du jeu.</p>")
 	})
