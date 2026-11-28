@@ -215,6 +215,9 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	d.credential = w.store.IssueCredential(acc, credentialTTL)
 	d.name = acc.Name
 	w.mu.Unlock()
+	avatars.mu.Lock()
+	delete(avatars.m, acc.NSAID) // (the picture may have changed)
+	avatars.mu.Unlock()
 	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
 	page(rw, "C'est bon !", "<p>Connecté en tant que <b>"+html.EscapeString(acc.Name)+"</b>. Tu peux fermer cette page et revenir au jeu.</p>")
 }
@@ -308,6 +311,12 @@ func (w *Web) token(rw http.ResponseWriter, r *http.Request) {
 	acc, err := w.store.CheckCredential(req.Credential)
 	if err != nil {
 		writeJSON(rw, 401, map[string]string{"error": "login again"})
+		return
+	}
+	if strings.HasPrefix(acc.DiscordID, "discord:") && acc.ProfileAt.IsZero() {
+		// (once: the Discord sign-in reads the avatar, Ensure sets ProfileAt; the login tool falls back to it on 401)
+		log.Printf("[web] %s (pid %d): Discord sign-in asked again (profile picture)", acc.Name, acc.PID)
+		writeJSON(rw, 401, map[string]string{"error": "login again (profile)"})
 		return
 	}
 	writeJSON(rw, 200, map[string]string{"account_file": w.store.AccountFile(acc, gameTokenTTL), "name": acc.Name})

@@ -20,11 +20,14 @@ import (
 // Accounts: one per Discord user (or local test user). The game presents a token we signed; the NEX login
 // checks it and maps it to the account's NEX PID.
 type Account struct {
-	NSAID     string    `json:"nsa_id"` // 16 hex digits, the "network service account id" the game sees
-	PID       uint64    `json:"pid"`
-	Name      string    `json:"name"`
-	DiscordID string    `json:"discord_id,omitempty"`
-	Avatar    string    `json:"avatar,omitempty"` // Discord avatar hash (friends' profile images)
+	NSAID     string `json:"nsa_id"` // 16 hex digits, the "network service account id" the game sees
+	PID       uint64 `json:"pid"`
+	Name      string `json:"name"`
+	DiscordID string `json:"discord_id,omitempty"`
+	Avatar    string `json:"avatar,omitempty"` // Discord avatar hash (friends' profile images)
+	// last Discord sign-in that read the profile (name, avatar). Zero: the account predates avatars, and its next
+	// launch is asked to sign in with Discord again (once) so its friends see its picture.
+	ProfileAt time.Time `json:"profile_at,omitempty"`
 	Created   time.Time `json:"created"`
 	// NEX utility: unique ids handed to the game (its save keeps them), and the Splatoon 2 tag id
 	UniqueIDs []UniqueID `json:"unique_ids,omitempty"`
@@ -101,12 +104,18 @@ func (s *Store) Ensure(discordID, name, avatar string) (*Account, error) {
 		if discordID != "" && a.DiscordID == discordID {
 			a.Name = name
 			a.Avatar = avatar
+			if strings.HasPrefix(discordID, "discord:") {
+				a.ProfileAt = time.Now().UTC()
+			}
 			return a, s.saveLocked()
 		}
 	}
 	var id [8]byte
 	rand.Read(id[:])
 	a := &Account{NSAID: hex.EncodeToString(id[:]), PID: s.nextPID, Name: name, DiscordID: discordID, Avatar: avatar, Created: time.Now().UTC()}
+	if strings.HasPrefix(discordID, "discord:") {
+		a.ProfileAt = a.Created
+	}
 	s.nextPID++
 	s.byNSA[a.NSAID] = a
 	return a, s.saveLocked()
