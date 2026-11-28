@@ -510,3 +510,27 @@ HLE_AS(crypto_DecryptAes128Cbc, "_ZN2nn6crypto16DecryptAes128CbcEPvmPKvmS3_mS3_m
     }
     c->x[0] = n;
 }
+
+// ---- test switch: INKSPLASH_TEST_LEVEL=N makes the game see a player level of at least N (N=4 opens Salmon Run / Grizzco,
+// 10 ranked battles). Splatoon 2 main 0x312260 returns the save's rank (level - 1, [this+16]->+0) and 0x312284 the rank the
+// unlocks use (98 once the player has stars). Both are hooked (gen.py --hook 312260,312284) and only raise what they return:
+// the save's own value is untouched. Off by default. Weak: a main generated without these hooks still links.
+void f_312260_orig(Ctx* __restrict c) __attribute__((weak));
+void f_312284_orig(Ctx* __restrict c) __attribute__((weak));
+namespace {
+u32 test_min_rank() {
+    static const int r = [] {
+        const char* e = getenv("INKSPLASH_TEST_LEVEL");
+        int lv = e ? atoi(e) : 0;
+        if (lv > 1) printf("[save] test: player level shown as at least %d (INKSPLASH_TEST_LEVEL)\n", lv > 99 ? 99 : lv);
+        return lv > 1 ? (lv > 99 ? 98 : lv - 1) : 0;
+    }();
+    return (u32)r;
+}
+void raise_rank(Ctx* c) {
+    u32 r = test_min_rank();
+    if ((u32)c->x[0] < r) c->x[0] = r;
+}
+}
+void hook_f_312260(Ctx* __restrict c) { if (!f_312260_orig) return; f_312260_orig(c); raise_rank(c); }
+void hook_f_312284(Ctx* __restrict c) { if (!f_312284_orig) return; f_312284_orig(c); raise_rank(c); }

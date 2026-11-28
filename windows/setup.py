@@ -23,6 +23,9 @@ OUT = os.path.join(HERE, 'Splatoon2')
 WIN = os.name == 'nt'
 MANIFEST = json.load(open(os.path.join(HERE, 'manifest.json')))
 LOG = None
+# game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>): 312260 and 312284 return the player's level
+# (hle_online.cpp: INKSPLASH_TEST_LEVEL)
+GEN_HOOKS = '312260,312284'
 
 
 def say(*a):
@@ -223,13 +226,20 @@ def lift(data):
         mark('gen', stamp)   # (installé avant l'empreinte : on suppose le code à jour)
     if done('gen') and not (os.path.isdir(os.path.join(gen, 'main')) and os.listdir(os.path.join(gen, 'main'))):
         os.remove(os.path.join(WORK, '.done_gen'))   # (an older setup.py deleted work\gen after building)
+    g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
     if not done('gen', stamp):
         shutil.rmtree(gen, ignore_errors=True)
-        g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
-        run([py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main')], 'gen_main.log')
+        run([py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main'),
+             '--hook', GEN_HOOKS], 'gen_main.log')
         run([py, g, os.path.join(img, 'sdk'), os.path.join(img, 'funcs_sdk.json'), os.path.join(gen, 'sdk'),
              '--base', '0x7180000000', '--prefix', 's', '--plt-all'], 'gen_sdk.log')
-        mark('gen', stamp)
+        mark('gen', stamp + '\nhooks ' + GEN_HOOKS)
+    elif not done('gen', 'hooks ' + GEN_HOOKS + '\n'):
+        # only the hook list changed: regenerate main in place (gen.py rewrites only the files that change, so only
+        # those are compiled again)
+        run([py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main'),
+             '--hook', GEN_HOOKS], 'gen_main.log')
+        mark('gen', stamp + '\nhooks ' + GEN_HOOKS)
     return img, gen
 
 
