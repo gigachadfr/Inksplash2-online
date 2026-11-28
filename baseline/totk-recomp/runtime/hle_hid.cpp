@@ -1820,7 +1820,12 @@ static void rumble_thread() {
         bool ch = l != sent_l || h != sent_h;
         if ((ch && now - sent_t >= 10000) || (any && now - sent_t >= 500000)) {
             std::lock_guard<std::mutex> lk(g_gp_mu);
-            if (g_gp && g_gp_rumble) SDL_RumbleGamepad(g_gp, l, h, 1000);
+            // (tried even when SDL lists no rumble capability: generic pads such as the EasySMX X10 report none and may still
+            // take force feedback; the first failures are logged)
+            if (g_gp && !SDL_RumbleGamepad(g_gp, l, h, 1000) && (l || h)) {
+                static int told;
+                if (told++ < 3) printf("[hid] SDL_RumbleGamepad failed: %s%s\n", SDL_GetError(), g_gp_rumble ? "" : " (the pad lists no rumble)");
+            }
             sent_l = l; sent_h = h; sent_t = now;
         }
     }
