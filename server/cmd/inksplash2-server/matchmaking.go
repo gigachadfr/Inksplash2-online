@@ -258,10 +258,11 @@ func (a *App) joinLocked(s *Session, pid uint64, msg string, count uint16) {
 	for _, t := range targets {
 		go a.notify(t, pid, notifParticipant, uint64(s.ID), pid, msg, uint64(count))
 	}
-	// VerboseParticipants (not Ex) only: the joiner also hears about everyone already there, shortly after its RMC
-	// response. Splatoon 2 sessions are 0xa10 (Ex): the joiner waits for its own participation (2618-0562 after 10 s
-	// without it) and a "host joined" notification on top made it quit at once with 2618-0007 (2026-11-28).
-	if s.Flags&gatherVerbose != 0 && pid != s.Owner && len(old) > 0 {
+	// The joiner also hears about everyone already there, shortly after its RMC response: Pia's participant table
+	// (main 0x1573acc) must hold the host before it sends its connection request, or JoinMesh fails at once with
+	// 2618-0502 (0xc23 -> 0x6439). Splatoon 2 sessions are 0xa10 (VerboseParticipantsEx). (The 2618-0007 once blamed on
+	// this notification was the three-URL GetSessionURLs answer.)
+	if s.Flags&(gatherVerbose|gatherVerboseEx) != 0 && pid != s.Owner && len(old) > 0 {
 		gid := uint64(s.ID)
 		others := slices.DeleteFunc(old, func(p uint64) bool { return p == pid })
 		time.AfterFunc(150*time.Millisecond, func() {
