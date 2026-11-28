@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <thread>
 #include <vector>
+#include <atomic>
 #include <map>
 
 void hle_sysevent_init(u64 ev, bool autoclear);
@@ -483,3 +484,29 @@ HLE_AS(os_GenerateRandomBytes, "_ZN2nn2os19GenerateRandomBytesEPvm") {
     while (n) { ssize_t r = getrandom(p, n, 0); if (r <= 0) break; p += r; n -= (size_t)r; }
 }
 #endif
+
+// ---------------------------------------------------------------- nn::crypto::DecryptAes128Cbc
+// AES-128-CBC (no padding) with the key / IV the game passes, through OpenSSL instead of the lifted SDK code. Same
+// result; TOTK_DUMP_SAVE=<dir> also writes every decrypted buffer to <dir>/decrypt_<n>_<size>.bin (looking inside the
+// save without any key: the game decrypts it).
+HLE_AS(crypto_DecryptAes128Cbc, "_ZN2nn6crypto16DecryptAes128CbcEPvmPKvmS3_mS3_m") {
+    u8* dst = (u8*)c->x[0]; u64 dst_size = c->x[1];
+    const u8* key = (const u8*)c->x[2]; u64 key_size = c->x[3];
+    const u8* iv = (const u8*)c->x[4]; u64 iv_size = c->x[5];
+    const u8* src = (const u8*)c->x[6]; u64 src_size = c->x[7];
+    u64 n = (src_size < dst_size ? src_size : dst_size) & ~15ull;
+    if (key_size != 16 || iv_size != 16 || !n) { c->x[0] = 0; return; }
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    int outl = 0, fin = 0;
+    EVP_DecryptInit_ex(ctx, EVP_aes_128_cbc(), nullptr, key, iv);
+    EVP_CIPHER_CTX_set_padding(ctx, 0);
+    EVP_DecryptUpdate(ctx, dst, &outl, src, (int)n);
+    EVP_DecryptFinal_ex(ctx, dst + outl, &fin);
+    EVP_CIPHER_CTX_free(ctx);
+    if (const char* d = getenv("TOTK_DUMP_SAVE")) {
+        static std::atomic<int> k{0};
+        char path[1024]; snprintf(path, sizeof path, "%s/decrypt_%02d_%llx.bin", d, k++, (unsigned long long)n);
+        if (FILE* f = fopen(path, "wb")) { fwrite(dst, 1, n, f); fclose(f); printf("[crypto] decrypted %llu bytes -> %s\n", (unsigned long long)n, path); }
+    }
+    c->x[0] = n;
+}
