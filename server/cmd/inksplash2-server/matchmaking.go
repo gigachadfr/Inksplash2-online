@@ -534,6 +534,19 @@ func (a *App) registerMatchmaking() {
 	}
 	a.handle(protoMatchmakeExtension, 1, "MatchmakeExtension.CloseParticipation", setOpen(false))
 	a.handle(protoMatchmakeExtension, 2, "MatchmakeExtension.OpenParticipation", setOpen(true))
+	a.handle(protoMatchmakeExtension, 44, "MatchmakeExtension.UpdateMatchmakeSessionPart", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		u := readSessionPart(r)
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.mm.sessions[u.GID]
+		if s == nil {
+			return sessionNotFound
+		}
+		u.apply(s)
+		log.Printf("[match] pid %d updates session %d (flags 0x%x): attribs %v, open %v, mode %d, players %d-%d, system %d",
+			c.PID, s.ID, u.Flags, s.Attribs, s.Open, s.GameMode, s.MinP, s.MaxP, s.SystemType)
+		return ok
+	})
 	a.handle(protoMatchmakeExtension, 12, "MatchmakeExtension.UpdateMatchmakeSessionAttribute", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		gid := r.U32()
 		attr := r.ListU32()
@@ -859,4 +872,173 @@ func (a *App) hostURLsLocked(pid uint64) []string {
 func testMaxPlayers() int {
 	n, _ := strconv.Atoi(os.Getenv("INKSPLASH_TEST_MAX_PLAYERS"))
 	return n
+}
+
+// UpdateMatchmakeSessionParam (MatchmakeExtension.UpdateMatchmakeSessionPart, NEX 4.0): the host changes some fields of
+// its session, the ones set in Flags. Splatoon 2: a Salmon Run private job host starting the shift / looking for more
+// players.
+type sessionPart struct {
+	GID, Flags        uint32
+	Attribs           []uint32
+	Open              bool
+	AppBuffer         []byte
+	ProgressScore     uint8
+	ParamVer          uint8
+	Param             []byte
+	Started           uint64
+	UserPassword      string
+	GameMode          uint32
+	Description       string
+	MinP, MaxP        uint16
+	SystemType        uint32
+	Policy, PolicyArg uint32
+	Codeword          string
+}
+
+// (bits as in nex-protocols-go MatchmakeSessionModificationFlag; the param carries no Option0 / policy fields)
+const (
+	partAttribs       = 0x1
+	partOpen          = 0x2
+	partAppBuffer     = 0x4
+	partProgressScore = 0x8
+	partOption0       = 0x10
+	partParam         = 0x20 // replaces the MatchmakeParam
+	partParamOverride = 0x40 // merges its keys into the session's
+	partStarted       = 0x80
+	partUserPassword  = 0x100
+	partGameMode      = 0x200
+	partDescription   = 0x400
+	partMinP          = 0x800
+	partMaxP          = 0x1000
+	partSystemType    = 0x2000
+	partCodeword      = 0x4000
+)
+
+func readSessionPart(r *nex.Reader) sessionPart {
+	_, p := r.Struct()
+	u := sessionPart{GID: p.U32(), Flags: p.U32()}
+	u.Attribs = p.ListU32()
+	u.Open = p.Bool()
+	u.AppBuffer = append([]byte(nil), p.Buffer()...)
+	u.ProgressScore = p.U8()
+	u.ParamVer, u.Param = p.RawStruct()
+	u.Param = append([]byte(nil), u.Param...)
+	u.Started = p.U64()
+	u.UserPassword = p.String()
+	u.GameMode = p.U32()
+	u.Description = p.String()
+	u.MinP, u.MaxP = p.U16(), p.U16()
+	u.SystemType = p.U32()
+	u.Policy, u.PolicyArg = p.U32(), p.U32()
+	u.Codeword = p.String()
+	return u
+}
+
+func (u *sessionPart) apply(s *Session) {
+	f := u.Flags
+	if f&partAttribs != 0 {
+		s.Attribs = append([]uint32(nil), u.Attribs...)
+	}
+	if f&partOpen != 0 {
+		s.Open = u.Open
+	}
+	if f&partAppBuffer != 0 {
+		s.AppBuffer = u.AppBuffer
+	}
+	if f&partProgressScore != 0 {
+		s.ProgressScore = u.ProgressScore
+	}
+	if f&partParam != 0 {
+		s.ParamVer, s.Param = u.ParamVer, u.Param
+	} else if f&partParamOverride != 0 {
+		s.Param = mergeParam(s.Param, u.Param)
+	}
+	if f&partStarted != 0 {
+		s.Started = u.Started
+	}
+	if f&partUserPassword != 0 {
+		s.UserPassword = u.UserPassword
+		s.UserPwEnabled = u.UserPassword != ""
+	}
+	if f&partGameMode != 0 {
+		s.GameMode = u.GameMode
+	}
+	if f&partDescription != 0 {
+		s.Description = u.Description
+	}
+	if f&partMinP != 0 {
+		s.MinP = u.MinP
+	}
+	if f&partMaxP != 0 {
+		s.MaxP = u.MaxP
+	}
+	if f&partSystemType != 0 {
+		s.SystemType = u.SystemType
+	}
+	if f&partCodeword != 0 {
+		s.Codeword = u.Codeword
+	}
+}
+
+// MatchmakeParam body: map<String, Variant>. Entries of upd replace those of cur with the same key, the others are
+// added. On anything unexpected, upd wins whole.
+func mergeParam(cur, upd []byte) []byte {
+	type kv struct {
+		k string
+		v []byte
+	}
+	parse := func(b []byte) ([]kv, bool) {
+		if len(b) == 0 {
+			return nil, true
+		}
+		r := nex.NewReader(b)
+		n := int(r.U32())
+		var out []kv
+		for i := 0; i < n && r.Err() == nil; i++ {
+			k := r.String()
+			t := r.U8()
+			var size int
+			switch t {
+			case 0:
+			case 1, 2, 5, 6:
+				size = 8
+			case 3:
+				size = 1
+			case 4:
+				size = -1
+			default:
+				return nil, false
+			}
+			v := []byte{t}
+			if size < 0 {
+				var w nex.Writer
+				w.String(r.String())
+				v = append(v, w.B...)
+			} else {
+				v = append(v, r.Bytes(size)...)
+			}
+			out = append(out, kv{k, v})
+		}
+		return out, r.Err() == nil && r.Remaining() == 0
+	}
+	a, ok1 := parse(cur)
+	b, ok2 := parse(upd)
+	if !ok1 || !ok2 {
+		return upd
+	}
+	for _, e := range b {
+		i := slices.IndexFunc(a, func(x kv) bool { return x.k == e.k })
+		if i >= 0 {
+			a[i] = e
+		} else {
+			a = append(a, e)
+		}
+	}
+	var w nex.Writer
+	w.U32(uint32(len(a)))
+	for _, e := range a {
+		w.String(e.k)
+		w.B = append(w.B, e.v...)
+	}
+	return w.B
 }

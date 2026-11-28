@@ -79,3 +79,25 @@ func TestURLKey(t *testing.T) {
 		t.Fatal("withParam")
 	}
 }
+
+// A Salmon Run private job host's UpdateMatchmakeSessionPart (captured 2026-11-28).
+func TestSessionPart(t *testing.T) {
+	b, _ := hex.DecodeString("006e00000007000000c1410000060000000000000000000000000000000000000089c2b84c01000000000000000000001a0000000200000001000004010000040040525600062800000000000000e058f8aa1f00000001000000000000010000ffffffff010000005f00000000000000010000")
+	r := nex.NewReader(b)
+	u := readSessionPart(r)
+	if r.Err() != nil || r.Remaining() != 0 {
+		t.Fatalf("err %v, %d bytes left", r.Err(), r.Remaining())
+	}
+	t.Logf("%+v", u)
+	if u.GID != 7 || u.Flags != 0x41c1 || len(u.Attribs) != 6 {
+		t.Fatalf("bad parse %+v", u)
+	}
+	if m := mergeParam(u.Param, u.Param); !bytes.Equal(m, u.Param) {
+		t.Fatalf("merge with itself changed the param:\n%x\n%x", m, u.Param)
+	}
+	s := &Session{ID: 7, GameMode: 20, MinP: 2, MaxP: 4}
+	u.apply(s)
+	if s.GameMode != 20 || s.MaxP != 4 || s.Started == 0 || !bytes.Equal(s.Param, u.Param) {
+		t.Fatalf("bad apply %+v", s)
+	}
+}
