@@ -46,6 +46,8 @@ type Web struct {
 	devices  map[string]*device
 	devLogin bool // local tests: sign in with a typed name instead of Discord
 	proxy    bool // behind an HTTPS tunnel: clients run the NAT check themselves
+	app      *App // (friends: who is online)
+	friends  friendsState
 }
 
 type device struct {
@@ -61,6 +63,7 @@ func newWeb(store *Store, natIP, natAlt string) *Web {
 	w := &Web{store: store, baseURL: strings.TrimRight(os.Getenv("INKSPLASH_BASE_URL"), "/"),
 		clientID: os.Getenv("DISCORD_CLIENT_ID"), secret: os.Getenv("DISCORD_CLIENT_SECRET"),
 		natIP: natIP, natAlt: natAlt, bcatDir: os.Getenv("INKSPLASH_BCAT_DIR"), devices: map[string]*device{}}
+	w.friends.m = map[uint64]*gamePresence{}
 	if w.clientID == "" || w.secret == "" || w.baseURL == "" {
 		log.Printf("[web] Discord login disabled (set INKSPLASH_BASE_URL, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET)")
 	}
@@ -77,6 +80,9 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/token", w.token)
 	mux.HandleFunc("GET /api/config", w.config)
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
+	mux.HandleFunc("GET /api/friends", w.friendsList)
+	mux.HandleFunc("POST /api/presence", w.presenceUpdate)
+	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("GET /{$}", func(rw http.ResponseWriter, r *http.Request) {
 		page(rw, "Inksplash2", "<p>Serveur en ligne Inksplash2. Connecte-toi depuis le lanceur du jeu.</p>")
@@ -194,13 +200,13 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 		page(rw, "Connexion annulée", "<p>Tu peux relancer la connexion depuis le lanceur.</p>")
 		return
 	}
-	id, name, err := w.discordUser(r.URL.Query().Get("code"))
+	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
 	if err != nil {
 		log.Printf("[web] discord login failed: %v", err)
 		page(rw, "Erreur", "<p>La connexion avec Discord a échoué. Réessaie dans un instant.</p>")
 		return
 	}
-	acc, err := w.store.Ensure("discord:"+id, gameName(name))
+	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
 	if err != nil {
 		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
 		return
@@ -226,7 +232,7 @@ func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
 		page(rw, "Lien expiré", "<p>Relance la connexion depuis le lanceur.</p>")
 		return
 	}
-	acc, err := w.store.Ensure("local:"+strings.ToLower(name), name)
+	acc, err := w.store.Ensure("local:"+strings.ToLower(name), name, "")
 	if err != nil {
 		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
 		return
@@ -251,13 +257,13 @@ func gameName(s string) string {
 	return s
 }
 
-func (w *Web) discordUser(code string) (id, name string, err error) {
+func (w *Web) discordUser(code string) (id, name, avatar string, err error) {
 	form := url.Values{"client_id": {w.clientID}, "client_secret": {w.secret}, "grant_type": {"authorization_code"},
 		"code": {code}, "redirect_uri": {w.baseURL + "/auth/discord/callback"}}
 	cl := &http.Client{Timeout: 15 * time.Second}
 	resp, err := cl.PostForm("https://discord.com/api/oauth2/token", form)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	defer resp.Body.Close()
 	var tok struct {
@@ -265,28 +271,29 @@ func (w *Web) discordUser(code string) (id, name string, err error) {
 		TokenType   string `json:"token_type"`
 	}
 	if b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16)); resp.StatusCode != 200 || json.Unmarshal(b, &tok) != nil || tok.AccessToken == "" {
-		return "", "", fmt.Errorf("token exchange: HTTP %d", resp.StatusCode)
+		return "", "", "", fmt.Errorf("token exchange: HTTP %d", resp.StatusCode)
 	}
 	req, _ := http.NewRequest("GET", "https://discord.com/api/users/@me", nil)
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	resp2, err := cl.Do(req)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	defer resp2.Body.Close()
 	var u struct {
 		ID         string `json:"id"`
 		Username   string `json:"username"`
 		GlobalName string `json:"global_name"`
+		Avatar     string `json:"avatar"`
 	}
 	if b, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<16)); resp2.StatusCode != 200 || json.Unmarshal(b, &u) != nil || u.ID == "" {
-		return "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
+		return "", "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
 	}
 	name = u.GlobalName
 	if name == "" {
 		name = u.Username
 	}
-	return u.ID, name, nil
+	return u.ID, name, u.Avatar, nil
 }
 
 // ---- game tokens

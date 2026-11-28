@@ -24,6 +24,7 @@ type Account struct {
 	PID       uint64    `json:"pid"`
 	Name      string    `json:"name"`
 	DiscordID string    `json:"discord_id,omitempty"`
+	Avatar    string    `json:"avatar,omitempty"` // Discord avatar hash (friends' profile images)
 	Created   time.Time `json:"created"`
 	// NEX utility: unique ids handed to the game (its save keeps them), and the Splatoon 2 tag id
 	UniqueIDs []UniqueID `json:"unique_ids,omitempty"`
@@ -93,18 +94,19 @@ func (s *Store) Derive(purpose string) []byte {
 }
 
 // Ensure returns the account of a Discord user (or a named local user), creating it.
-func (s *Store) Ensure(discordID, name string) (*Account, error) {
+func (s *Store) Ensure(discordID, name, avatar string) (*Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.byNSA {
 		if discordID != "" && a.DiscordID == discordID {
 			a.Name = name
+			a.Avatar = avatar
 			return a, s.saveLocked()
 		}
 	}
 	var id [8]byte
 	rand.Read(id[:])
-	a := &Account{NSAID: hex.EncodeToString(id[:]), PID: s.nextPID, Name: name, DiscordID: discordID, Created: time.Now().UTC()}
+	a := &Account{NSAID: hex.EncodeToString(id[:]), PID: s.nextPID, Name: name, DiscordID: discordID, Avatar: avatar, Created: time.Now().UTC()}
 	s.nextPID++
 	s.byNSA[a.NSAID] = a
 	return a, s.saveLocked()

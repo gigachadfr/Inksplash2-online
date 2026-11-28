@@ -45,6 +45,9 @@ static const OnlineAccount& online_account(bool reload = false) {
            (unsigned long long)g_acc.nsa_id);
     return g_acc;
 }
+// (hle_online.cpp: friends / presence requests to our server)
+std::string inks_account_token() { return online_account().token; }
+u64 inks_account_nsa() { return online_account().nsa_id; }
 static const char* online_nickname() { const OnlineAccount& a = online_account(); return a.name.empty() ? nullptr : a.name.c_str(); }
 
 static const u64 kUid[2] = { 0x0123456789ABCDEFull, 0x0FEDCBA987654321ull };   // nn::account::Uid {u64,u64}

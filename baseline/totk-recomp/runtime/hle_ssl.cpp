@@ -385,3 +385,79 @@ HLE_AS(nsd_Resolve, "_ZN2nn3nsd7ResolveEPNS0_4FqdnERKS1_") {
     snprintf(out, 256, "%s", s.c_str());
     c->x[0] = 0;
 }
+
+// ---------------------------------------------------------------- our own server's HTTP API (friends, presence)
+// A blocking HTTPS request to the Inksplash2 server (background threads only), same TLS rules as the game's
+// connections: behind the proxy (INKSPLASH_SERVER_HOST) the system store, else INKSPLASH_CA / INKSPLASH_TLS_PIN.
+// Returns the HTTP status (0: no answer) and the body.
+#ifndef _WIN32
+#include <netdb.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+int inks_api(const char* method, const char* path, const std::string& token, const std::string& body, std::string* resp) {
+    const char* host = server_host();
+    const char* ip = getenv("INKSPLASH_SERVER_IP");
+    std::string name = host ? host : (ip ? ip : "");
+    if (name.empty()) return 0;
+    const char* port = getenv("INKSPLASH_API_PORT");
+    if (!port || !*port) port = "443";
+    addrinfo hints{}; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+    addrinfo* ai = nullptr;
+    if (getaddrinfo(name.c_str(), port, &hints, &ai) != 0 || !ai) return 0;
+#ifdef _WIN32
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) { freeaddrinfo(ai); return 0; }
+    DWORD tmo = 8000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tmo, sizeof tmo); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tmo, sizeof tmo);
+    auto close_s = [&] { closesocket(s); };
+    int fd = (int)s;
+#else
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) { freeaddrinfo(ai); return 0; }
+    timeval tmo{8, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tmo, sizeof tmo); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tmo, sizeof tmo);
+    auto close_s = [&] { close(s); };
+    int fd = s;
+#endif
+    int cr = connect(s, ai->ai_addr, (int)ai->ai_addrlen);
+    freeaddrinfo(ai);
+    if (cr != 0) { close_s(); return 0; }
+    SSL* ssl = SSL_new(host_ctx());
+    SSL_set_fd(ssl, fd);
+    SSL_set_tlsext_host_name(ssl, name.c_str());
+    if (g_verify) SSL_set1_host(ssl, name.c_str());
+    int status = 0;
+    if (SSL_connect(ssl) == 1 && pin_ok(ssl)) {
+        std::string req = std::string(method) + " " + path + " HTTP/1.1\r\nHost: " + name + "\r\nAuthorization: Bearer " + token +
+                          "\r\nUser-Agent: Inksplash2\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(body.size()) +
+                          "\r\nConnection: close\r\n\r\n" + body;
+        if (SSL_write(ssl, req.data(), (int)req.size()) == (int)req.size()) {
+            std::string all;
+            char buf[4096];
+            for (int n; (n = SSL_read(ssl, buf, sizeof buf)) > 0 && all.size() < (1u << 20);) all.append(buf, (size_t)n);
+            size_t he = all.find("\r\n\r\n");
+            if (all.compare(0, 5, "HTTP/") == 0 && he != std::string::npos) {
+                status = atoi(all.c_str() + all.find(' ') + 1);
+                std::string head = all.substr(0, he), b = all.substr(he + 4);
+                for (auto& ch : head) ch = (char)tolower((unsigned char)ch);
+                if (head.find("transfer-encoding: chunked") != std::string::npos) {   // (Go answers chunked past ~4 KB)
+                    std::string d;
+                    for (size_t p = 0; p < b.size();) {
+                        size_t le = b.find("\r\n", p);
+                        if (le == std::string::npos) break;
+                        size_t n = strtoul(b.c_str() + p, nullptr, 16);
+                        if (!n) break;
+                        d.append(b, le + 2, n);
+                        p = le + 2 + n + 2;
+                    }
+                    b.swap(d);
+                }
+                if (resp) *resp = b;
+            }
+        }
+    } else printf("[friends] %s: TLS to the server failed\n", path);
+    SSL_free(ssl);
+    close_s();
+    return status;
+}
