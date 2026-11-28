@@ -704,6 +704,7 @@ static void devlost_test(VkCommandBuffer cb) {
 }
 
 // Submit the pending work (if any). wait/signal: binary semaphores for presentation (may be null).
+void vk_note_compile_progress(void);   // (device.c: hang watchdog)
 void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra) {
     (void)extra;
     vk_end_pass();
@@ -2420,6 +2421,7 @@ static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelin
     pi->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
+    vk_note_compile_progress();
     if (pa_tm_on && r == VK_SUCCESS) {
         pa_tm[7]++;
         if ((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) &&
@@ -3197,6 +3199,7 @@ static bool gpl_link(Pipe *pp) {
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &lci, .layout = k->prog->layout};
     uint64_t t0 = SDL_GetTicksNS();
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pp->pipe);   // fast link (no LTO)
+    vk_note_compile_progress();
     atomic_fetch_add(&stat_gpl_links, 1);
     atomic_fetch_add(&stat_gpl_link_ns, SDL_GetTicksNS() - t0);
     if (r != VK_SUCCESS) {
@@ -3282,6 +3285,7 @@ static void build_pipeline_body(Pipe *pp) {
                                        .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    vk_note_compile_progress();
     for (int s = 0; s < 2; s++) if (tmp[s]) vkDestroyShaderModule(g_vk.dev, tmp[s], NULL);
     if (r != VK_SUCCESS) {
         static int n;
@@ -6188,6 +6192,7 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    vk_note_compile_progress();
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&cp->p.state, r == VK_SUCCESS ? 1 : 2);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);

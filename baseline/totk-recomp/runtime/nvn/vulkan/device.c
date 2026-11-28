@@ -21,6 +21,10 @@ static void *pcache_saver(void *arg);  // (pipeline cache saver thread, below vk
 // later kept the Deck from suspending). The present path stamps every frame; the last blocking Vulkan call is noted.
 static _Atomic uint64_t g_last_frame_ns;
 const char *volatile g_rt_op;      // last blocking Vulkan call started (exec.c / here), NULL when it returned
+// Shader / pipeline builds finishing (exec.c, shaders.c): the hang watchdog doesn't close a game that is still compiling
+// (2026-11-28: a private battle's first load built 70 programs in 28 s on one frame, the watchdog closed it at 30 s)
+static _Atomic uint64_t g_compile_progress_ns;
+void vk_note_compile_progress(void) { atomic_store(&g_compile_progress_ns, SDL_GetTicksNS()); }
 volatile uint64_t g_rt_op_ns;
 static volatile int g_present_tid;
 #ifndef _WIN32
@@ -1467,6 +1471,12 @@ static void *hang_watch(void *arg) {
             vk_devlost_dump();
             rt_threads_dump(g_present_tid);
             fflush(stdout);
+        }
+        uint64_t cp = atomic_load(&g_compile_progress_ns);
+        if (exit_s > 0 && idle >= exit_s && cp && now > cp && now - cp < 10000000000ull) {
+            static uint64_t said;
+            if (now - said > 10000000000ull) { said = now; LOG("[hang] no frame for %.0f s but shaders are still being built: waiting\n", idle); }
+            continue;
         }
         if (exit_s > 0 && idle >= exit_s) {
             LOG("[hang] no frame for %.0f s: closing the game (LARECOMP_HANG_EXIT_S=0 keeps it running)\n", exit_s);

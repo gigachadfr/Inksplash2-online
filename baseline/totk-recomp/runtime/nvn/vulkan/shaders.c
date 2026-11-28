@@ -246,7 +246,10 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
 VkShaderModule vk_module(const uint32_t *spv, size_t nwords) {
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nwords * 4, .pCode = spv};
     VkShaderModule m;
-    return vkCreateShaderModule(g_vk.dev, &ci, NULL, &m) == VK_SUCCESS ? m : VK_NULL_HANDLE;
+    extern void vk_note_compile_progress(void);
+    VkResult r_ = vkCreateShaderModule(g_vk.dev, &ci, NULL, &m);
+    vk_note_compile_progress();
+    return r_ == VK_SUCCESS ? m : VK_NULL_HANDLE;
 }
 
 VkShaderModule vk_compile_glsl(const char *src, int stage, const char *name) {
