@@ -15,6 +15,10 @@
 #include <cerrno>
 #include <sys/ioctl.h>
 #include <linux/hidraw.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <deque>
 #include "linux/plat_posix.h"
 #endif
 #include <atomic>
@@ -110,6 +114,72 @@ enum : u64 { BtnA = 1u << 0, BtnB = 1u << 1, BtnX = 1u << 2, BtnY = 1u << 3, Btn
              BtnL = 1u << 6, BtnR = 1u << 7, BtnZL = 1u << 8, BtnZR = 1u << 9, BtnPlus = 1u << 10, BtnMinus = 1u << 11,
              BtnLeft = 1u << 12, BtnUp = 1u << 13, BtnRight = 1u << 14, BtnDown = 1u << 15 };
 struct HostInput { u64 buttons; s32 lx, ly, rx, ry; };
+
+#ifndef _WIN32
+// Input mirror (testing online with two instances on one PC, user 2026-11-28): TOTK_MIRROR_OUT=<port> sends this
+// instance's pad input (buttons + sticks, monotonic timestamp) to 127.0.0.1:<port> at every poll; TOTK_MIRROR_IN=<port>
+// receives it and replays it TOTK_MIRROR_DELAY_MS later (default 1500), on top of the local keyboard / pads.
+struct MirrorRec { u64 t_ns; HostInput in; };
+static u64 mirror_now_ns() { timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec; }
+static void mirror_send(const HostInput& in) {
+    static int fd = -2;
+    static sockaddr_in to{};
+    if (fd == -2) {
+        const char* e = getenv("TOTK_MIRROR_OUT");
+        fd = -1;
+        if (e && atoi(e) > 0) {
+            fd = socket(AF_INET, SOCK_DGRAM, 0);
+            to.sin_family = AF_INET; to.sin_port = htons((u16)atoi(e)); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            printf("[hid] input mirror: sending to 127.0.0.1:%d\n", atoi(e));
+        }
+    }
+    if (fd < 0) return;
+    MirrorRec r{mirror_now_ns(), in};
+    sendto(fd, &r, sizeof r, MSG_DONTWAIT, (sockaddr*)&to, sizeof to);
+}
+static std::mutex g_mirror_mu;
+static std::deque<MirrorRec> g_mirror_q;
+static void mirror_merge(HostInput& in) {
+    static int state = -1;   // -1 not started, 0 off, 1 on
+    static u64 delay_ns;
+    static HostInput last{};
+    if (state < 0) {
+        const char* e = getenv("TOTK_MIRROR_IN");
+        state = 0;
+        if (e && atoi(e) > 0) {
+            int fd = socket(AF_INET, SOCK_DGRAM, 0);
+            sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u16)atoi(e)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (fd >= 0 && bind(fd, (sockaddr*)&a, sizeof a) == 0) {
+                const char* d = getenv("TOTK_MIRROR_DELAY_MS");
+                delay_ns = (u64)(d ? atoi(d) : 1500) * 1000000ull;
+                state = 1;
+                printf("[hid] input mirror: replaying 127.0.0.1:%d with %llu ms delay\n", atoi(e), (unsigned long long)(delay_ns / 1000000));
+                std::thread([fd] {
+                    MirrorRec r;
+                    for (;;) {
+                        if (recv(fd, &r, sizeof r, 0) != (ssize_t)sizeof r) continue;
+                        std::lock_guard<std::mutex> l(g_mirror_mu);
+                        g_mirror_q.push_back(r);
+                        if (g_mirror_q.size() > 100000) g_mirror_q.pop_front();
+                    }
+                }).detach();
+            } else printf("[hid] input mirror: cannot listen on 127.0.0.1:%d (%d)\n", atoi(e), errno);
+        }
+    }
+    if (state != 1) return;
+    {
+        u64 due = mirror_now_ns() - delay_ns;
+        std::lock_guard<std::mutex> l(g_mirror_mu);
+        while (!g_mirror_q.empty() && g_mirror_q.front().t_ns <= due) { last = g_mirror_q.front().in; g_mirror_q.pop_front(); }
+    }
+    in.buttons |= last.buttons;
+    if (!in.lx && !in.ly) { in.lx = last.lx; in.ly = last.ly; }
+    if (!in.rx && !in.ry) { in.rx = last.rx; in.ry = last.ry; }
+}
+#else
+static void mirror_send(const HostInput&) {}
+static void mirror_merge(HostInput&) {}
+#endif
 
 #ifdef _WIN32
 struct XPad { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };     // XINPUT_GAMEPAD
@@ -1124,6 +1194,8 @@ static HostInput host_input() {
         g_f2_down = false;
         keyboard_read(&in);
         vpad_poll(); vpad_merge(in);   // host sequencer (TOTK_PAD_FILE)
+        mirror_send(in);               // (TOTK_MIRROR_OUT: before the replayed input, so two instances never echo)
+        mirror_merge(in);              // (TOTK_MIRROR_IN)
 #ifndef _WIN32
         stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
 #endif
