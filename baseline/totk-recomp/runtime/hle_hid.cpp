@@ -594,17 +594,23 @@ static Fusion g_gp_fus;
 static Uint64 g_gp_gyro_ts;
 static std::atomic<bool> g_gp_has_gyro{false};   // the open SDL gamepad has its own gyro (then the Deck IMU reader stays out)
 
+static bool g_gp_preferred;   // the open pad matches TOTK_PAD_NAME (or there is no preference)
+static bool gp_name_wanted(SDL_JoystickID id) {
+    const char* want = getenv("TOTK_PAD_NAME");
+    if (!want || !*want) return true;
+    const char* nm = SDL_GetGamepadNameForID(id);
+    return nm && strcasestr(nm, want);
+}
 static void gp_open_first() {   // g_gp_mu held; called at most once a second while no pad is open
     int n = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&n);
-    // TOTK_PAD_NAME=<text>: only open a pad whose SDL name contains <text> (case-insensitive), e.g. "Wireless" to pick a
-    // Bluetooth Xbox pad over another one plugged in first; a matching pad connected later is picked up by the 1 s rescan
-    const char* want = getenv("TOTK_PAD_NAME");
-    for (int i = 0; i < n && !g_gp; i++) {
-        if (want && *want) {
-            const char* nm = SDL_GetGamepadNameForID(ids[i]);
-            if (!nm || !strcasestr(nm, want)) continue;
-        }
+    // TOTK_PAD_NAME=<text>: PREFER a pad whose SDL name contains <text> (case-insensitive), e.g. "Wireless" to pick a
+    // Bluetooth Xbox pad over another one plugged in first; without one, the first pad (user 2026-11-28: a wired EasySMX X10
+    // was ignored with the launcher's "Wireless"); a matching pad connected later takes over (1 s rescan in pad_read)
+    int pick = -1;
+    for (int i = 0; i < n && pick < 0; i++) if (gp_name_wanted(ids[i])) pick = i;
+    if (pick < 0 && n > 0) pick = 0;
+    for (int i = pick; i >= 0 && i < n && !g_gp; i = n) {
         SDL_Gamepad* g = SDL_OpenGamepad(ids[i]);
         if (!g) continue;
         g_gp = g;
@@ -618,6 +624,7 @@ static void gp_open_first() {   // g_gp_mu held; called at most once a second wh
         g_gp_fus = Fusion{}; g_gp_gyro_ts = 0;
         g_gp_has_gyro = gyr;
         pad->has_imu = false; pad->live = true; pad->kind = PadPro;
+        g_gp_preferred = gp_name_wanted(ids[i]);
         printf("[hid] SDL gamepad \"%s\" (type %d, rumble %s, accel %s, gyro %s)\n", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "?",
                (int)SDL_GetGamepadType(g), g_gp_rumble ? "yes" : "no", acc ? "yes" : "no", gyr ? "yes" : "no");
     }
@@ -643,6 +650,18 @@ static void pad_read(HostInput* in) {
     }
     if (!init_ok) return;
     if (g_gp && !SDL_GamepadConnected(g_gp)) gp_close_locked();
+    if (g_gp && !g_gp_preferred) {   // a fallback pad is open: switch to a preferred one when it shows up
+        u64 now = GetTickCount64();
+        if (now >= next_scan) {
+            next_scan = now + 1000;
+            int n = 0;
+            SDL_JoystickID* ids = SDL_GetGamepads(&n);
+            bool better = false;
+            for (int i = 0; i < n && !better; i++) better = ids[i] != SDL_GetGamepadID(g_gp) && gp_name_wanted(ids[i]);
+            SDL_free(ids);
+            if (better) { gp_close_locked(); next_scan = 0; }
+        }
+    }
     if (!g_gp) {   // look for a new pad once a second only
         u64 now = GetTickCount64();
         if (now < next_scan) return;

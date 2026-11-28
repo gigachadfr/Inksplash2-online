@@ -29,8 +29,8 @@ export TOTK_SHADOW_SCALE="${TOTK_SHADOW_SCALE:-1}"
 # chargement (table BRDF de l'éclairage ambiant) ; sautées, elles restaient vides -> yeux / zones d'ombre noirs.
 # (premier lancement plus saccadé le temps de remplir le cache de shaders ; =0 pour l'ancien comportement)
 [ "${LARECOMP_SYNC_SHADERS:-1}" != 0 ] && export LARECOMP_SYNC_SHADERS=1 || unset LARECOMP_SYNC_SHADERS
-# manette utilisée : celle dont le nom SDL contient ce texte (Bluetooth Xbox = "Xbox One Wireless Controller").
-# TOTK_PAD_NAME= (vide) pour reprendre la première manette trouvée
+# manette préférée : celle dont le nom SDL contient ce texte (Bluetooth Xbox = "Xbox One Wireless Controller") ;
+# sans elle, la première manette trouvée (une filaire par exemple). TOTK_PAD_NAME= (vide) : pas de préférence
 export TOTK_PAD_NAME="${TOTK_PAD_NAME-Wireless}"
 # encre : vraies requêtes d'occlusion Vulkan (le jeu compte les pixels peints) ; =fake pour l'ancien comportement
 export LARECOMP_OCCLUSION="${LARECOMP_OCCLUSION:-real}"
