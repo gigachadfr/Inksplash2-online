@@ -1513,11 +1513,45 @@ static Val eval(u64 node, u64 now, int depth) {
     }
     return o;
 }
+// Diagnosis of rumble that never stops (user 2026-11-28, Linux and Windows): once the output has been on for 5 s without a
+// break, list what feeds it (once per episode, at most 5 episodes).
+static void dump_sources(u64 node, u64 now, int depth) {
+    if (depth > 6) return;
+    for (auto& [a, cn] : g_conn) {
+        if (cn.dst != node || !cn.src || cn.src == node) continue;
+        auto c = g_cls.find(cn.src);
+        int k = c == g_cls.end() ? -1 : c->second;
+        Val v = eval(cn.src, now, depth + 1);
+        printf("[hid] rumble source:%*s conn %llx mod %.2f/%.2f <- %s %llx: %.2f@%.0f %.2f@%.0f", depth * 2, "", (unsigned long long)a, cn.mod[0],
+               cn.mod[2], k < 0 ? "?" : kClsName[k], (unsigned long long)cn.src, v.alo, v.flo, v.ahi, v.fhi);
+        if (k == Player) {
+            auto p = g_play.find(cn.src);
+            if (p != g_play.end()) {
+                Clip kk = clip(p->second);
+                printf(" (playing %d loop %d pos %.0f of %u)", p->second.playing, p->second.loop, play_pos(p->second, kk, now), kk.n);
+            }
+        }
+        printf("\n");
+        if (k != Player && k != Writer) dump_sources(cn.src, now, depth + 1);
+    }
+}
 static void gather(Val out[2], u64 now) {
     std::lock_guard<std::mutex> l(g_mu);
     for (auto& [t, h] : g_target) mix(out[(h & 0xFF) ? 1 : 0], eval(t, now, 0));
     for (int s = 0; s < 2; s++)
         if (g_direct_t[s] && now - g_direct_t[s] < 2000000) mix(out[s], g_direct[s]);   // (a lost "stop" ends after 2 s)
+    static u64 on_since; static bool dumped; static int episodes;
+    bool on = out[0].alo > 0.01f || out[0].ahi > 0.01f || out[1].alo > 0.01f || out[1].ahi > 0.01f;
+    if (!on) { on_since = 0; dumped = false; return; }
+    if (!on_since) on_since = now;
+    if (!dumped && episodes < 5 && now - on_since > 5000000) {
+        dumped = true; episodes++;
+        printf("[hid] rumble on for 5 s without a break: %zu targets, %zu connections, %zu players, %zu writers\n", g_target.size(), g_conn.size(),
+               g_play.size(), g_writer.size());
+        for (auto& [t, h] : g_target) { printf("[hid] rumble target %llx (handle %x)\n", (unsigned long long)t, h); dump_sources(t, now, 1); }
+        for (int s = 0; s < 2; s++)
+            if (g_direct_t[s] && now - g_direct_t[s] < 2000000) printf("[hid] rumble direct side %d: %.2f %.2f\n", s, g_direct[s].alo, g_direct[s].ahi);
+    }
 }
 static Val read_val(u64 a) {                              // guest VibrationValue {amp lo, freq lo, amp hi, freq hi}
     const float* f = (const float*)a;

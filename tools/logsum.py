@@ -25,6 +25,7 @@ IMPORTANT = re.compile(r'error|fail|fatal|crash|abort|assert|panic|exception|dev
                        r'out of memory|unknown instruction|refused|unreachable|denied|corrupt|not found', re.I)
 HARDWARE = re.compile(r'^\[vk\] (gpu \d|using |driver|GPU checkpoints|layers installed)|^\[vk\] .*(version|api 1\.)|^\[boot\] nnMain')
 TAG = re.compile(r'^\[([a-z]+)[\] 0-9]')
+ALWAYS = re.compile(r'^\[hid\] (rumble (on|source|target|direct)|SDL_RumbleGamepad failed|SDL gamepad |Pro Controller|stick-to-gyro)')
 
 
 def shape(line):
@@ -105,7 +106,7 @@ def summarize(paths):
                     emit(n, line)
                     shown[sh] += 1
                     continue
-                keep = HARDWARE.search(line) or t in KEEP_TAGS or (t not in NOISE_TAGS and not t) \
+                keep = HARDWARE.search(line) or ALWAYS.search(line) or t in KEEP_TAGS or (t not in NOISE_TAGS and not t) \
                     or (t not in ('imp', 'trace', 'ld', 'sleep', 'vsync', 'vram', 'hid', 'audio') and IMPORTANT.search(line))
                 if keep and shown[sh] < SAME_SHAPE:
                     shown[sh] += 1
