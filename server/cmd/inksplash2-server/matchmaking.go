@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,7 +172,8 @@ func matchValue(spec string, v uint32) bool {
 }
 
 func (c criteria) matches(s *Session, count uint16) bool {
-	if !matchValue(c.GameMode, s.GameMode) || !matchValue(c.MinP, uint32(s.MinP)) || !matchValue(c.MaxP, uint32(s.MaxP)) ||
+	// (INKSPLASH_TEST_MAX_PLAYERS: the sessions' maximum is the test cap, not the searched one)
+	if !matchValue(c.GameMode, s.GameMode) || !matchValue(c.MinP, uint32(s.MinP)) || (testMaxPlayers() == 0 && !matchValue(c.MaxP, uint32(s.MaxP))) ||
 		!matchValue(c.SystemType, s.SystemType) {
 		return false
 	}
@@ -367,6 +369,14 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 		}
 	}
 	if best == nil {
+		if n := testMaxPlayers(); n > 0 && uint16(n) < src.MaxP {
+			cp := *src
+			cp.MaxP = uint16(n)
+			if cp.MinP > cp.MaxP {
+				cp.MinP = cp.MaxP
+			}
+			src = &cp
+		}
 		best = a.createLocked(src, c.PID)
 	}
 	a.joinLocked(best, c.PID, msg, count)
@@ -842,4 +852,11 @@ func (a *App) hostURLsLocked(pid uint64) []string {
 		out[i] = u
 	}
 	return out
+}
+
+// testMaxPlayers: INKSPLASH_TEST_MAX_PLAYERS=n caps the sessions auto-matchmaking creates (tests with 2 players: the
+// session is full, and the match can start, without 8 players). 0 / unset: the client's own maximum.
+func testMaxPlayers() int {
+	n, _ := strconv.Atoi(os.Getenv("INKSPLASH_TEST_MAX_PLAYERS"))
+	return n
 }
