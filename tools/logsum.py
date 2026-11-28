@@ -25,7 +25,7 @@ IMPORTANT = re.compile(r'error|fail|fatal|crash|abort|assert|panic|exception|dev
                        r'out of memory|unknown instruction|refused|unreachable|denied|corrupt|not found', re.I)
 HARDWARE = re.compile(r'^\[vk\] (gpu \d|using |driver|GPU checkpoints|layers installed)|^\[vk\] .*(version|api 1\.)|^\[boot\] nnMain')
 TAG = re.compile(r'^\[([a-z]+)[\] 0-9]')
-ALWAYS = re.compile(r'^\[hid\] (rumble (on|source|target|direct)|SDL_RumbleGamepad failed|SDL gamepad |Pro Controller|stick-to-gyro)')
+ALWAYS = re.compile(r'^\[hid\] (rumble (on|source|target|direct)|VibrationWriter .* rewritten|SDL_RumbleGamepad failed|SDL gamepad |Pro Controller|stick-to-gyro)')
 
 
 def shape(line):

@@ -1438,7 +1438,12 @@ static std::mutex g_mu;
 static std::unordered_map<u64, int> g_cls;       // node -> class (from its constructor)
 static std::unordered_map<u64, Conn_> g_conn;
 static std::unordered_map<u64, Play_> g_play;
-static std::unordered_map<u64, Val> g_writer;    // VibrationWriter -> last written value
+struct Writ_ { Val v; u64 t = 0; };
+static std::unordered_map<u64, Writ_> g_writer;  // VibrationWriter -> last written value and when
+// A writer's value lasts until the next sample only if not written again: Splatoon 2 rewrites it every frame while an effect
+// runs and just stops writing to end it. Held forever, the last value made rumble that never stopped and that every later
+// effect mixed with (user 2026-11-28, both platforms; caught by the dump below: writer 1.00 at 180/240 Hz, connection 0.14).
+constexpr u64 kWriterHoldUs = 100000;
 static std::unordered_map<u64, u32> g_target;    // VibrationTarget -> device handle
 static Val g_direct[2];                          // SendVibrationValue per side
 static u64 g_direct_t[2];
@@ -1504,7 +1509,7 @@ static Val eval(u64 node, u64 now, int depth) {
     auto c = g_cls.find(node);
     int k = c == g_cls.end() ? -1 : c->second;
     if (k == Player) { auto p = g_play.find(node); return p == g_play.end() ? o : player_val(p->second, now); }
-    if (k == Writer) { auto w = g_writer.find(node); return w == g_writer.end() ? o : w->second; }
+    if (k == Writer) { auto w = g_writer.find(node); return w == g_writer.end() || now - w->second.t > kWriterHoldUs ? o : w->second.v; }
     for (auto& [a, cn] : g_conn) {                        // Mixer / Target: inputs = connections ending here
         if (cn.dst != node || !cn.src || cn.src == node) continue;
         Val v = eval(cn.src, now, depth + 1);
@@ -1635,7 +1640,15 @@ HLE_AS(hid_VibTargetUnsetHandle, "_ZN2nn3hid15VibrationTarget26UnsetVibrationDev
 HLE_AS(hid_VibWriterWrite, "_ZN2nn3hid15VibrationWriter5WriteERKNS0_14VibrationValueE") {
     static std::atomic<int> n{0};
     vib::logv("VibrationWriter::Write", c->x[0], (const float*)c->x[1], n);
-    std::lock_guard<std::mutex> l(vib::g_mu); vib::g_writer[c->x[0]] = vib::read_val(c->x[1]);
+    std::lock_guard<std::mutex> l(vib::g_mu);
+    u64 now = vib::now_us();
+    auto& w = vib::g_writer[c->x[0]];
+    static int gaps;   // measurement: how often the game rewrites a running effect (the hold above must exceed it)
+    if (w.t && now - w.t < 2000000 && w.v.alo + w.v.ahi > 0 && gaps < 12) {
+        gaps++;
+        printf("[hid] VibrationWriter %llx rewritten after %.1f ms\n", (unsigned long long)c->x[0], (now - w.t) / 1000.0);
+    }
+    w = {vib::read_val(c->x[1]), now};
 }
 HLE_AS(hid_VibPlayerLoad, "_ZN2nn3hid15VibrationPlayer4LoadEPKvm") {
     static std::atomic<int> logged{0};
