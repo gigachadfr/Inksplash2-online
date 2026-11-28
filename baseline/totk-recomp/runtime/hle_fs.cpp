@@ -305,6 +305,20 @@ HLE_AS(fs_DeleteCacheStorage, "_ZN2nn2fs18DeleteCacheStorageEi") { c->x[0] = 0; 
 HLE_AS(fs_OpenCacheStorageList, "_ZN2nn2fs20OpenCacheStorageListEPNS0_22CacheStorageListHandleE") { *(u64*)c->x[0] = 1; c->x[0] = 0; }
 HLE_AS(fs_ReadCacheStorageList, "_ZN2nn2fs20ReadCacheStorageListEPiPNS0_16CacheStorageInfoENS0_22CacheStorageListHandleEi") { *(s32*)c->x[0] = 0; c->x[0] = 0; }
 HLE_AS(fs_CloseCacheStorageList, "_ZN2nn2fs21CloseCacheStorageListENS0_22CacheStorageListHandleE") { }
+// DLC data mounted under its own name (Splatoon 2: "Aoc" for the Octo Expansion, add-on content 101, e.g. its music
+// streams Aoc:/Sound/Resource/Stream/...). Unmounted, those opens failed and the audio stream code crashed on null.
+HLE_AS(fs_QueryMountAddOnContentCacheSize, "_ZN2nn2fs31QueryMountAddOnContentCacheSizeEPmi") { *(u64*)c->x[0] = 0x1000; c->x[0] = 0; }
+HLE_AS(fs_MountAddOnContent, "_ZN2nn2fs17MountAddOnContentEPKciPvm") {   // (name, add-on content index, cache, cache size)
+    const char* name = (const char*)c->x[0]; int index = (int)c->x[1];
+    for (const auto& a : aoc_list())
+        if (a.index == index && !a.romfs.empty()) {
+            mount(name, a.romfs);   // (logs "[fs] mount <name>: -> <dir>")
+            c->x[0] = 0;
+            return;
+        }
+    printf("[fs] mount %s: add-on content %d not installed\n", name, index);
+    c->x[0] = kPathNotFound;
+}
 HLE_AS(fs_Unmount, "_ZN2nn2fs7UnmountEPKc") { std::lock_guard<std::mutex> l(g_fs_mtx); g_mounts.erase((const char*)c->x[0]); }
 HLE_AS(fs_Commit, "_ZN2nn2fs6CommitEPKc") { c->x[0] = 0; }
 HLE_AS(fs_SetPriorityOnCurrentThread, "_ZN2nn2fs26SetPriorityOnCurrentThreadENS0_8PriorityE") { }
