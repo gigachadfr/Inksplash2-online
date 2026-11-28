@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <chrono>
 #include <atomic>
 #include <unordered_set>
 #ifdef _WIN32
@@ -203,6 +204,105 @@ static bool map_sockopt(int lvl, int name, int* hl, int* hn) {
 // INKSPLASH_PUBLIC_IP (what our server saw, from inksplash2-login) with the socket's own port: an endpoint-
 // independent, port-preserving NAT, which is what most home routers are.
 static constexpr u32 kFakeNcs1 = 0xC0000201, kFakeNcs2 = 0xC0000202;   // 192.0.2.1 / 192.0.2.2
+
+// The real external address of a socket (user 2026-11-28: P2P between two homes never connected, every traversal
+// failed with 2618-0513): a router that does not keep the local port made the peers probe the wrong port. Before the
+// first local NAT check answer for a port, the game's own socket asks two public STUN servers (RFC 5389 Binding,
+// INKSPLASH_STUN="host:port,host:port", "off" = none; default Google's) for its mapped address. The answers replace
+// INKSPLASH_PUBLIC_IP + local port; the second server's port stands for the NAT check "other address" replies, so a
+// symmetric NAT shows as one. No answer: the old guess. Cached per local port.
+struct StunMap { u32 ip = 0; u16 port = 0, port2 = 0; bool done = false; };
+static std::mutex g_stun_m;
+static std::vector<std::pair<u16, StunMap>> g_stun;
+static bool stun_query(HSock h, const sockaddr_in& srv, u32* ip, u16* port) {
+    u8 req[20] = {0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42};
+    for (int i = 8; i < 20; i++) req[i] = (u8)(rand() ^ (i * 37));
+    for (int attempt = 0; attempt < 3; attempt++) {
+        sendto(h, (const char*)req, 20, 0, (const sockaddr*)&srv, sizeof srv);
+        auto t0 = std::chrono::steady_clock::now();
+        for (;;) {
+            int left = 400 - (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (left <= 0) break;
+#ifdef _WIN32
+            WSAPOLLFD pf{h, POLLRDNORM, 0};
+            if (WSAPoll(&pf, 1, left) <= 0) break;
+#else
+            pollfd pf{h, POLLIN, 0};
+            if (poll(&pf, 1, left) <= 0) break;
+#endif
+            u8 b[512]; sockaddr_in from{}; socklen_t fl = sizeof from;
+            long n = recvfrom(h, (char*)b, sizeof b, 0, (sockaddr*)&from, &fl);
+            if (n < 20) {
+#ifdef _WIN32
+                if (n < 0 && WSAGetLastError() != WSAECONNRESET && WSAGetLastError() != WSAENETRESET) break;
+#else
+                if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNREFUSED) break;
+#endif
+                continue;
+            }
+            if (b[0] != 1 || b[1] != 1 || memcmp(b + 4, req + 4, 16) != 0) continue;   // (not our Binding success)
+            size_t len = (size_t)b[2] << 8 | b[3], o = 20;
+            if (len + 20 > (size_t)n) len = (size_t)n - 20;
+            while (o + 4 <= 20 + len) {
+                u16 at = (u16)(b[o] << 8 | b[o + 1]), al = (u16)(b[o + 2] << 8 | b[o + 3]);
+                const u8* v = b + o + 4;
+                if (o + 4 + al > 20 + len) break;
+                if ((at == 0x0020 || at == 0x0001) && al >= 8 && v[1] == 1) {
+                    u16 pp = (u16)(v[2] << 8 | v[3]);
+                    u32 aa = (u32)v[4] << 24 | (u32)v[5] << 16 | (u32)v[6] << 8 | v[7];
+                    if (at == 0x0020) { pp ^= 0x2112; aa ^= 0x2112A442u; }
+                    *ip = aa; *port = pp;
+                    if (at == 0x0020) return true;
+                }
+                o += 4 + ((al + 3) & ~3u);
+            }
+            if (*port) return true;
+        }
+    }
+    return false;
+}
+static StunMap stun_for(int fd) {
+    sockaddr_in me{}; socklen_t ml = sizeof me;
+    if (getsockname(hs(fd), (sockaddr*)&me, &ml) != 0) return {};
+    u16 lport = ntohs(me.sin_port);
+    {
+        std::lock_guard<std::mutex> l(g_stun_m);
+        for (auto& e : g_stun) if (e.first == lport) return e.second;
+    }
+    StunMap m; m.done = true;
+    std::string list = env_s("INKSPLASH_STUN") ? env_s("INKSPLASH_STUN") : "stun.l.google.com:19302,stun1.l.google.com:19302";
+    if (list != "off" && list != "0") {
+        int got = 0;
+        size_t pos = 0;
+        while (pos < list.size() && got < 2) {
+            size_t comma = list.find(',', pos);
+            std::string item = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            pos = comma == std::string::npos ? list.size() : comma + 1;
+            size_t colon = item.rfind(':');
+            std::string host = item.substr(0, colon), sport = colon == std::string::npos ? "3478" : item.substr(colon + 1);
+            addrinfo hints{}, *res = nullptr;
+            hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
+            if (getaddrinfo(host.c_str(), sport.c_str(), &hints, &res) != 0 || !res) { printf("[net] stun: %s not found\n", host.c_str()); continue; }
+            sockaddr_in srv = *(sockaddr_in*)res->ai_addr;
+            freeaddrinfo(res);
+            u32 ip = 0; u16 port = 0;
+            if (!stun_query(hs(fd), srv, &ip, &port)) { printf("[net] stun: no answer from %s\n", item.c_str()); continue; }
+            if (got == 0) { m.ip = ip; m.port = port; m.port2 = port; }
+            else m.port2 = port;
+            got++;
+        }
+        if (m.port) {
+            in_addr a; a.s_addr = htonl(m.ip);
+            char ipb[32]; inet_ntop(AF_INET, &a, ipb, sizeof ipb);
+            printf("[net] stun: local port %u -> public %s:%u%s\n", lport, ipb, m.port,
+                   m.port2 != m.port ? " (other server sees another port: symmetric NAT, P2P will likely fail)" :
+                   m.port != lport ? " (the router changes the port)" : "");
+        }
+    }
+    std::lock_guard<std::mutex> l(g_stun_m);
+    g_stun.push_back({lport, m});
+    return m;
+}
 static bool natcheck_local() {
     static const bool on = env_s("INKSPLASH_NATCHECK") && !strcmp(env_s("INKSPLASH_NATCHECK"), "local");
     return on;
@@ -239,6 +339,8 @@ static long natcheck_send(int fd, const u8* b, size_t n, const sockaddr_in& to) 
     u32 ext = 0;
     if (const char* p = env_s("INKSPLASH_PUBLIC_IP")) { in_addr a; if (inet_pton(AF_INET, p, &a) == 1) ext = ntohl(a.s_addr); }
     u16 eport = ntohs(me.sin_port);
+    StunMap sm = stun_for(fd);   // (the real mapping, when a STUN server answered)
+    if (sm.port) { ext = sm.ip; eport = (ip == kFakeNcs2 || typ == 2) ? sm.port2 : sm.port; }
     u8 tail[12] = {0, 0, (u8)(eport >> 8), (u8)eport, (u8)(ext >> 24), (u8)(ext >> 16), (u8)(ext >> 8), (u8)ext,
                    (u8)(kFakeNcs1 >> 24), (u8)(kFakeNcs1 >> 16), (u8)(kFakeNcs1 >> 8), (u8)kFakeNcs1};
     memcpy(out + 4, tail, 12);
