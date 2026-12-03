@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"inksplash2/server/nex"
 	"inksplash2/server/prudp"
@@ -24,6 +25,7 @@ func (a *App) onDisconnect(c *prudp.Conn) {
 		delete(a.online.urls, c.PID)
 	}
 	a.online.mu.Unlock()
+	a.store.Update(c.PID, func(acc *Account) { acc.LastSeen = time.Now().UTC() })
 	a.leaveAll(c)
 }
 

@@ -31,6 +31,10 @@ func main() {
 		cmdAccount(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "friends-all" {
+		cmdFriendsAll(os.Args[2:])
+		return
+	}
 	listen := flag.String("listen", ":8443", "TLS listen address (the game connects to port 443: map it, or run behind a proxy)")
 	data := flag.String("data", "data", "data directory (accounts, secret key, certificate)")
 	cert := flag.String("cert", "", "TLS certificate (PEM); default: a self-signed one in the data directory")
@@ -44,6 +48,7 @@ func main() {
 	natAltPub := flag.String("nat-alt-public", "", "public address of nncs2 given to the clients (the second instance, or -nat-alt-ip)")
 	devLogin := flag.Bool("dev-login", false, "local tests: sign in with a typed name (only on a loopback listener)")
 	acmeDomain := flag.String("acme-domain", "", "get a Let's Encrypt certificate for this domain (TLS-ALPN on the listener, port 443)")
+	internalListen := flag.String("internal-listen", "127.0.0.1:8651", "loopback address of the Discord bot's API (internal.go; needs INKSPLASH_BOT_KEY)")
 	natOnly := flag.Bool("nat-only", false, "run only the NAT check responder (second instance with the other public address)")
 	behindProxy := flag.Bool("behind-proxy", false, "plain HTTP on a loopback -listen behind an HTTPS tunnel (Cloudflare): "+
 		"client address from CF-Connecting-IP, no UDP NAT check (the clients answer it themselves)")
@@ -94,6 +99,12 @@ func main() {
 	web.proxy = *behindProxy
 	web.app = app
 	web.posts = posts
+	web.started = time.Now()
+	if web.graph, err = openFriendGraph(*data); err != nil {
+		log.Fatal(err)
+	}
+	web.sched = newScheduler(web.bcatDir, *data)
+	web.startInternal(*internalListen)
 	if *devLogin {
 		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {
 			log.Fatal("-dev-login needs a loopback -listen address")
@@ -197,4 +208,29 @@ func cmdAccount(args []string) {
 		log.Fatal(err)
 	}
 	log.Printf("account %s (pid %d) written to %s", acc.Name, acc.PID, *out)
+}
+
+// "friends-all -data DIR": every current player becomes friends with every other (once, when the server moves from
+// "everyone is a friend" to friend lists). Run it with the server stopped.
+func cmdFriendsAll(args []string) {
+	fs := flag.NewFlagSet("friends-all", flag.ExitOnError)
+	data := fs.String("data", "data", "data directory")
+	fs.Parse(args)
+	store, err := OpenStore(*data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	g, err := openFriendGraph(*data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var pids []uint64
+	for _, a := range store.All() {
+		pids = append(pids, a.PID)
+	}
+	n, err := g.AllFriends(pids)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("%d players, %d new friend pairs", len(pids), n)
 }

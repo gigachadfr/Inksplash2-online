@@ -1,0 +1,17 @@
+# Inksplash2 Discord bot (status message, updates channel, slash commands), next to the server (user service):
+#   ~/.config/systemd/user/inksplash2-bot.service ; systemctl --user enable --now inksplash2-bot
+# Same env file as the server: DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, BOT_STATUS_CHANNEL, BOT_UPDATES_CHANNEL,
+# BOT_ADMIN_ROLE, INKSPLASH_BOT_KEY (shared with the server's internal API).
+[Unit]
+Description=Inksplash2 Discord bot
+After=network-online.target inksplash2.service
+
+[Service]
+EnvironmentFile=%h/inksplash2/inksplash2.env
+WorkingDirectory=%h/inksplash2/data
+ExecStart=%h/inksplash2/bin/inksplash2-bot -state %h/inksplash2/data/bot-state.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

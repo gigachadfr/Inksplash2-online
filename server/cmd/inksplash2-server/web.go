@@ -52,6 +52,9 @@ type Web struct {
 	posts      *dataStore // (posts.go: DataStore objects, the upload URL)
 	crashDay   string     // (crash.go: reports per player and day)
 	crashCount map[uint64]int
+	graph      *friendGraph // (friendstore.go: friend lists)
+	sched      *scheduler   // (schedule.go: rotations from BCAT)
+	started    time.Time
 }
 
 type device struct {

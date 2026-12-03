@@ -32,7 +32,10 @@ type Account struct {
 	// NEX utility: unique ids handed to the game (its save keeps them), and the Splatoon 2 tag id
 	UniqueIDs []UniqueID `json:"unique_ids,omitempty"`
 	TagID     uint64     `json:"tag_id,omitempty"`
-	Region    uint8      `json:"region,omitempty"`
+	// friend code (12 digits, shown as SW-1234-5678-9012): friendstore.go, made the first time it is asked for
+	FriendCode string    `json:"friend_code,omitempty"`
+	LastSeen   time.Time `json:"last_seen,omitzero"`
+	Region     uint8     `json:"region,omitempty"`
 }
 
 type UniqueID struct {

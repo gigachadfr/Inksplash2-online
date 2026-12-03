@@ -1,6 +1,6 @@
 package main
 
-// Friends for the game's nn::friends (the runtime's HLE asks here): every other player on this server is a friend.
+// Friends for the game's nn::friends (the runtime's HLE asks here): the player's accepted friends (friendstore.go).
 // Presence = online (a NEX secure connection is up) + what the game published: "online play" (DeclareOpenOnlinePlaySession)
 // and its app values (Splatoon 2: SessionId, Mode, Attr, Full, InGame, FestTeam, MapId, Picture). The private battle
 // "join a friend" flow reads SessionId from a friend in online play and joins that gathering.
@@ -62,10 +62,11 @@ func (w *Web) friendsList(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b strings.Builder
+	mine := w.graph.Friends(me.PID)
 	w.friends.mu.Lock()
 	defer w.friends.mu.Unlock()
 	for _, a := range w.store.All() {
-		if a.PID == me.PID {
+		if _, ok := mine[a.PID]; !ok || a.PID == me.PID {
 			continue
 		}
 		status := 0

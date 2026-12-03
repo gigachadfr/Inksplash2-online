@@ -1,0 +1,110 @@
+"""names.py OUT.json ROMFS... [-lang EUfr]: stage, Salmon Run stage and weapon display names from the player's own game files
+(Message/CommonMsg_<LANG>*.szs: Yaz0 > SARC > MSBT), for the website and the bot. The output stays on the server
+(data/names.json), never in git."""
+import json, struct, sys, glob, os
+
+def yaz0(b):
+    if b[:4] != b'Yaz0': return b
+    size = struct.unpack_from('>I', b, 4)[0]
+    out = bytearray(); i = 16
+    while len(out) < size:
+        code = b[i]; i += 1
+        for bit in range(8):
+            if len(out) >= size: break
+            if code & (0x80 >> bit):
+                out.append(b[i]); i += 1
+            else:
+                b1, b2 = b[i], b[i + 1]; i += 2
+                dist = ((b1 & 0xF) << 8 | b2) + 1
+                n = b1 >> 4
+                if n == 0: n = b[i] + 0x12; i += 1
+                else: n += 2
+                for _ in range(n): out.append(out[-dist])
+    return bytes(out)
+
+def sarc(b):
+    assert b[:4] == b'SARC'
+    bom = '<' if b[6:8] == b'\xff\xfe' else '>'
+    data_off = struct.unpack_from(bom + 'I', b, 0xC)[0]
+    sfat = 0x14; n = struct.unpack_from(bom + 'H', b, sfat + 6)[0]
+    nodes = [struct.unpack_from(bom + 'IIII', b, sfat + 12 + 16 * k) for k in range(n)]
+    sfnt = sfat + 12 + 16 * n; names = sfnt + 8
+    out = {}
+    for h, attr, s, e in nodes:
+        name = b[names + (attr & 0xFFFF) * 4:].split(b'\0')[0].decode() if attr >> 24 else '%08x' % h
+        out[name] = b[data_off + s: data_off + e]
+    return out
+
+def msbt(b):
+    assert b[:8] == b'MsgStdBn'
+    bom = '<' if b[8:10] == b'\xff\xfe' else '>'
+    enc = 'utf-16-le' if bom == '<' else 'utf-16-be'
+    nsec = struct.unpack_from(bom + 'H', b, 0xE)[0]
+    o = 0x20; labels = {}; texts = []
+    for _ in range(nsec):
+        magic, size = b[o:o + 4], struct.unpack_from(bom + 'I', b, o + 4)[0]
+        d = o + 16
+        if magic == b'LBL1':
+            nb = struct.unpack_from(bom + 'I', b, d)[0]
+            for k in range(nb):
+                cnt, off = struct.unpack_from(bom + 'II', b, d + 4 + 8 * k)
+                p = d + off
+                for _ in range(cnt):
+                    ln = b[p]; lab = b[p + 1: p + 1 + ln].decode(); idx = struct.unpack_from(bom + 'I', b, p + 1 + ln)[0]
+                    labels[lab] = idx; p += 1 + ln + 4
+        elif magic == b'TXT2':
+            cnt = struct.unpack_from(bom + 'I', b, d)[0]
+            offs = list(struct.unpack_from(bom + '%dI' % cnt, b, d + 4)) + [size]
+            for k in range(cnt):
+                raw = b[d + offs[k]: d + offs[k + 1]]
+                s = ''; j = 0
+                while j + 1 < len(raw):
+                    ch = struct.unpack_from(bom + 'H', raw, j)[0]; j += 2
+                    if ch == 0: break
+                    if ch == 0xE:  # control tag: group, type, param size, params
+                        _, _, ps = struct.unpack_from(bom + 'HHH', raw, j); j += 6 + ps; continue
+                    if ch == 0xF: j += 4; continue
+                    s += chr(ch)
+                texts.append(s)
+        o = (d + size + 15) & ~15
+    return {lab: texts[i] for lab, i in labels.items() if i < len(texts)}
+
+def byml_list(romfs_dirs, name):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import byaml
+    for r in romfs_dirs:   # (the update keeps Mush in Pack/Mush*.pack, a SARC; the base game as plain files)
+        for pk in sorted(glob.glob(os.path.join(r, 'Pack', 'Mush*.pack'))):
+            for k, v in sarc(yaz0(open(pk, 'rb').read())).items():
+                if os.path.basename(k).split('.')[0] == name and k.endswith('.byml') and yaz0(v)[:2] == b'YB':
+                    return byaml.load(yaz0(v))['root']
+        p = os.path.join(r, 'Mush', name + '.byml')
+        if os.path.exists(p):
+            return byaml.load(open(p, 'rb').read())['root']
+    raise SystemExit('no Mush/%s.byml in %s' % (name, romfs_dirs))
+
+def main():
+    args = sys.argv[1:]
+    lang = 'EUfr'
+    if '-lang' in args:
+        i = args.index('-lang'); lang = args[i + 1]; del args[i:i + 2]
+    out, romfs = args[0], args[1:]
+    path = sorted(p for r in romfs for p in glob.glob(os.path.join(r, 'Message', 'CommonMsg_%s*.szs' % lang)))[-1]
+    files = sarc(yaz0(open(path, 'rb').read()))
+    msgs = {os.path.basename(k).rsplit('.', 1)[0]: msbt(v) for k, v in files.items() if k.endswith('.msbt')}
+    res = {'lang': lang, 'rules': {k: v for k, v in msgs['VSRuleName'].items() if not k.endswith('_2L')},
+           'stages': {}, 'coop_stages': {}, 'weapons': {}, 'subs': {}, 'specials': {}}
+    for m in byml_list(romfs, 'MapInfo'):
+        fn, i = m.get('MapFileName', ''), m.get('Id', -1)
+        if not fn.startswith('Fld_') or i < 0: continue
+        code = fn[4:].rsplit('_', 1)[0]           # Fld_Ditch02_Vss -> Ditch02
+        if fn.endswith('_Vss') and code in msgs['VSStageName']: res['stages'][str(i)] = msgs['VSStageName'][code]
+        if fn.endswith('_Cop') and code in msgs['CoopStageName']: res['coop_stages'][str(i)] = msgs['CoopStageName'][code]
+    for key, info, msg in (('weapons', 'WeaponInfo_Main', 'WeaponName_Main'), ('subs', 'WeaponInfo_Sub', 'WeaponName_Sub'),
+                           ('specials', 'WeaponInfo_Special', 'WeaponName_Special')):
+        for w in byml_list(romfs, info):
+            if w.get('Id', -1) >= 0 and w.get('Name') in msgs[msg]:
+                res[key][str(w['Id'])] = msgs[msg][w['Name']]
+    json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
+    print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
+
+main()
