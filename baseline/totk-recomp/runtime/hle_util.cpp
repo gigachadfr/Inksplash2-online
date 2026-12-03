@@ -63,3 +63,32 @@ static void relocate(u8* t, bool undo) {
 }
 HLE_AS(util_RT_Relocate, "_ZN2nn4util15RelocationTable8RelocateEv") { relocate((u8*)c->x[0], false); }
 HLE_AS(util_RT_Unrelocate, "_ZN2nn4util15RelocationTable10UnrelocateEv") { relocate((u8*)c->x[0], true); }
+
+// nn::crypto big-number word primitives (2026-12-03): the sdk imports them from a module we do not have (OpenSSL's
+// bn_add_words / bn_sub_words / bn_mul_add_words on 32-bit words). Splatoon 2 signs the amiibo game data with RSA
+// (BigNum::ModExp) before writing it: unbound -> "[rt] TRAP ... nndetailCryptoBignumMulAddWords" and an abort.
+HLE(nndetailCryptoBignumAddWords) {   // u32 (u32* r, const u32* a, const u32* b, int n) -> carry
+    u32* r = (u32*)c->x[0]; const u32* a = (const u32*)c->x[1]; const u32* b = (const u32*)c->x[2];
+    s32 n = (s32)c->x[3];
+    u64 carry = 0;
+    for (s32 i = 0; i < n; i++) { u64 t = (u64)a[i] + b[i] + carry; r[i] = (u32)t; carry = t >> 32; }
+    c->x[0] = carry;
+}
+HLE(nndetailCryptoBignumSubWords) {   // u32 (u32* r, const u32* a, const u32* b, int n) -> borrow
+    u32* r = (u32*)c->x[0]; const u32* a = (const u32*)c->x[1]; const u32* b = (const u32*)c->x[2];
+    s32 n = (s32)c->x[3];
+    u32 borrow = 0;
+    for (s32 i = 0; i < n; i++) {
+        u64 t = (u64)a[i] - b[i] - borrow;
+        r[i] = (u32)t;
+        borrow = (u32)(t >> 63);
+    }
+    c->x[0] = borrow;
+}
+HLE(nndetailCryptoBignumMulAddWords) {   // u32 (u32* r, const u32* a, int n, u32 w): r += a * w -> carry
+    u32* r = (u32*)c->x[0]; const u32* a = (const u32*)c->x[1];
+    s32 n = (s32)c->x[2]; u64 w = (u32)c->x[3];
+    u64 carry = 0;
+    for (s32 i = 0; i < n; i++) { u64 t = (u64)a[i] * w + r[i] + carry; r[i] = (u32)t; carry = t >> 32; }
+    c->x[0] = carry;
+}
