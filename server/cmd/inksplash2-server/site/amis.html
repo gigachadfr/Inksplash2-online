@@ -1,0 +1,63 @@
+{{define "content"}}{{with .Data}}
+<h1 class="tilt">Amis</h1>
+<div class="grid2">
+  <section class="card">
+    <h2 class="sticker">Ton code ami</h2>
+    <p class="code"><code data-copy>{{.Me.FriendCode}}</code> <button class="btn small" type="button" data-copy-btn>Copier</button></p>
+    <p class="muted">Donne-le à quelqu'un pour qu'il t'ajoute. Sur Discord : <code>/ami code</code>.</p>
+  </section>
+  <section class="card">
+    <h2 class="sticker pink">Ajouter un ami</h2>
+    <form method="post" action="/amis" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request">
+      <label class="sr" for="code">Code ami</label>
+      <input id="code" name="code" placeholder="SW-1234-5678-9012" required autocomplete="off" inputmode="numeric">
+      <button class="btn">Envoyer</button>
+    </form>
+    <p class="muted">Ou sur Discord : <code>/ami ajouter @pseudo</code>.</p>
+  </section>
+</div>
+
+{{if .Incoming}}
+<section class="card">
+  <h2 class="sticker orange">Demandes reçues ({{len .Incoming}})</h2>
+  <ul class="people">{{range .Incoming}}
+    <li class="person">
+      <a href="/profil/{{.PID}}">{{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" width="44" height="44" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}<span class="pn">{{.Name}}</span></a>
+      <span class="actions">
+        <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="accept"><input type="hidden" name="pid" value="{{.PID}}"><button class="btn small">Accepter</button></form>
+        <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="decline"><input type="hidden" name="pid" value="{{.PID}}"><button class="btn small ghost">Refuser</button></form>
+      </span>
+    </li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="card">
+  <h2 class="sticker">Mes amis ({{len .Friends}})</h2>
+  {{if .Friends}}
+  <ul class="people">{{range .Friends}}
+    <li class="person">
+      <a href="/profil/{{.PID}}">{{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" width="44" height="44" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}<span class="pn">{{.Name}}</span></a>
+      <span class="st {{.Status}}">{{.Activity}}{{if and (eq .Status "offline") (not .LastSeen.IsZero)}} · vu <time data-ago datetime="{{iso .LastSeen}}">{{fr .LastSeen}}</time>{{end}}</span>
+      <details class="menu"><summary aria-label="Options">⋯</summary>
+        <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="remove"><input type="hidden" name="pid" value="{{.PID}}"><button class="link danger">Retirer de mes amis</button></form>
+      </details>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="muted">Aucun ami pour l'instant. Ajoute-en avec un code ami ou sur Discord.</p>{{end}}
+</section>
+
+{{if .Outgoing}}
+<section class="card">
+  <h2 class="sticker purple">Demandes envoyées ({{len .Outgoing}})</h2>
+  <ul class="people">{{range .Outgoing}}
+    <li class="person">
+      <a href="/profil/{{.PID}}">{{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" width="44" height="44" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}<span class="pn">{{.Name}}</span></a>
+      <span class="muted">envoyée <time data-ago datetime="{{iso .At}}">{{fr .At}}</time></span>
+      <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="decline"><input type="hidden" name="pid" value="{{.PID}}"><button class="btn small ghost">Annuler</button></form>
+    </li>{{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}{{end}}

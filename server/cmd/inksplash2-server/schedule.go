@@ -217,7 +217,9 @@ func (s *scheduler) reload() {
 				}
 				f.Teams = append(f.Teams, ft)
 			}
-			s.fest = f
+			if len(f.Teams) == 2 {
+				s.fest = f
+			}
 		}
 	}
 }

@@ -1,0 +1,643 @@
+package main
+
+// The website (splat.giga-chad.eu): rotations, Salmon Run, Splatfest, server status (public); friends, profiles and
+// plaza posts (signed in with Discord). Server-rendered (html/template, files in site/, embedded), a little JS for
+// local times and countdowns. Original look; no game artwork.
+//
+// Sign-in: GET /connexion -> Discord (same redirect URI as the launcher's sign-in, state "w.<nonce>.<mac>", the
+// nonce also in a cookie) -> /auth/discord/callback -> session cookie "isw" (pid + expiry, HMAC, 30 days).
+// Forms carry a CSRF token tied to the session.
+
+import (
+	"bytes"
+	"compress/zlib"
+	"crypto/hmac"
+	"crypto/sha256"
+	"embed"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"hash/fnv"
+	"html/template"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed site
+var siteFS embed.FS
+
+const sessionTTL = 30 * 24 * time.Hour
+
+var siteTemplates = map[string]*template.Template{}
+
+var siteFuncs = template.FuncMap{
+	"iso": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"fr": func(t time.Time) string {
+		if loc, err := time.LoadLocation("Europe/Paris"); err == nil {
+			t = t.In(loc)
+		}
+		return t.Format("02/01 15:04")
+	},
+	"day": func(t time.Time) string { return t.Format("02/01/2006") },
+	"hue": func(v any) int {
+		h := fnv.New32a()
+		fmt.Fprint(h, v)
+		return int(h.Sum32() % 360)
+	},
+	"initials": func(s string) string {
+		var out []rune
+		for _, w := range strings.Fields(s) {
+			r := []rune(w)
+			if len(r) > 0 && len(out) < 2 {
+				out = append(out, r[0])
+			}
+		}
+		return strings.ToUpper(string(out))
+	},
+	"past":     func(t time.Time) bool { return time.Now().After(t) },
+	"inc":      func(i int) int { return i + 1 },
+	"statusFR": func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
+}
+
+func init() {
+	pages, _ := fs.Glob(siteFS, "site/*.html")
+	for _, p := range pages {
+		name := strings.TrimSuffix(filepath.Base(p), ".html")
+		if name == "layout" || name == "partials" {
+			continue
+		}
+		siteTemplates[name] = template.Must(template.New("layout.html").Funcs(siteFuncs).ParseFS(siteFS, "site/layout.html", "site/partials.html", p))
+	}
+}
+
+type sitePage struct {
+	Title, Nav string
+	Me         *PlayerView
+	CSRF       string
+	Flash      string
+	Site       string
+	Data       any
+}
+
+// ---- session
+
+func (w *Web) sessionValue(pid uint64, exp time.Time) string {
+	p := fmt.Sprintf("%d.%d", pid, exp.Unix())
+	m := hmac.New(sha256.New, w.store.Derive("web-session"))
+	m.Write([]byte(p))
+	return p + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (w *Web) sessionAccount(r *http.Request) (*Account, string) {
+	c, err := r.Cookie("isw")
+	if err != nil {
+		return nil, ""
+	}
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 3 {
+		return nil, ""
+	}
+	pid, err1 := strconv.ParseUint(parts[0], 10, 64)
+	exp, err2 := strconv.ParseInt(parts[1], 10, 64)
+	if err1 != nil || err2 != nil || time.Now().Unix() > exp {
+		return nil, ""
+	}
+	if !hmac.Equal([]byte(c.Value), []byte(w.sessionValue(pid, time.Unix(exp, 0)))) {
+		return nil, ""
+	}
+	a := w.store.ByPID(pid)
+	if a == nil {
+		return nil, ""
+	}
+	cp := *a
+	return &cp, c.Value
+}
+
+func (w *Web) csrfToken(session string) string {
+	m := hmac.New(sha256.New, w.store.Derive("web-csrf"))
+	m.Write([]byte(session))
+	return hex.EncodeToString(m.Sum(nil))[:32]
+}
+
+func (w *Web) secureCookies() bool { return strings.HasPrefix(w.baseURL, "https://") }
+
+func (w *Web) setCookie(rw http.ResponseWriter, name, value string, ttl time.Duration) {
+	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: w.secureCookies(), SameSite: http.SameSiteLaxMode}
+	if ttl < 0 {
+		c.MaxAge = -1
+	} else {
+		c.Expires = time.Now().Add(ttl)
+	}
+	http.SetCookie(rw, c)
+}
+
+func (w *Web) flash(rw http.ResponseWriter, msg string) {
+	w.setCookie(rw, "isw_flash", base64.RawURLEncoding.EncodeToString([]byte(msg)), time.Minute)
+}
+
+// ---- rendering
+
+func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav string, data any) {
+	t := siteTemplates[name]
+	if t == nil {
+		http.Error(rw, "page", 500)
+		return
+	}
+	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL}
+	if a, sess := w.sessionAccount(r); a != nil {
+		v := w.view(a, false)
+		p.Me, p.CSRF = &v, w.csrfToken(sess)
+	}
+	if c, err := r.Cookie("isw_flash"); err == nil {
+		if b, err := base64.RawURLEncoding.DecodeString(c.Value); err == nil {
+			p.Flash = string(b)
+		}
+		w.setCookie(rw, "isw_flash", "", -1)
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, p); err != nil {
+		log.Printf("[site] %s: %v", name, err)
+		http.Error(rw, "Erreur du serveur", 500)
+		return
+	}
+	siteHeaders(rw)
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.Write(buf.Bytes())
+}
+
+func siteHeaders(rw http.ResponseWriter) {
+	h := rw.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; "+
+		"style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; script-src 'self'; "+
+		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+}
+
+// signedIn: the page needs an account; otherwise the sign-in page.
+func (w *Web) signedIn(rw http.ResponseWriter, r *http.Request) *Account {
+	a, _ := w.sessionAccount(r)
+	if a == nil {
+		w.render(rw, r, "connexion", "Connexion", "", map[string]string{"next": r.URL.Path})
+	}
+	return a
+}
+
+// checkForm: POST from our own pages with the session's CSRF token.
+func (w *Web) checkForm(rw http.ResponseWriter, r *http.Request) *Account {
+	a, sess := w.sessionAccount(r)
+	if a == nil {
+		http.Redirect(rw, r, "/connexion", http.StatusSeeOther)
+		return nil
+	}
+	r.ParseForm()
+	if !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(w.csrfToken(sess))) {
+		http.Error(rw, "Formulaire expiré, recharge la page.", http.StatusForbidden)
+		return nil
+	}
+	return a
+}
+
+// ---- routes
+
+func (w *Web) siteRoutes(mux *http.ServeMux) {
+	static, _ := fs.Sub(siteFS, "site/static")
+	fileServer := http.StripPrefix("/static/", http.FileServer(http.FS(static)))
+	mux.Handle("GET /static/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Cache-Control", "public, max-age=3600")
+		siteHeaders(rw)
+		fileServer.ServeHTTP(rw, r)
+	}))
+	mux.HandleFunc("GET /favicon.ico", func(rw http.ResponseWriter, r *http.Request) {
+		http.Redirect(rw, r, "/static/splat.svg", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /{$}", w.pageHome)
+	mux.HandleFunc("GET /rotations", w.pageRotations)
+	mux.HandleFunc("GET /festival", w.pageFestival)
+	mux.HandleFunc("GET /statut", w.pageStatus)
+	mux.HandleFunc("GET /amis", w.pageFriends)
+	mux.HandleFunc("POST /amis", w.postFriends)
+	mux.HandleFunc("GET /profil", func(rw http.ResponseWriter, r *http.Request) {
+		if a := w.signedIn(rw, r); a != nil {
+			http.Redirect(rw, r, fmt.Sprintf("/profil/%d", a.PID), http.StatusSeeOther)
+		}
+	})
+	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
+	mux.HandleFunc("GET /plaza", w.pagePlaza)
+	mux.HandleFunc("GET /post/{file}", w.postImage)
+	mux.HandleFunc("GET /connexion", w.webLogin)
+	mux.HandleFunc("POST /deconnexion", func(rw http.ResponseWriter, r *http.Request) {
+		if w.checkForm(rw, r) != nil {
+			w.setCookie(rw, "isw", "", -1)
+			http.Redirect(rw, r, "/", http.StatusSeeOther)
+		}
+	})
+	mux.HandleFunc("GET /api/web/status", func(rw http.ResponseWriter, r *http.Request) {
+		st := w.status()
+		writeJSON(rw, 200, map[string]any{"online": st.Online, "playing": st.Playing, "sessions": st.Sessions})
+	})
+}
+
+// ---- sign-in
+
+func (w *Web) webState(nonce string) string {
+	m := hmac.New(sha256.New, w.store.Derive("web-oauth-state"))
+	m.Write([]byte(nonce))
+	return "w." + nonce + "." + hex.EncodeToString(m.Sum(nil))[:24]
+}
+
+func (w *Web) webLogin(rw http.ResponseWriter, r *http.Request) {
+	next := r.URL.Query().Get("next")
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/"
+	}
+	if w.devLogin {
+		if name := r.URL.Query().Get("name"); name != "" {
+			acc, err := w.store.Ensure("local:"+strings.ToLower(gameName(name)), gameName(name), "")
+			if err == nil {
+				w.setCookie(rw, "isw", w.sessionValue(acc.PID, time.Now().Add(sessionTTL)), sessionTTL)
+			}
+			http.Redirect(rw, r, next, http.StatusSeeOther)
+			return
+		}
+		w.render(rw, r, "connexion", "Connexion", "", map[string]any{"next": next, "dev": true})
+		return
+	}
+	if w.clientID == "" {
+		page(rw, "Connexion indisponible", "<p>La connexion Discord n'est pas configurée sur ce serveur.</p>")
+		return
+	}
+	nonce := randCode(18)
+	w.setCookie(rw, "isw_state", nonce+"|"+next, 10*time.Minute)
+	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {"identify"},
+		"redirect_uri": {w.baseURL + "/auth/discord/callback"}, "state": {w.webState(nonce)}, "prompt": {"none"}}
+	http.Redirect(rw, r, "https://discord.com/oauth2/authorize?"+q.Encode(), http.StatusFound)
+}
+
+// webCallback: the Discord callback of a website sign-in (state "w.").
+func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
+	c, err := r.Cookie("isw_state")
+	w.setCookie(rw, "isw_state", "", -1)
+	nonce, next, _ := strings.Cut(func() string {
+		if err != nil {
+			return ""
+		}
+		return c.Value
+	}(), "|")
+	if nonce == "" || !hmac.Equal([]byte(st), []byte(w.webState(nonce))) {
+		page(rw, "Erreur", `<p>Connexion expirée. <a href="/connexion">Réessayer</a></p>`)
+		return
+	}
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/"
+	}
+	if r.URL.Query().Get("error") != "" {
+		http.Redirect(rw, r, "/", http.StatusSeeOther)
+		return
+	}
+	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
+	if err != nil {
+		log.Printf("[site] discord sign-in failed: %v", err)
+		page(rw, "Erreur", `<p>La connexion avec Discord a échoué. <a href="/connexion">Réessayer</a></p>`)
+		return
+	}
+	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
+	if err != nil {
+		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		return
+	}
+	avatars.mu.Lock()
+	delete(avatars.m, acc.NSAID)
+	avatars.mu.Unlock()
+	log.Printf("[site] %s signed in on the website (pid %d)", acc.Name, acc.PID)
+	w.setCookie(rw, "isw", w.sessionValue(acc.PID, time.Now().Add(sessionTTL)), sessionTTL)
+	http.Redirect(rw, r, next, http.StatusSeeOther)
+}
+
+// ---- pages
+
+type homeData struct {
+	Status serverStatus
+	Sched  Schedule
+	Online []PlayerView // (friends online, signed in)
+	Now    time.Time
+}
+
+func (w *Web) pageHome(rw http.ResponseWriter, r *http.Request) {
+	d := homeData{Status: w.status(), Sched: w.sched.Get(time.Now()), Now: time.Now()}
+	if a, _ := w.sessionAccount(r); a != nil {
+		for _, f := range w.friendsOf(a).Friends {
+			if f.Status != "offline" {
+				d.Online = append(d.Online, f)
+			}
+		}
+	}
+	w.render(rw, r, "home", "Accueil", "home", d)
+}
+
+func (w *Web) pageRotations(rw http.ResponseWriter, r *http.Request) {
+	w.render(rw, r, "rotations", "Rotations", "rotations", w.sched.Get(time.Now()))
+}
+
+func (w *Web) pageFestival(rw http.ResponseWriter, r *http.Request) {
+	w.render(rw, r, "festival", "Festival", "festival", w.sched.Get(time.Now()).Fest)
+}
+
+type statusData struct {
+	Status     serverStatus
+	CPU        float64
+	MemUsed    float64
+	MemTotal   float64
+	MemPct     float64
+	Load       string
+	SysUptime  string
+	ServerUp   string
+	BCATOK     bool
+	CheckedNow time.Time
+}
+
+func (w *Web) pageStatus(rw http.ResponseWriter, r *http.Request) {
+	st := w.status()
+	d := statusData{Status: st, CPU: hostCPU(), Load: hostLoad(), SysUptime: fmtUptime(hostUptime()),
+		ServerUp: fmtUptime(time.Duration(st.UptimeSec) * time.Second), BCATOK: st.BCATFiles == 3, CheckedNow: time.Now()}
+	used, total := hostMem()
+	if total > 0 {
+		d.MemUsed, d.MemTotal, d.MemPct = float64(used)/1024, float64(total)/1024, 100*float64(used)/float64(total)
+	}
+	w.render(rw, r, "statut", "Statut", "statut", d)
+}
+
+func (w *Web) pageFriends(rw http.ResponseWriter, r *http.Request) {
+	a := w.signedIn(rw, r)
+	if a == nil {
+		return
+	}
+	w.render(rw, r, "amis", "Amis", "amis", w.friendsOf(a))
+}
+
+func (w *Web) postFriends(rw http.ResponseWriter, r *http.Request) {
+	me := w.checkForm(rw, r)
+	if me == nil {
+		return
+	}
+	op := r.PostFormValue("op")
+	var other *Account
+	if code := r.PostFormValue("code"); code != "" {
+		if c, ok := ParseFriendCode(code); ok {
+			other = w.store.ByFriendCode(c)
+		} else {
+			w.flash(rw, "❌ Code ami invalide (format SW-1234-5678-9012).")
+			http.Redirect(rw, r, "/amis", http.StatusSeeOther)
+			return
+		}
+	} else if pid, err := strconv.ParseUint(r.PostFormValue("pid"), 10, 64); err == nil {
+		other = w.store.ByPID(pid)
+	}
+	res, err := w.friendAction(op, me, other)
+	msg := ""
+	switch {
+	case err != nil:
+		msg = "❌ " + err.Error()
+	case res == "sent":
+		msg = "📨 Demande envoyée à " + other.Name + "."
+	case res == "accepted":
+		msg = "🤝 " + other.Name + " et toi êtes maintenant amis !"
+	case res == "declined":
+		msg = "Demande supprimée."
+	case res == "removed":
+		msg = other.Name + " a été retiré de tes amis."
+	}
+	w.flash(rw, msg)
+	http.Redirect(rw, r, "/amis", http.StatusSeeOther)
+}
+
+type profileData struct {
+	P        PlayerView
+	Friends  int
+	IsMe     bool
+	IsFriend bool
+	Pending  bool
+	Posts    []postView
+}
+
+func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
+	me := w.signedIn(rw, r)
+	if me == nil {
+		return
+	}
+	pid, _ := strconv.ParseUint(r.PathValue("pid"), 10, 64)
+	a := w.store.ByPID(pid)
+	if a == nil || (!strings.HasPrefix(a.DiscordID, "discord:") && a.PID != me.PID) {
+		http.NotFound(rw, r)
+		return
+	}
+	isMe := a.PID == me.PID
+	d := profileData{P: w.view(a, isMe), Friends: len(w.graph.Friends(a.PID)), IsMe: isMe, IsFriend: w.graph.AreFriends(me.PID, a.PID)}
+	if !d.IsFriend && !isMe {
+		in, out := w.graph.Pending(me.PID)
+		for _, q := range append(in, out...) {
+			if q.From == a.PID || q.To == a.PID {
+				d.Pending = true
+			}
+		}
+	}
+	for _, p := range w.postViews(60) {
+		if p.Owner == a.PID {
+			d.Posts = append(d.Posts, p)
+		}
+	}
+	w.render(rw, r, "profil", a.Name, "profil", d)
+}
+
+type postView struct {
+	ID      uint64
+	Owner   uint64
+	Author  string
+	Created time.Time
+}
+
+func (w *Web) postViews(n int) []postView {
+	if w.posts == nil {
+		return nil
+	}
+	w.posts.mu.Lock()
+	var out []postView
+	for _, o := range w.posts.objs {
+		if o.Completed && o.Uploaded && o.Size > 64 { // (an empty board compresses to ~28 bytes)
+			out = append(out, postView{ID: o.ID, Owner: o.Owner, Created: o.Created})
+		}
+	}
+	w.posts.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	if len(out) > n {
+		out = out[:n]
+	}
+	for i := range out {
+		if a := w.store.ByPID(out[i].Owner); a != nil {
+			out[i].Author = a.Name
+		}
+	}
+	return out
+}
+
+func (w *Web) pagePlaza(rw http.ResponseWriter, r *http.Request) {
+	if w.signedIn(rw, r) == nil {
+		return
+	}
+	w.render(rw, r, "plaza", "Plaza", "plaza", w.postViews(90))
+}
+
+// postImage: /post/<id>.png, the 320x120 1-bit drawing (zlib, LSB first) as a PNG.
+func (w *Web) postImage(rw http.ResponseWriter, r *http.Request) {
+	if a, _ := w.sessionAccount(r); a == nil || w.posts == nil {
+		http.NotFound(rw, r)
+		return
+	}
+	id, err := strconv.ParseUint(strings.TrimSuffix(r.PathValue("file"), ".png"), 10, 64)
+	if err != nil || !strings.HasSuffix(r.PathValue("file"), ".png") {
+		http.NotFound(rw, r)
+		return
+	}
+	w.posts.mu.Lock()
+	o := w.posts.objs[id]
+	ok := o != nil && o.Completed
+	w.posts.mu.Unlock()
+	if !ok {
+		http.NotFound(rw, r)
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(w.posts.dir, fmt.Sprintf("%d.bin", id)))
+	if err != nil {
+		http.NotFound(rw, r)
+		return
+	}
+	img, err := postPNG(raw)
+	if err != nil {
+		log.Printf("[site] post %d: %v", id, err)
+		http.NotFound(rw, r)
+		return
+	}
+	rw.Header().Set("Content-Type", "image/png")
+	rw.Header().Set("Cache-Control", "private, max-age=86400")
+	rw.Write(img)
+}
+
+func postPNG(raw []byte) ([]byte, error) {
+	const W, H = 320, 120
+	zr, err := zlib.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	bits, err := io.ReadAll(io.LimitReader(zr, W*H/8+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(bits) != W*H/8 {
+		return nil, fmt.Errorf("%d bytes, not %d", len(bits), W*H/8)
+	}
+	// ink on transparent: the page puts the paper colour behind it
+	img := image.NewPaletted(image.Rect(0, 0, W, H), color.Palette{color.NRGBA{0, 0, 0, 0}, color.NRGBA{0x1a, 0x14, 0x26, 0xff}})
+	for y := 0; y < H; y++ {
+		for x := 0; x < W; x++ {
+			if bits[y*W/8+x/8]>>(x%8)&1 != 0 {
+				img.Pix[y*img.Stride+x] = 1
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// ---- the machine (status page)
+
+var hostCPUState struct{ idle, total uint64 }
+
+func hostCPU() float64 {
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return -1
+	}
+	line, _, _ := strings.Cut(string(raw), "\n")
+	f := strings.Fields(line)
+	if len(f) < 5 {
+		return -1
+	}
+	var idle, total uint64
+	for i, s := range f[1:] {
+		v, _ := strconv.ParseUint(s, 10, 64)
+		total += v
+		if i == 3 || i == 4 {
+			idle += v
+		}
+	}
+	di, dt := idle-hostCPUState.idle, total-hostCPUState.total
+	hostCPUState.idle, hostCPUState.total = idle, total
+	if dt == 0 {
+		return 0
+	}
+	return 100 * float64(dt-di) / float64(dt)
+}
+
+func hostMem() (usedMB, totalMB uint64) {
+	raw, _ := os.ReadFile("/proc/meminfo")
+	var total, avail uint64
+	for _, l := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 2 {
+			v, _ := strconv.ParseUint(f[1], 10, 64)
+			switch f[0] {
+			case "MemTotal:":
+				total = v
+			case "MemAvailable:":
+				avail = v
+			}
+		}
+	}
+	return (total - avail) / 1024, total / 1024
+}
+
+func hostLoad() string {
+	raw, _ := os.ReadFile("/proc/loadavg")
+	f := strings.Fields(string(raw))
+	if len(f) < 3 {
+		return "?"
+	}
+	return f[0] + " · " + f[1] + " · " + f[2]
+}
+
+func hostUptime() time.Duration {
+	raw, _ := os.ReadFile("/proc/uptime")
+	f := strings.Fields(string(raw))
+	if len(f) == 0 {
+		return 0
+	}
+	s, _ := strconv.ParseFloat(f[0], 64)
+	return time.Duration(s) * time.Second
+}
+
+func fmtUptime(d time.Duration) string {
+	days, h, m := int(d.Hours())/24, int(d.Hours())%24, int(d.Minutes())%60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d j %d h", days, h)
+	case h > 0:
+		return fmt.Sprintf("%d h %02d", h, m)
+	}
+	return fmt.Sprintf("%d min", m)
+}

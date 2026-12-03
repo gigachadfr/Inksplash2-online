@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1 class="tilt">Plaza</h1>
+<p class="lead">Les dessins postés par les joueurs depuis le jeu.</p>
+{{if .Data}}
+<div class="posts">{{range .Data}}{{template "post" .}}{{end}}</div>
+{{else}}
+<section class="card empty"><p class="big">Aucun post pour le moment.</p><p class="muted">Poste un dessin depuis la boîte aux lettres du plaza en jeu !</p></section>
+{{end}}
+{{end}}

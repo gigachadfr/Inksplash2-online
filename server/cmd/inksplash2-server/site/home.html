@@ -1,0 +1,59 @@
+{{define "content"}}{{with .Data}}
+<section class="hero">
+  <div>
+    <h1 class="tilt">Le serveur en ligne <span class="hl">Inksplash2</span></h1>
+    <p class="lead">Rotations, Salmon Run, Festival, amis et posts du plaza : tout ce qui se passe sur le serveur, au même endroit.</p>
+    <p class="pills" data-live-status>
+      <span class="pill ok"><i></i>Serveur en ligne</span>
+      <span class="pill"><b data-k="online">{{.Status.Online}}</b>&nbsp;en ligne</span>
+      <span class="pill"><b data-k="playing">{{.Status.Playing}}</b>&nbsp;en partie</span>
+    </p>
+    {{if not $.Me}}<p><a class="btn discord" href="/connexion">Se connecter avec Discord</a> <span class="muted">pour tes amis, ton profil et le plaza</span></p>{{end}}
+  </div>
+</section>
+
+{{with .Sched.Fest}}{{if or (eq .State "announced") (eq .State "running") (eq .State "counting") (eq .State "results")}}
+<a class="fest-banner" href="/festival" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
+  <span class="tag">Festival</span>
+  <strong>{{(index .Teams 0).Name}} <em>contre</em> {{(index .Teams 1).Name}}</strong>
+  {{if eq .State "announced"}}<span>Début dans <time data-countdown datetime="{{iso .Start}}">{{fr .Start}}</time></span>
+  {{else if eq .State "running"}}<span>En cours · fin dans <time data-countdown datetime="{{iso .End}}">{{fr .End}}</time></span>
+  {{else if eq .State "counting"}}<span>Dépouillement en cours…</span>
+  {{else}}<span>Résultats disponibles</span>{{end}}
+</a>
+{{end}}{{end}}
+
+<div class="grid2">
+  <section class="card turf">
+    <h2 class="sticker">Guerre de territoire</h2>
+    {{with .Sched.Turf}}{{with index . 0}}
+      <div class="stages">
+        {{range .Stage}}<div class="stage" style="--h:{{hue .ID}}"><span>{{.Name}}</span></div>{{end}}
+      </div>
+      {{if not .End.IsZero}}<p class="muted">Jusqu'au <time datetime="{{iso .End}}" data-fmt="date">{{fr .End}}</time></p>{{end}}
+    {{end}}{{else}}<p class="muted">Rotations indisponibles.</p>{{end}}
+    <p class="note">Les matchs Pro et Ligue sont tirés par le jeu lui-même : bientôt affichés ici.</p>
+    <a class="more" href="/rotations">Toutes les rotations →</a>
+  </section>
+
+  <section class="card salmon">
+    <h2 class="sticker orange">Salmon Run</h2>
+    {{with .Sched.Coop}}{{with index . 0}}
+      {{if past .Start}}<p class="live"><i></i>Ouvert · ferme dans <time data-countdown datetime="{{iso .End}}">{{fr .End}}</time></p>
+      {{else}}<p class="soon">Ouvre dans <time data-countdown datetime="{{iso .Start}}">{{fr .Start}}</time></p>{{end}}
+      <div class="stage wide" style="--h:{{hue .Stage.ID}}"><span>{{.Stage.Name}}</span></div>
+      <ul class="weapons">{{range .Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
+    {{end}}{{else}}<p class="muted">Aucune session prévue.</p>{{end}}
+    <a class="more" href="/rotations#salmon">Prochaines sessions →</a>
+  </section>
+</div>
+
+{{if $.Me}}
+<section class="card">
+  <h2 class="sticker pink">Amis en ligne</h2>
+  {{if .Online}}
+    <ul class="people">{{range .Online}}{{template "person" .}}{{end}}</ul>
+  {{else}}<p class="muted">Aucun ami en ligne pour le moment. <a href="/amis">Gérer mes amis</a></p>{{end}}
+</section>
+{{end}}
+{{end}}{{end}}

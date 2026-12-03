@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Inksplash2</title>
+<link rel="icon" href="/static/splat.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
+<link rel="stylesheet" href="/static/style.css?v=1">
+<script src="/static/app.js?v=1" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" aria-label="Inksplash2, accueil">
+    <img src="/static/splat.svg" alt="" width="40" height="40">
+    <span>Ink<b>splash</b>2</span>
+  </a>
+  <nav class="nav" aria-label="Navigation">
+    <a href="/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Accueil</a>
+    <a href="/rotations" {{if eq .Nav "rotations"}}aria-current="page"{{end}}>Rotations</a>
+    <a href="/festival" {{if eq .Nav "festival"}}aria-current="page"{{end}}>Festival</a>
+    <a href="/amis" {{if eq .Nav "amis"}}aria-current="page"{{end}}>Amis</a>
+    <a href="/plaza" {{if eq .Nav "plaza"}}aria-current="page"{{end}}>Plaza</a>
+    <a href="/statut" {{if eq .Nav "statut"}}aria-current="page"{{end}}>Statut</a>
+  </nav>
+  <div class="who">
+    {{if .Me}}
+      <a class="me" href="/profil" {{if eq .Nav "profil"}}aria-current="page"{{end}}>
+        {{if .Me.AvatarURL}}<img src="{{.Me.AvatarURL}}" alt="" width="32" height="32">{{else}}<span class="av" style="--h:{{hue .Me.PID}}">{{initials .Me.Name}}</span>{{end}}
+        <span>{{.Me.Name}}</span>
+      </a>
+      <form method="post" action="/deconnexion"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" title="Se déconnecter">Déconnexion</button></form>
+    {{else}}
+      <a class="btn discord" href="/connexion">Connexion</a>
+    {{end}}
+  </div>
+</header>
+<main>
+{{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
+{{template "content" .}}
+</main>
+<footer class="foot">
+  <p>Inksplash2 · serveur communautaire non officiel, sans lien avec Nintendo.</p>
+</footer>
+</body>
+</html>

@@ -100,9 +100,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)
-	mux.HandleFunc("GET /{$}", func(rw http.ResponseWriter, r *http.Request) {
-		page(rw, "Inksplash2", "<p>Serveur en ligne Inksplash2. Connecte-toi depuis le lanceur du jeu.</p>")
-	})
+	w.siteRoutes(mux)                  // (site.go: the website)
 }
 
 func randCode(n int) string {
@@ -200,6 +198,10 @@ func (w *Web) discordStart(rw http.ResponseWriter, r *http.Request) {
 
 func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	st := r.URL.Query().Get("state")
+	if strings.HasPrefix(st, "w.") { // (a website sign-in, site.go)
+		w.webCallback(rw, r, st)
+		return
+	}
 	code, _, _ := strings.Cut(st, ".")
 	if !hmac.Equal([]byte(st), []byte(w.state(code))) {
 		page(rw, "Erreur", "<p>Requête invalide.</p>")

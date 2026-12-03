@@ -1,0 +1,45 @@
+{{define "content"}}{{with .Data}}
+<h1 class="tilt">Rotations</h1>
+
+{{with .Fest}}{{if eq .State "running"}}
+<a class="fest-banner" href="/festival" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
+  <span class="tag">Festival en cours</span>
+  <strong>{{(index .Teams 0).Name}} <em>contre</em> {{(index .Teams 1).Name}}</strong>
+  <span>{{.Mode}}{{with .Stage}} · stage spécial : {{.Name}}{{end}}</span>
+</a>
+{{end}}{{end}}
+
+<section class="card turf">
+  <h2 class="sticker">Guerre de territoire</h2>
+  {{range $i, $p := .Turf}}
+  <div class="period">
+    <p class="when">{{if eq $i 0}}<b>Maintenant</b>{{else}}<b>Ensuite</b>{{end}}
+      · <time datetime="{{iso $p.Start}}" data-fmt="date">{{fr $p.Start}}</time>
+      {{if not $p.End.IsZero}}→ <time datetime="{{iso $p.End}}" data-fmt="date">{{fr $p.End}}</time>{{end}}</p>
+    <div class="stages">{{range $p.Stage}}<div class="stage" style="--h:{{hue .ID}}"><span>{{.Name}}</span></div>{{end}}</div>
+  </div>
+  {{else}}<p class="muted">Rotations indisponibles.</p>{{end}}
+</section>
+
+<section class="card">
+  <h2 class="sticker purple">Match Pro et Match de Ligue</h2>
+  <p class="muted">Ces rotations ne sont pas écrites dans les fichiers du serveur : le jeu les tire lui-même. Elles seront affichées ici quand le site saura refaire ce tirage.</p>
+</section>
+
+<section class="card salmon" id="salmon">
+  <h2 class="sticker orange">Salmon Run</h2>
+  {{range $i, $p := .Coop}}
+  <div class="shift">
+    <p class="when">
+      {{if past $p.Start}}<span class="live"><i></i>Ouvert · ferme dans <time data-countdown datetime="{{iso $p.End}}">{{fr $p.End}}</time></span>
+      {{else}}<b>Dans <time data-countdown datetime="{{iso $p.Start}}">{{fr $p.Start}}</time></b>{{end}}
+      <span class="muted"><time datetime="{{iso $p.Start}}">{{fr $p.Start}}</time> → <time datetime="{{iso $p.End}}">{{fr $p.End}}</time></span>
+    </p>
+    <div class="shift-body">
+      <div class="stage wide" style="--h:{{hue $p.Stage.ID}}"><span>{{$p.Stage.Name}}</span></div>
+      <ul class="weapons">{{range $p.Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
+    </div>
+  </div>
+  {{else}}<p class="muted">Aucune session prévue.</p>{{end}}
+</section>
+{{end}}{{end}}

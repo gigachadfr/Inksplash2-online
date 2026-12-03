@@ -1,0 +1,32 @@
+{{define "content"}}{{with .Data}}
+<section class="card profile">
+  <div class="pf-head">
+    {{if .P.AvatarURL}}<img class="pf-av" src="{{.P.AvatarURL}}" alt="" width="96" height="96">{{else}}<span class="av big" style="--h:{{hue .P.PID}}">{{initials .P.Name}}</span>{{end}}
+    <div>
+      <h1 class="tilt">{{.P.Name}}</h1>
+      <p><span class="st {{.P.Status}}">{{.P.Activity}}</span>{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}} <span class="muted">· vu <time data-ago datetime="{{iso .P.LastSeen}}">{{fr .P.LastSeen}}</time></span>{{end}}</p>
+    </div>
+  </div>
+  <dl class="facts">
+    <div><dt>Amis</dt><dd>{{.Friends}}</dd></div>
+    <div><dt>Inscrit le</dt><dd>{{day .P.Created}}</dd></div>
+    {{if .IsMe}}<div><dt>Code ami</dt><dd><code>{{.P.FriendCode}}</code></dd></div>{{end}}
+    <div><dt>Posts</dt><dd>{{len .Posts}}</dd></div>
+  </dl>
+  {{if not .IsMe}}
+    {{if .IsFriend}}<p class="muted">🤝 Vous êtes amis.</p>
+    {{else if .Pending}}<p class="muted">Demande d'ami en attente. <a href="/amis">Voir</a></p>
+    {{else}}
+    <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">Demander en ami</button></form>
+    {{end}}
+  {{end}}
+  <p class="note">Statistiques de matchs et de Salmon Run : bientôt.</p>
+</section>
+
+{{if .Posts}}
+<section class="card">
+  <h2 class="sticker pink">Posts</h2>
+  <div class="posts">{{range .Posts}}{{template "post" .}}{{end}}</div>
+</section>
+{{end}}
+{{end}}{{end}}

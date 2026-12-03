@@ -1,0 +1,16 @@
+{{define "person"}}
+<li class="person">
+  <a href="/profil/{{.PID}}">
+    {{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" width="44" height="44" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}
+    <span class="pn">{{.Name}}</span>
+  </a>
+  <span class="st {{.Status}}">{{.Activity}}</span>
+</li>
+{{end}}
+
+{{define "post"}}
+<figure class="post">
+  <div class="paper"><img src="/post/{{.ID}}.png" alt="Dessin de {{.Author}}" width="320" height="120" loading="lazy"></div>
+  <figcaption><a href="/profil/{{.Owner}}">{{.Author}}</a> <time data-ago datetime="{{iso .Created}}">{{fr .Created}}</time></figcaption>
+</figure>
+{{end}}
