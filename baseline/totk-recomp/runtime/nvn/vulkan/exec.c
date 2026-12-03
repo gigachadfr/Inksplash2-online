@@ -8760,6 +8760,14 @@ static void backend_execute_now(uint64_t handle) {
     exec_list(handle, 0);
     vk_writeback_flush();
     in_execute = false;
+    // The submit stays under the exec lock (2026-12-03): it was made after the unlock, so vk_submit_extra (command buffer
+    // end + submit, ring retire, vk_collect_dead) ran on the Presentation Thread while the game's loader threads finalized
+    // textures under the lock (destroy_image -> the destroy list, the view cache): "[vk] destroy list used by two threads
+    // at once: WorkerMgr waits for Presentation Th" in the logs, and the NVIDIA crashes at 0x1c7 / 0x1c8 in the driver.
+    static int sync_submit = -1;
+    if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
+    if (sync_submit) renderer_flush();
+    else renderer_submit();
     backend_exec_unlock();
     if (prof && op_t0) { op_ns[op_last] += prof_now() - op_t0; op_t0 = 0; }
     PROF_ADD(prof_exec);
@@ -8773,10 +8781,6 @@ static void backend_execute_now(uint64_t handle) {
     ULONG64 cy1 = 0;
     if (prof) { QueryThreadCycleTime(GetCurrentThread(), &cy1); cum_exec_cpu += (uint64_t)((double)(cy1 - cy0) * prof_ns_per_tick); }
 #endif
-    static int sync_submit = -1;
-    if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
-    if (sync_submit) renderer_flush();
-    else renderer_submit();
 }
 
 // ---- async execute. The game's Presentation Thread called nvnQueueSubmitCommands and we translated + submitted the
