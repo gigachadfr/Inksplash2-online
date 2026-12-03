@@ -115,6 +115,7 @@ func (ds *dataStore) prepare(owner uint64, r *nex.Reader) (*dsObject, error) {
 }
 
 func (a *App) registerPosts(ds *dataStore) {
+	a.registerCompletePost(ds)
 	a.handle(protoDataStore, 24, "DataStore.PreparePostObject", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		o, err := ds.prepare(c.PID, r)
 		if err != nil {
@@ -130,6 +131,36 @@ func (a *App) registerPosts(ds *dataStore) {
 			w.U32(0) // form fields
 			w.Buffer(nil)
 		})
+		return nex.ResultSuccess
+	})
+}
+
+func (a *App) registerCompletePost(ds *dataStore) {
+	// DataStoreCompletePostParam {u64 data id, bool success}
+	a.handle(protoDataStore, 26, "DataStore.CompletePostObject", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		_, p := r.Struct()
+		id, ok := p.U64(), p.Bool()
+		if p.Err() != nil {
+			return nex.CoreInvalidArgument
+		}
+		ds.mu.Lock()
+		o := ds.objs[id]
+		if o != nil && o.Owner == c.PID {
+			if ok && o.Uploaded {
+				o.Completed = true
+				ds.save(o)
+			} else if !ok { // (the upload failed on the game's side: drop it)
+				delete(ds.objs, id)
+				os.Remove(filepath.Join(ds.dir, fmt.Sprintf("%d.json", id)))
+				os.Remove(filepath.Join(ds.dir, fmt.Sprintf("%d.bin", id)))
+			}
+		}
+		ds.mu.Unlock()
+		if o == nil || o.Owner != c.PID {
+			log.Printf("[datastore] pid %d CompletePostObject %d: no such object of this player", c.PID, id)
+			return nex.CoreInvalidArgument
+		}
+		log.Printf("[datastore] pid %d CompletePostObject %d (success %v, uploaded %v)", c.PID, id, ok, o.Uploaded)
 		return nex.ResultSuccess
 	})
 }
