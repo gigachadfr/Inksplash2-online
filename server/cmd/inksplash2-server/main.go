@@ -215,6 +215,7 @@ func cmdAccount(args []string) {
 func cmdFriendsAll(args []string) {
 	fs := flag.NewFlagSet("friends-all", flag.ExitOnError)
 	data := fs.String("data", "data", "data directory")
+	onlyDiscord := fs.Bool("only-discord", false, "only accounts signed in with Discord (not the local test accounts)")
 	fs.Parse(args)
 	store, err := OpenStore(*data)
 	if err != nil {
@@ -226,6 +227,9 @@ func cmdFriendsAll(args []string) {
 	}
 	var pids []uint64
 	for _, a := range store.All() {
+		if *onlyDiscord && !strings.HasPrefix(a.DiscordID, "discord:") {
+			continue
+		}
 		pids = append(pids, a.PID)
 	}
 	n, err := g.AllFriends(pids)
