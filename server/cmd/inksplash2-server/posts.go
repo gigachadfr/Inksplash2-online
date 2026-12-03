@@ -7,6 +7,7 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -116,6 +117,7 @@ func (ds *dataStore) prepare(owner uint64, r *nex.Reader) (*dsObject, error) {
 
 func (a *App) registerPosts(ds *dataStore) {
 	a.registerCompletePost(ds)
+	a.registerCoconutPost(ds)
 	a.handle(protoDataStore, 24, "DataStore.PreparePostObject", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		o, err := ds.prepare(c.PID, r)
 		if err != nil {
@@ -131,6 +133,29 @@ func (a *App) registerPosts(ds *dataStore) {
 			w.U32(0) // form fields
 			w.Buffer(nil)
 		})
+		return nex.ResultSuccess
+	})
+}
+
+// Method 47 (Splatoon 2, after CompletePostObject): the post's details (data id, language, poster name, ...). Kept
+// raw in <id>.post until its layout is known (it is what the plaza lists of other players will need).
+func (a *App) registerCoconutPost(ds *dataStore) {
+	a.handle(protoDataStore, 47, "DataStore.CoconutRegisterPost", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		raw := r.Rest()
+		var id uint64
+		if len(raw) >= 13 {
+			id = binary.LittleEndian.Uint64(raw[5:13])
+		}
+		ds.mu.Lock()
+		o := ds.objs[id]
+		if o != nil && o.Owner == c.PID {
+			os.WriteFile(filepath.Join(ds.dir, fmt.Sprintf("%d.post", id)), raw, 0o600)
+		}
+		ds.mu.Unlock()
+		log.Printf("[datastore] pid %d CoconutRegisterPost object %d (%d bytes): %x", c.PID, id, len(raw), raw)
+		if o == nil || o.Owner != c.PID {
+			return nex.CoreInvalidArgument
+		}
 		return nex.ResultSuccess
 	})
 }

@@ -1198,7 +1198,12 @@ static void wb_note_render(NvnTexture *t, TexBackend *b) {
     // LARECOMP_VK_WB_ALWAYS=1 keeps writing such a target back each time it is rendered.
     static int always = -1;
     if (always < 0) { const char *e = getenv("LARECOMP_VK_WB_ALWAYS"); always = e && *e == '1'; }
-    if (b->wb_state == 2 && b->wb_frame != f1 && !always) { b->wb_state = 3; return; }
+    // Splatoon 2's post drawing board (Cmn::CoconutMemoTexture, 320x120): drawn on the GPU stroke after stroke and read
+    // by the CPU when the post is sent (zlib, 1 bit per pixel); with the one-time rule the post was always blank
+    // (2026-12-03). Targets of exactly that size are written back each time they are rendered (2 x 150 KB, only while
+    // the board is drawn into).
+    bool board = t->width == 320 && t->height == 120;
+    if (b->wb_state == 2 && b->wb_frame != f1 && !always && !board) { b->wb_state = 3; return; }
     if (!wb_candidate(t, b)) { b->wb_state = 3; return; }
     if (g_wb_npending == (int)(sizeof g_wb_pending / sizeof *g_wb_pending)) return;   // (full: not mid-pass; a later render queues it)
     b->wb_state = 1;
