@@ -1033,7 +1033,15 @@ NVN(nvnQueuePresentTexture) {
     if (i >= 0 && i < w->num) {
         memcpy(g_present_crop, w->crop, sizeof g_present_crop);
         if (backend_async_on()) backend_async_present(HOST(NvnTexture, w->textures[i]));
-        else backend_present(HOST(NvnTexture, w->textures[i]));
+        else {
+            // Under the exec lock like command execution: Splatoon 2 presents from its own "Presentation Thread" while the
+            // main thread executes command lists; unlocked, both recorded into / submitted the same Vulkan command buffer and
+            // the destroy list = the NVIDIA crashes at 0x1c7 / 0x1c8 in vkQueueSubmit2 / vk_collect_dead (2026-12-03: "[vk]
+            // destroy list used by two threads at once" in a tester's log, then the crash)
+            backend_exec_lock();
+            backend_present(HOST(NvnTexture, w->textures[i]));
+            backend_exec_unlock();
+        }
     }
     g_presents++;
     vi_present_pace(w->interval);

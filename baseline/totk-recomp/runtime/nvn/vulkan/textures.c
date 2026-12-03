@@ -4,6 +4,10 @@
 #include <float.h>
 #include <math.h>
 #include <pthread.h>
+#ifndef _WIN32
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -348,11 +352,28 @@ static void views_forget(TexBackend *b);
 // moves) the list = entries read twice = objects destroyed twice (suspect for the NVIDIA crashes in the driver's free,
 // 2026-12-03). Locked now; contention is logged ("[vk] ... used by two threads at once"), which proves the race.
 static pthread_mutex_t dead_mu = PTHREAD_MUTEX_INITIALIZER, view_mu = PTHREAD_MUTEX_INITIALIZER;
+static char dead_owner[48], view_owner[48];   // (the holder's thread, for the contention line)
+static void thread_label(char *out, size_t n) {
+#ifdef _WIN32
+    snprintf(out, n, "tid %lu", (unsigned long)GetCurrentThreadId());
+#else
+    extern int pthread_getname_np(pthread_t, char *, size_t);
+    char nm[32] = "?";
+    pthread_getname_np(pthread_self(), nm, sizeof nm);
+    snprintf(out, n, "%s/%ld", nm, (long)syscall(SYS_gettid));
+#endif
+}
 static void lock_logged(pthread_mutex_t *m, const char *what) {
-    if (pthread_mutex_trylock(m) == 0) return;
-    static int nlog;
-    if (nlog++ < 20) LOG("[vk] %s used by two threads at once (waiting for the other)\n", what);
-    pthread_mutex_lock(m);
+    char *owner = m == &dead_mu ? dead_owner : view_owner;
+    if (pthread_mutex_trylock(m) != 0) {
+        static int nlog;
+        char me[48], held[48];
+        snprintf(held, sizeof held, "%s", owner);
+        thread_label(me, sizeof me);
+        if (nlog++ < 20) LOG("[vk] %s used by two threads at once: %s waits for %s\n", what, me, held);
+        pthread_mutex_lock(m);
+    }
+    thread_label(owner, 48);
 }
 void vk_collect_dead(void) {
     lock_logged(&dead_mu, "destroy list");
