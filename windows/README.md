@@ -44,6 +44,9 @@ Saves and logs: `%APPDATA%\Inksplash2`.
 off for the game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them). Also turn off the NVIDIA overlay
 (Alt+Z → settings) if it still happens.
 
+**Mouse = touch screen:** hold the left button to draw (posts) or touch menus. Keyboard / mouse play is off by
+default (`set INKSPLASH_KBM=1` before `Play.bat` to bring it back).
+
 **amiibo:** when the game asks you to touch an amiibo, a file picker opens: choose an amiibo dump (`.bin`) or a
 Flipper Zero `.nfc` file. The game's amiibo data is kept in `%APPDATA%\Inksplash2\userdata\amiibo`; your file is never
 changed.

@@ -714,6 +714,7 @@ static void osd_blit(VkCommandBuffer cb, const uint32_t *px, int bw, int bh, int
     vkCmdCopyBufferToImage(cb, s.buf, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
     image_barrier(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
+float g_present_rect[4] = {0, 0, 1, 1};   // (backend_present: game picture in the window, fractions)
 static char g_fps_text[96];   // backend_present's 0.5 s fps line (window title + fps readout)
 
 // End rendering into the window image and present it. shot_path: also save the window image as PNG.
@@ -975,6 +976,11 @@ void backend_present(NvnTexture *t) {
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
         memcpy(g_shot_crop, crop, sizeof crop);
         vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        {   // where the game picture sits in the window, as fractions of it (hle_hid.cpp: mouse -> touch screen)
+            extern float g_present_rect[4];
+            g_present_rect[0] = (float)(vx / dw); g_present_rect[1] = (float)(vy / dh);
+            g_present_rect[2] = (float)(vw / dw); g_present_rect[3] = (float)(vh / dh);
+        }
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
         if (menu_at && (long)total_frames + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }

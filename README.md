@@ -26,7 +26,8 @@ You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB 
 - **Ink and painting**, **swimming as a squid**, wall climbing, shooting and weapons.
 - **Sound**, **shadows**, **lighting** (ambient light, ink tank glow).
 - **Controllers**: Xbox / generic pads, DualSense, **Pro Controller and Joy-Con with their real gyro** (motion
-  aiming), gyro aiming simulated with the right stick on pads without one, **rumble**, keyboard and mouse;
+  aiming), gyro aiming simulated with the right stick on pads without one, **rumble**; the **mouse is the touch
+  screen** (left button = finger: drawing posts, touch menus). Keyboard / mouse play is off (`INKSPLASH_KBM=1` to bring it back);
   60 fps in battle, 30 in the hub like on the Switch.
 - **amiibo**: when the game asks for one, a file picker opens: choose an amiibo dump (`.bin`) or a Flipper Zero
   `.nfc` file. The game's amiibo data is kept next to your saves (`userdata/amiibo/`); your file is never changed.

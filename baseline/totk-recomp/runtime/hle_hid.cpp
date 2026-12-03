@@ -1089,12 +1089,28 @@ static void skip_restart() {
     done = false;
 }
 #endif
+// Keyboard / mouse play (2026-12-03, user: "remove keyboard / mouse inputs, the mouse is only touch input to draw"):
+// off by default; INKSPLASH_KBM=1 brings back the keyboard mapping and the mouse aim / fire below.
+static bool kbm_on() {
+    static const bool on = [] { const char* e = getenv("INKSPLASH_KBM"); bool v = e && *e && *e != '0';
+                                printf("[hid] keyboard / mouse play %s (INKSPLASH_KBM); the mouse is the touch screen\n", v ? "on" : "off"); return v; }();
+    return on;
+}
 #ifdef _WIN32
 static void keyboard_read(HostInput* in) {
     DWORD pid = 0;
     HWND fg = GetForegroundWindow();
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;   // game window not in front
     auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    if (!kbm_on()) {   // keyboard / mouse play off (default): only the runtime's F keys; the mouse is the touch screen
+        static bool f9w = false;
+        bool f9 = down(VK_F9);
+        if (f9 && !f9w) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
+        f9w = f9;
+        g_f2_down = down(VK_F2);
+        g_f10_down = down(VK_F10);
+        return;
+    }
     static const struct { int vk; u64 b; } keys[] = {
         {VK_SPACE, BtnX}, {VK_SHIFT, BtnB}, {VK_BACK, BtnB}, {'E', BtnA}, {VK_RETURN, BtnA}, {'F', BtnY}, {'Q', BtnL},
         {'R', BtnR}, {'Z', BtnZL}, {'C', BtnZR}, {'V', BtnLS}, {'G', BtnRS}, {VK_ESCAPE, BtnPlus}, {'M', BtnMinus},
@@ -1131,6 +1147,15 @@ static void keyboard_read(HostInput* in) {
     const bool* ks = SDL_GetKeyboardState(&nk);
     if (!ks) return;
     auto down = [&](SDL_Scancode sc) { return sc != SDL_SCANCODE_UNKNOWN && (int)sc < nk && ks[sc]; };
+    if (!kbm_on()) {   // keyboard / mouse play off (default): only the runtime's F keys; the mouse is the touch screen
+        static bool f9w = false;
+        bool f9 = down(SDL_SCANCODE_F9);
+        if (f9 && !f9w) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
+        f9w = f9;
+        g_f2_down = down(SDL_SCANCODE_F2);
+        g_f10_down = down(SDL_SCANCODE_F10);
+        return;
+    }
     const SDL_Scancode U = SDL_SCANCODE_UNKNOWN;
     static const struct { SDL_Scancode a, b; u64 btn; } keys[] = {
         {SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, BtnX}, {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, BtnB}, {SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_UNKNOWN, BtnB},
@@ -2005,6 +2030,66 @@ HLE_AS(hid_ControllerSupportArg_SetDefault, "_ZN2nn3hid20ControllerSupportArg10S
 HLE_AS(hid_ShowControllerSupport, "_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE") {
     if (c->x[0]) { s32* r = (s32*)c->x[0]; r[0] = 1; r[1] = 0; }     // {player_count, selected_id}
     c->x[0] = 0;
+}
+
+// ---- touch screen = the mouse (2026-12-03: Splatoon 2's drawing board for posts, and every touch menu). Left button
+// held over the game picture = one finger at that point of the 1280x720 screen. g_present_rect: where device.c drew the
+// picture in the window (fractions), so letterboxing and window size do not matter.
+extern "C" float g_present_rect[4];
+static bool mouse_touch(float* tx, float* ty) {
+    float fx, fy;   // mouse position as fractions of the window's client area
+#ifdef _WIN32
+    DWORD pid = 0;
+    HWND fg = GetForegroundWindow();
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return false;
+    if (!(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) return false;
+    POINT p;
+    RECT rc;
+    if (!GetCursorPos(&p) || !ScreenToClient(fg, &p) || !GetClientRect(fg, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
+    fx = (float)p.x / rc.right; fy = (float)p.y / rc.bottom;
+#else
+    SDL_Window* w = SDL_GetMouseFocus();
+    if (!w) return false;
+    float x = 0, y = 0;
+    if (!(SDL_GetMouseState(&x, &y) & SDL_BUTTON_LMASK)) return false;
+    int ww = 0, wh = 0;
+    if (!SDL_GetWindowSize(w, &ww, &wh) || ww <= 0 || wh <= 0) return false;
+    fx = x / ww; fy = y / wh;
+#endif
+    const float* r = g_present_rect;
+    if (r[2] <= 0 || r[3] <= 0) return false;
+    float u = (fx - r[0]) / r[2], v = (fy - r[1]) / r[3];
+    if (u < 0 || v < 0 || u >= 1 || v >= 1) return false;   // (on a black border)
+    *tx = u * 1280.0f; *ty = v * 720.0f;
+    return true;
+}
+HLE_AS(hid_InitializeTouchScreen, "_ZN2nn3hid21InitializeTouchScreenEv") { printf("[hid] touch screen: the mouse (left button)\n"); }
+HLE_AS(hid_GetTouchScreenState1, "_ZN2nn3hid19GetTouchScreenStateILm1EEEvPNS0_16TouchScreenStateIXT_EEE") {
+    // TouchScreenState<1>: s64 sampling number, s32 count, pad, TouchState {u64 delta time, u32 attributes (1 start,
+    // 2 end), u32 finger id, u32 x, u32 y, u32 diameter x, u32 diameter y, u32 rotation, pad} = 0x38 bytes
+    static std::mutex m;
+    static s64 sample;
+    static bool was;
+    static u32 finger;
+    static float lx, ly;
+    std::lock_guard<std::mutex> l(m);
+    u8* o = (u8*)c->x[0];
+    memset(o, 0, 0x38);
+    *(s64*)o = ++sample;
+    float x, y;
+    bool now = mouse_touch(&x, &y);
+    if (now) lx = x, ly = y;
+    if (now || was) {   // (the release is reported once, at the last position, with the "end" attribute)
+        if (now && !was) finger++;
+        *(s32*)(o + 8) = 1;
+        *(u32*)(o + 0x18) = (now && !was ? 1u : 0u) | (!now ? 2u : 0u);
+        *(u32*)(o + 0x1C) = finger;
+        *(u32*)(o + 0x20) = (u32)lx;
+        *(u32*)(o + 0x24) = (u32)ly;
+        *(u32*)(o + 0x28) = 15;
+        *(u32*)(o + 0x2C) = 15;
+    }
+    was = now;
 }
 
 #include "hle_cheat_vm.inc"
