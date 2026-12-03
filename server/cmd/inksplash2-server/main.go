@@ -70,6 +70,7 @@ func main() {
 	app.registerSecure()
 	app.registerUtility()
 	app.registerMatchmaking()
+	app.resultsDir = filepath.Join(*data, "results")
 	app.registerDataStore()
 	posts := openDataStore(filepath.Join(*data, "datastore"))
 	app.registerPosts(posts)

@@ -1,7 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
 
 	"inksplash2/server/nex"
 	"inksplash2/server/prudp"
@@ -26,8 +31,31 @@ func (a *App) registerDataStore() {
 		{69, "UploadCoopResult"}, {50, "CoconutReportViolation"}, {48, "CoconutRatePost"}} {
 		m := m
 		a.handle(protoDataStore, m.id, "DataStore."+m.name, func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
-			log.Printf("[datastore] pid %d %s (%d bytes, not stored)", c.PID, m.name, r.Remaining())
+			raw := r.Rest()
+			if m.id >= 51 && a.resultsDir != "" {
+				// match and Salmon Run results, raw until their layout is decoded (results/<pid>/<time>-<method>.bin)
+				dir := filepath.Join(a.resultsDir, fmt.Sprint(c.PID))
+				os.MkdirAll(dir, 0o700)
+				name := fmt.Sprintf("%s-%d-%s.bin", time.Now().UTC().Format("20060102-150405.000"), m.id, m.name)
+				if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+					log.Printf("[datastore] pid %d %s: %v", c.PID, m.name, err)
+				}
+				pruneResults(dir, 300)
+			}
+			log.Printf("[datastore] pid %d %s (%d bytes, kept)", c.PID, m.name, len(raw))
 			return nex.ResultSuccess
 		})
+	}
+}
+
+// pruneResults keeps the newest n files of a player's results.
+func pruneResults(dir string, n int) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.bin"))
+	if len(files) <= n {
+		return
+	}
+	sort.Strings(files) // (names start with the UTC time)
+	for _, f := range files[:len(files)-n] {
+		os.Remove(f)
 	}
 }
