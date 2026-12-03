@@ -66,6 +66,8 @@ func main() {
 	app.registerUtility()
 	app.registerMatchmaking()
 	app.registerDataStore()
+	posts := openDataStore(filepath.Join(*data, "datastore"))
+	app.registerPosts(posts)
 	app.registerNATTraversal()
 
 	if *behindProxy {
@@ -91,6 +93,7 @@ func main() {
 	web := newWeb(store, *natPub, *natAltPub)
 	web.proxy = *behindProxy
 	web.app = app
+	web.posts = posts
 	if *devLogin {
 		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {
 			log.Fatal("-dev-login needs a loopback -listen address")

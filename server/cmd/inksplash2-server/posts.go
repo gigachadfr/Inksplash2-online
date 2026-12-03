@@ -1,0 +1,180 @@
+package main
+
+// DataStore objects (Splatoon 2 plaza posts, "Coconut"): the game prepares a post (DataStore method 24 here, a
+// DataStorePreparePostParam), gets back an upload URL, sends the data there over HTTPS, then completes the post.
+// Objects live in <data>/datastore: <id>.bin (the uploaded data) and <id>.json (owner, type, name, extra data, times).
+// The upload URL is on a *.nintendo.net host: the runtime sends those names to this server.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"inksplash2/server/nex"
+	"inksplash2/server/prudp"
+)
+
+const dsUploadHost = "https://inksplash2-ds.lp1.srv.nintendo.net"
+const dsMaxObject = 4 << 20
+
+type dsObject struct {
+	ID        uint64    `json:"id"`
+	Owner     uint64    `json:"owner"`
+	Name      string    `json:"name,omitempty"`
+	DataType  uint16    `json:"data_type"`
+	Size      uint32    `json:"size"`
+	Meta      []byte    `json:"meta,omitempty"`
+	Extra     []string  `json:"extra,omitempty"`
+	Period    uint16    `json:"period_days"`
+	Created   time.Time `json:"created"`
+	Token     string    `json:"token"`
+	Uploaded  bool      `json:"uploaded"`
+	Completed bool      `json:"completed"`
+}
+
+type dataStore struct {
+	mu   sync.Mutex
+	dir  string
+	next uint64
+	objs map[uint64]*dsObject
+}
+
+func openDataStore(dir string) *dataStore {
+	ds := &dataStore{dir: dir, next: 1, objs: map[uint64]*dsObject{}}
+	os.MkdirAll(dir, 0o700)
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var o dsObject
+		if json.Unmarshal(b, &o) == nil && o.ID != 0 {
+			ds.objs[o.ID] = &o
+			if o.ID >= ds.next {
+				ds.next = o.ID + 1
+			}
+		}
+	}
+	return ds
+}
+
+func (ds *dataStore) save(o *dsObject) {
+	b, _ := json.MarshalIndent(o, "", " ")
+	os.WriteFile(filepath.Join(ds.dir, fmt.Sprintf("%d.json", o.ID)), b, 0o600)
+}
+
+// prepare: DataStorePreparePostParam -> a new object and its upload URL
+func (ds *dataStore) prepare(owner uint64, r *nex.Reader) (*dsObject, error) {
+	_, p := r.Struct()
+	o := &dsObject{Owner: owner, Created: time.Now().UTC()}
+	o.Size = p.U32()
+	o.Name = p.String()
+	o.DataType = p.U16()
+	o.Meta = append([]byte(nil), p.QBuffer()...)
+	p.Struct() // permission
+	p.Struct() // delete permission
+	p.U32()    // flag
+	o.Period = p.U16()
+	p.U32()                                          // refer data id
+	p.ListString()                                   // tags
+	for n := p.U32(); n > 0 && p.Err() == nil; n-- { // rating init params
+		p.Struct()
+	}
+	p.Struct() // persistence init param
+	if p.Remaining() >= 4 {
+		o.Extra = p.ListString()
+	}
+	if err := p.Err(); err != nil {
+		return nil, err
+	}
+	if o.Size > dsMaxObject {
+		return nil, fmt.Errorf("object of %d bytes", o.Size)
+	}
+	t := make([]byte, 16)
+	rand.Read(t)
+	o.Token = hex.EncodeToString(t)
+	ds.mu.Lock()
+	o.ID = ds.next
+	ds.next++
+	ds.objs[o.ID] = o
+	ds.save(o)
+	ds.mu.Unlock()
+	return o, nil
+}
+
+func (a *App) registerPosts(ds *dataStore) {
+	a.handle(protoDataStore, 24, "DataStore.PreparePostObject", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		o, err := ds.prepare(c.PID, r)
+		if err != nil {
+			log.Printf("[datastore] pid %d PreparePostObject: %v", c.PID, err)
+			return nex.CoreInvalidArgument
+		}
+		log.Printf("[datastore] pid %d PreparePostObject -> object %d (%d bytes, type %d, %d days, extra %q)", c.PID, o.ID, o.Size,
+			o.DataType, o.Period, o.Extra)
+		w.Struct(0, func(w *nex.Writer) { // DataStoreReqPostInfo
+			w.U64(o.ID)
+			w.String(fmt.Sprintf("%s/ds/up/%d/%s", dsUploadHost, o.ID, o.Token))
+			w.U32(0) // request headers
+			w.U32(0) // form fields
+			w.Buffer(nil)
+		})
+		return nex.ResultSuccess
+	})
+}
+
+// HTTP side: PUT or POST (raw body or a multipart form with a file part) to /ds/up/<id>/<token>
+func (ds *dataStore) upload(rw http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	ds.mu.Lock()
+	o := ds.objs[id]
+	ds.mu.Unlock()
+	if o == nil || r.PathValue("token") != o.Token {
+		http.Error(rw, "no such object", http.StatusNotFound)
+		return
+	}
+	var body []byte
+	var err error
+	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "multipart/") {
+		var mr *multipart.Reader
+		if mr, err = r.MultipartReader(); err == nil {
+			for {
+				part, perr := mr.NextPart()
+				if perr != nil {
+					break
+				}
+				b, _ := io.ReadAll(io.LimitReader(part, dsMaxObject+1))
+				if part.FileName() != "" || part.FormName() == "file" {
+					body = b
+				}
+			}
+		}
+	} else {
+		body, err = io.ReadAll(io.LimitReader(r.Body, dsMaxObject+1))
+	}
+	if err != nil || len(body) > dsMaxObject {
+		http.Error(rw, "bad upload", http.StatusBadRequest)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(ds.dir, fmt.Sprintf("%d.bin", id)), body, 0o600); err != nil {
+		http.Error(rw, "storage", http.StatusInternalServerError)
+		return
+	}
+	ds.mu.Lock()
+	o.Uploaded = true
+	ds.save(o)
+	ds.mu.Unlock()
+	log.Printf("[datastore] object %d uploaded: %d bytes (%s %s, %s)", id, len(body), r.Method, r.Header.Get("Content-Type"), r.UserAgent())
+	rw.WriteHeader(http.StatusNoContent)
+}

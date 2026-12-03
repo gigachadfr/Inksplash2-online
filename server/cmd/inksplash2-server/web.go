@@ -49,7 +49,8 @@ type Web struct {
 	proxy      bool // behind an HTTPS tunnel: clients run the NAT check themselves
 	app        *App // (friends: who is online)
 	friends    friendsState
-	crashDay   string // (crash.go: reports per player and day)
+	posts      *dataStore // (posts.go: DataStore objects, the upload URL)
+	crashDay   string     // (crash.go: reports per player and day)
 	crashCount map[uint64]int
 }
 
@@ -82,6 +83,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/dev", w.devCallback)
 	mux.HandleFunc("POST /api/token", w.token)
 	mux.HandleFunc("POST /api/crash", w.crashReport)
+	mux.HandleFunc("/ds/up/{id}/{token}", func(rw http.ResponseWriter, r *http.Request) {
+		if w.posts == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.posts.upload(rw, r)
+	})
 	mux.HandleFunc("GET /api/config", w.config)
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)
