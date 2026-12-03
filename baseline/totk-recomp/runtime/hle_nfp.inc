@@ -15,6 +15,7 @@
 // States and results follow the real service (switchbrew "NFC services", nn::nfp module 115).
 
 #include <sys/stat.h>
+#include <condition_variable>
 const char* fs_user_dir();
 
 namespace nfp_hle {
@@ -186,7 +187,39 @@ std::string pick_file() {
     return n > 0 ? std::string(out) : std::string();
 }
 #else
+// The desktop's file picker (xdg-desktop-portal, through SDL) with the game window as its parent, like Discord's: the
+// compositor knows it is the game's dialog and floats it over the game, fullscreen included (user 2026-12-03, Hyprland
+// tiled the plain zenity window and left fullscreen). SDL shows it from the thread that pumps events (device.c ui_run);
+// this dialog thread waits for the answer. No portal: zenity / kdialog below.
+extern "C" SDL_Window* ui_window(void);
+struct PortalPick { std::mutex m; std::condition_variable cv; bool done = false, failed = false; std::string path; };
+static void portal_answer(void* ud, const char* const* files, int) {
+    auto* pp = (PortalPick*)ud;
+    std::lock_guard<std::mutex> lk(pp->m);
+    if (!files) { pp->failed = true; printf("[nfp] file picker (portal): %s\n", SDL_GetError()); }
+    else if (files[0]) pp->path = files[0];
+    pp->done = true;
+    pp->cv.notify_all();
+}
+static void portal_show(void* ud) {   // (main thread)
+    static const SDL_DialogFileFilter filters[] = {{"amiibo (.bin, .nfc)", "bin;nfc"}, {"Tous les fichiers", "*"}};
+    SDL_ShowOpenFileDialog(portal_answer, ud, ui_window(), filters, 2, nullptr, false);
+}
+static bool pick_file_portal(std::string& out) {
+    if (getenv("INKSPLASH_NO_PORTAL")) return false;
+    auto* pp = new PortalPick;   // (leaked if SDL never answers: the dialog thread stays parked, harmless)
+    if (!SDL_RunOnMainThread(portal_show, pp, false)) { delete pp; return false; }
+    std::unique_lock<std::mutex> lk(pp->m);
+    pp->cv.wait(lk, [&] { return pp->done; });
+    bool ok = !pp->failed;
+    out = pp->path;
+    lk.unlock();
+    delete pp;
+    return ok;
+}
 std::string pick_file() {
+    std::string picked;
+    if (pick_file_portal(picked)) return picked;
     const char* cmds[] = {
         "zenity --file-selection --title='Inksplash2 : choisis un amiibo' --file-filter='amiibo | *.bin *.nfc' "
         "--file-filter='Tous les fichiers | *' 2>/dev/null",
