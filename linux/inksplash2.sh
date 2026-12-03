@@ -63,11 +63,11 @@ if [ -n "${INKSPLASH_SERVER_IP:-}" ]; then
     export INKSPLASH_BCAT_DIR="${INKSPLASH_BCAT_DIR:-$state/online/bcat}"
 fi
 export LD_LIBRARY_PATH="$work/deps/sdl3-install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# INKSPLASH_MEMCHECK=1 (diagnostic, plus lent) : allocations vérifiées par glibc (libc_malloc_debug, check=3) et mémoire
-# libérée remplie (perturb) : une corruption du tas s'arrête au free fautif au lieu d'un crash plus tard dans le pilote
-if [ "${INKSPLASH_MEMCHECK:-0}" != 0 ] && [ -f /usr/lib/libc_malloc_debug.so.0 ]; then
-    export LD_PRELOAD="/usr/lib/libc_malloc_debug.so.0${LD_PRELOAD:+:$LD_PRELOAD}"
-    export GLIBC_TUNABLES="glibc.malloc.check=3:glibc.malloc.perturb=165${GLIBC_TUNABLES:+:$GLIBC_TUNABLES}"
+# INKSPLASH_MEMCHECK=1 (diagnostic) : la mémoire libérée est remplie (glibc perturb) : une lecture après libération
+# plante plus tôt, plus près du coupable. (glibc.malloc.check=3 / libc_malloc_debug : inutilisable, le pilote NVIDIA libère
+# dès son initialisation un pointeur que ce mode refuse)
+if [ "${INKSPLASH_MEMCHECK:-0}" != 0 ]; then
+    export GLIBC_TUNABLES="glibc.malloc.perturb=165${GLIBC_TUNABLES:+:$GLIBC_TUNABLES}"
     echo "vérification mémoire activée (INKSPLASH_MEMCHECK)"
 fi
 

@@ -344,7 +344,18 @@ static Dead *dead;
 static int ndead, cap_dead;
 static void views_forget(TexBackend *b);
 
+// The destroy list and the view cache had no lock: a defer from another thread while vk_collect_dead walks (or realloc
+// moves) the list = entries read twice = objects destroyed twice (suspect for the NVIDIA crashes in the driver's free,
+// 2026-12-03). Locked now; contention is logged ("[vk] ... used by two threads at once"), which proves the race.
+static pthread_mutex_t dead_mu = PTHREAD_MUTEX_INITIALIZER, view_mu = PTHREAD_MUTEX_INITIALIZER;
+static void lock_logged(pthread_mutex_t *m, const char *what) {
+    if (pthread_mutex_trylock(m) == 0) return;
+    static int nlog;
+    if (nlog++ < 20) LOG("[vk] %s used by two threads at once (waiting for the other)\n", what);
+    pthread_mutex_lock(m);
+}
 void vk_collect_dead(void) {
+    lock_logged(&dead_mu, "destroy list");
     uint64_t done = vk_completed_seq();
     int k = 0;
     for (int i = 0; i < ndead; i++) {
@@ -354,6 +365,7 @@ void vk_collect_dead(void) {
         else vmaDestroyImage(g_vk.vma, dead[i].img, dead[i].mem);
     }
     ndead = k;
+    pthread_mutex_unlock(&dead_mu);
 }
 
 uint64_t prof_img_n, prof_img_ns;  // (exec.c LARECOMP_VK_PROF) images created and the time spent creating them
@@ -475,6 +487,7 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
 // a segfault at address 0x1c7 / 0x1c8 inside libnvidia-glcore / nvoglv64, in vk_collect_dead right after vkQueueSubmit2,
 // every 10-30 minutes. A second request for an object already waiting is dropped and logged with both callers.
 static void defer_(Dead d, const char *why, void *who) {
+    lock_logged(&dead_mu, "destroy list");
     for (int i = 0; i < ndead; i++) {
         const Dead *o = &dead[i];
         bool same = (d.view && o->view == d.view) || (d.img && o->img == d.img) || (d.buf && o->buf == d.buf) ||
@@ -486,6 +499,7 @@ static void defer_(Dead d, const char *why, void *who) {
                 d.view ? "view" : d.buf ? "buffer" : "image", d.view ? (void *)d.view : d.buf ? (void *)d.buf : (void *)d.img,
                 (void *)d.mem, o->why, o->who, (unsigned long long)o->seq, why, who, (void *)vk_collect_dead);
         }
+        pthread_mutex_unlock(&dead_mu);
         return;
     }
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
@@ -493,6 +507,7 @@ static void defer_(Dead d, const char *why, void *who) {
     d.why = why;
     d.who = who;
     dead[ndead++] = d;
+    pthread_mutex_unlock(&dead_mu);
 }
 #define defer(d, why) defer_(d, why, __builtin_return_address(0))
 
@@ -1287,13 +1302,24 @@ static ViewEnt view_tab[VIEW_TAB];
 void vk_views_forget(TexBackend *b) { views_forget(b); }
 uint32_t vk_view_gen;  // bumped whenever a cached view may be destroyed (exec.c's per-frame texture memo)
 static void views_forget(TexBackend *b) {
+    lock_logged(&view_mu, "view cache");
     vk_view_gen++;
     for (int i = 0; i < VIEW_TAB; i++)
         if (view_tab[i].b == b) { defer(((Dead){.view = view_tab[i].view}), "views_forget"); view_tab[i].b = NULL; view_tab[i].view = VK_NULL_HANDLE; }
+    pthread_mutex_unlock(&view_mu);
 }
 
+static VkImageView image_view_(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
+                               uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect);
 VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect) {
+    lock_logged(&view_mu, "view cache");
+    VkImageView v = image_view_(b, type, fmt, lv0, nlv, ly0, nly, sw, aspect);
+    pthread_mutex_unlock(&view_mu);
+    return v;
+}
+static VkImageView image_view_(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
+                               uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect) {
     uint64_t k1 = (uint64_t)type | (uint64_t)fmt << 8 | (uint64_t)lv0 << 40 | (uint64_t)nlv << 48 | (uint64_t)aspect << 56;
     uint64_t k2 = (uint64_t)ly0 | (uint64_t)nly << 16 | (uint64_t)sw.r << 32 | (uint64_t)sw.g << 40 | (uint64_t)sw.b << 48 | (uint64_t)sw.a << 56;
     uint64_t h = ((uint64_t)(uintptr_t)b * 0x9E3779B97F4A7C15ull) ^ (k1 * 0xC2B2AE3D27D4EB4Full) ^ (k2 * 0x165667B19E3779F9ull);
