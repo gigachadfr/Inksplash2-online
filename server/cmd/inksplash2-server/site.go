@@ -32,6 +32,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,6 +42,51 @@ var siteFS embed.FS
 const sessionTTL = 30 * 24 * time.Hour
 
 var siteTemplates = map[string]*template.Template{}
+
+// stageImages: the operator's own screenshots of the stages, <data>/stage-images/<stage id>.jpg (or .png, .webp),
+// never in git; a stage without one keeps its coloured tile.
+var stageImages struct {
+	dir string
+	mu  sync.Mutex
+	has map[int64]string
+	at  time.Time
+}
+
+func stageImageFile(id int64) string {
+	stageImages.mu.Lock()
+	defer stageImages.mu.Unlock()
+	if stageImages.dir == "" {
+		return ""
+	}
+	if time.Since(stageImages.at) > time.Minute {
+		stageImages.at, stageImages.has = time.Now(), map[int64]string{}
+		files, _ := os.ReadDir(stageImages.dir)
+		for _, f := range files {
+			ext := filepath.Ext(f.Name())
+			if ext != ".jpg" && ext != ".png" && ext != ".webp" {
+				continue
+			}
+			if n, err := strconv.ParseInt(strings.TrimSuffix(f.Name(), ext), 10, 64); err == nil {
+				stageImages.has[n] = f.Name()
+			}
+		}
+	}
+	return stageImages.has[id]
+}
+
+func (w *Web) stageImage(rw http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(strings.TrimSuffix(r.PathValue("file"), filepath.Ext(r.PathValue("file"))), 10, 64)
+	f := ""
+	if err == nil {
+		f = stageImageFile(id)
+	}
+	if f == "" {
+		http.NotFound(rw, r)
+		return
+	}
+	rw.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(rw, r, filepath.Join(stageImages.dir, f))
+}
 
 var siteFuncs = template.FuncMap{
 	"iso": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
@@ -66,8 +112,14 @@ var siteFuncs = template.FuncMap{
 		}
 		return strings.ToUpper(string(out))
 	},
-	"past":     func(t time.Time) bool { return time.Now().After(t) },
-	"inc":      func(i int) int { return i + 1 },
+	"past": func(t time.Time) bool { return time.Now().After(t) },
+	"inc":  func(i int) int { return i + 1 },
+	"stageImg": func(id int64) string {
+		if stageImageFile(id) == "" {
+			return ""
+		}
+		return fmt.Sprintf("/stage/%d.jpg", id)
+	},
 	"statusFR": func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
 }
 
@@ -224,6 +276,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /favicon.ico", func(rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, "/static/splat.svg", http.StatusMovedPermanently)
 	})
+	mux.HandleFunc("GET /stage/{file}", w.stageImage)
 	mux.HandleFunc("GET /{$}", w.pageHome)
 	mux.HandleFunc("GET /rotations", w.pageRotations)
 	mux.HandleFunc("GET /festival", w.pageFestival)
@@ -431,6 +484,7 @@ type profileData struct {
 	IsFriend bool
 	Pending  bool
 	Posts    []postView
+	Coop     []coopView
 }
 
 func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
@@ -454,6 +508,7 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	d.Coop = w.coopResults(a.PID, 10)
 	for _, p := range w.postViews(60) {
 		if p.Owner == a.PID {
 			d.Posts = append(d.Posts, p)

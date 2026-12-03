@@ -104,6 +104,12 @@ def main():
         for w in byml_list(romfs, info):
             if w.get('Id', -1) >= 0 and w.get('Name') in msgs[msg]:
                 res[key][str(w['Id'])] = msgs[msg][w['Name']]
+    # Salmon Run: grades (masculine form, 0-5) and enemies by the ids the result uploads use
+    res['coop_grades'] = {str(i): msgs['CoopGrade'].get('Grade_Boy_%02d' % i, '') for i in range(6)}
+    enemy_ids = {0: 'SakelienSmall', 1: 'SakelienStandard', 2: 'SakelienLarge', 3: 'SakelienGolden', 6: 'SakelienBomber',
+                 9: 'SakelienCupTwins', 12: 'SakelienShield', 13: 'SakelienSnake', 14: 'SakelienTower', 15: 'Sakediver',
+                 16: 'Sakedozer', 21: 'Sakerocket'}
+    res['coop_enemies'] = {str(i): msgs['CoopEnemy'][l] for i, l in enemy_ids.items() if l in msgs['CoopEnemy']}
     json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
     print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
 

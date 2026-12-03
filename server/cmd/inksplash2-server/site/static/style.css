@@ -138,7 +138,9 @@ form.inline input { flex: 1; }
     radial-gradient(circle at 20% 30%, hsla(calc(var(--h) + 180), 80%, 60%, .3) 0 9%, transparent 10%),
     linear-gradient(135deg, hsl(var(--h), 45%, 30%), hsl(calc(var(--h) + 30), 50%, 18%));
 }
-.stage span { position: relative; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.stage.pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, rgba(0,0,0,.65)); }
+.stage span { position: relative; z-index: 1; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
 .stage.wide { min-height: 76px; margin: .4rem 0 .8rem; }
 .period + .period, .shift + .shift { border-top: 1px dashed var(--line); margin-top: 1rem; padding-top: 1rem; }
 .when { margin: 0 0 .5rem; }
@@ -209,6 +211,20 @@ form.inline input { flex: 1; }
 .paper img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .post figcaption { display: flex; justify-content: space-between; gap: .5rem; padding: .5rem .2rem 0; font-size: .92rem; color: var(--muted); }
 .post figcaption a { font-weight: 700; }
+
+/* ---- Salmon Run results */
+.coop { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }
+.coop li { background: rgba(0,0,0,.22); border-radius: 14px; padding: .7rem .9rem; }
+.coop-top { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.coop-stats { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: .35rem 0 .2rem; font-weight: 700; }
+.egg::before { content: ""; display: inline-block; width: .8em; height: 1em; border-radius: 50% 50% 45% 45% / 60% 60% 40% 40%; background: #ff8a1f; margin-right: .3rem; vertical-align: -2px; }
+.egg.gold::before { background: #ffd84d; box-shadow: 0 0 8px rgba(255, 216, 77, .6); }
+.coop em { font-style: normal; }
+.coop em.down { color: var(--red); }
+.coop em.up { color: var(--lime); }
+.small { font-size: .9rem; margin: .2rem 0; }
+.kills { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 0; }
+.kills span { background: rgba(255, 138, 31, .16); color: #ffc58a; border-radius: 999px; padding: .1rem .6rem; font-size: .85rem; font-weight: 700; }
 
 /* ---- status */
 .svc { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }

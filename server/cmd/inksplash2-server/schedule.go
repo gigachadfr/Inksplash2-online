@@ -27,6 +27,9 @@ type nameTable struct {
 	Stages     map[string]string `json:"stages"`
 	CoopStages map[string]string `json:"coop_stages"`
 	Weapons    map[string]string `json:"weapons"`
+	Specials   map[string]string `json:"specials"`
+	Grades     map[string]string `json:"coop_grades"`
+	Enemies    map[string]string `json:"coop_enemies"`
 }
 
 type Stage struct {
@@ -273,4 +276,12 @@ func (s *scheduler) BCATFiles() int {
 		}
 	}
 	return n
+}
+
+// Names: the display-name table (for results).
+func (s *scheduler) Names() nameTable {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reload()
+	return s.names
 }

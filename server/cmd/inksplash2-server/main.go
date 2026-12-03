@@ -105,6 +105,7 @@ func main() {
 		log.Fatal(err)
 	}
 	web.sched = newScheduler(web.bcatDir, *data)
+	stageImages.dir = filepath.Join(*data, "stage-images")
 	web.startInternal(*internalListen)
 	if *devLogin {
 		if h, _, _ := strings.Cut(*listen, ":"); h != "127.0.0.1" && h != "localhost" {

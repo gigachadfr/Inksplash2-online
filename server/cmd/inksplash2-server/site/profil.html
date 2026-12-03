@@ -20,7 +20,30 @@
     <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">Demander en ami</button></form>
     {{end}}
   {{end}}
-  <p class="note">Statistiques de matchs et de Salmon Run : bientôt.</p>
+  <p class="note">Matchs récents et équipement : bientôt (dès que le format des résultats de match sera décodé).</p>
+</section>
+
+<section class="card salmon">
+  <h2 class="sticker orange">Salmon Run récents</h2>
+  {{if .Coop}}
+  <ul class="coop">{{range .Coop}}
+    <li>
+      <div class="coop-top">
+        <b>{{.Stage}}</b>
+        <span class="muted"><time datetime="{{iso .PlayedAt}}">{{fr .PlayedAt}}</time></span>
+      </div>
+      <div class="coop-stats">
+        <span class="egg gold" title="Œufs d'or">{{.GoldenEggs}}</span>
+        <span class="egg" title="Œufs">{{.PowerEggs}}</span>
+        <span title="Boss éliminés">🎯 {{.BossKills}} boss</span>
+        <span>{{.Grade}} {{.GradePoints}} <em class="{{if lt .GradeChange 0}}down{{else if gt .GradeChange 0}}up{{end}}">({{if gt .GradeChange 0}}+{{end}}{{.GradeChange}})</em></span>
+        <span class="muted">{{.Score}} pts · {{.PayGrade}} %</span>
+      </div>
+      <p class="muted small">{{range $i, $w := .Weapons}}{{if $i}} · {{end}}{{$w}}{{end}}{{if .Special}} · spécial : {{.Special}}{{end}}{{if .Team}} · avec {{range $i, $t := .Team}}{{if $i}}, {{end}}{{$t}}{{end}}{{end}}</p>
+      {{if .Kills}}<p class="kills">{{range .Kills}}<span>{{.Name}} ×{{.Count}}</span>{{end}}</p>{{end}}
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="muted">Aucune session enregistrée pour l'instant (les sessions sont gardées depuis le 4 décembre).</p>{{end}}
 </section>
 
 {{if .Posts}}

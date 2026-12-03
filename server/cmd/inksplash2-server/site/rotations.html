@@ -16,7 +16,7 @@
     <p class="when">{{if eq $i 0}}<b>Maintenant</b>{{else}}<b>Ensuite</b>{{end}}
       · <time datetime="{{iso $p.Start}}" data-fmt="date">{{fr $p.Start}}</time>
       {{if not $p.End.IsZero}}→ <time datetime="{{iso $p.End}}" data-fmt="date">{{fr $p.End}}</time>{{end}}</p>
-    <div class="stages">{{range $p.Stage}}<div class="stage" style="--h:{{hue .ID}}"><span>{{.Name}}</span></div>{{end}}</div>
+    <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}">{{with stageImg .ID}}<img src="{{.}}" alt="" loading="lazy">{{end}}<span>{{.Name}}</span></div>{{end}}</div>
   </div>
   {{else}}<p class="muted">Rotations indisponibles.</p>{{end}}
 </section>
@@ -36,7 +36,7 @@
       <span class="muted"><time datetime="{{iso $p.Start}}">{{fr $p.Start}}</time> → <time datetime="{{iso $p.End}}">{{fr $p.End}}</time></span>
     </p>
     <div class="shift-body">
-      <div class="stage wide" style="--h:{{hue $p.Stage.ID}}"><span>{{$p.Stage.Name}}</span></div>
+      <div class="stage wide{{with stageImg $p.Stage.ID}} pic{{end}}" style="--h:{{hue $p.Stage.ID}}">{{with stageImg $p.Stage.ID}}<img src="{{.}}" alt="" loading="lazy">{{end}}<span>{{$p.Stage.Name}}</span></div>
       <ul class="weapons">{{range $p.Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
     </div>
   </div>

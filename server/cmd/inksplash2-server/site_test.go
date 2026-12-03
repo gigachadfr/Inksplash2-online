@@ -23,7 +23,9 @@ func TestSiteTemplates(t *testing.T) {
 		"festival":  fest,
 		"statut":    statusData{MemTotal: 8, MemUsed: 4, MemPct: 50, CheckedNow: now},
 		"amis":      friendsView{Me: me, Friends: []PlayerView{friend}, Incoming: []PlayerView{friend}, Outgoing: []PlayerView{friend}},
-		"profil":    profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}}},
+		"profil": profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
+			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
+				Kills: []coopKill{{"Dorax", 2}}}}},
 		"plaza":     []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 		"connexion": map[string]any{"next": "/amis", "dev": false},
 	}

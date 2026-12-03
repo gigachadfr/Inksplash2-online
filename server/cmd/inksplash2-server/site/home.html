@@ -28,7 +28,7 @@
     <h2 class="sticker">Guerre de territoire</h2>
     {{with .Sched.Turf}}{{with index . 0}}
       <div class="stages">
-        {{range .Stage}}<div class="stage" style="--h:{{hue .ID}}"><span>{{.Name}}</span></div>{{end}}
+        {{range .Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}">{{with stageImg .ID}}<img src="{{.}}" alt="" loading="lazy">{{end}}<span>{{.Name}}</span></div>{{end}}
       </div>
       {{if not .End.IsZero}}<p class="muted">Jusqu'au <time datetime="{{iso .End}}" data-fmt="date">{{fr .End}}</time></p>{{end}}
     {{end}}{{else}}<p class="muted">Rotations indisponibles.</p>{{end}}
@@ -41,7 +41,7 @@
     {{with .Sched.Coop}}{{with index . 0}}
       {{if past .Start}}<p class="live"><i></i>Ouvert · ferme dans <time data-countdown datetime="{{iso .End}}">{{fr .End}}</time></p>
       {{else}}<p class="soon">Ouvre dans <time data-countdown datetime="{{iso .Start}}">{{fr .Start}}</time></p>{{end}}
-      <div class="stage wide" style="--h:{{hue .Stage.ID}}"><span>{{.Stage.Name}}</span></div>
+      <div class="stage wide{{with stageImg .Stage.ID}} pic{{end}}" style="--h:{{hue .Stage.ID}}">{{with stageImg .Stage.ID}}<img src="{{.}}" alt="" loading="lazy">{{end}}<span>{{.Stage.Name}}</span></div>
       <ul class="weapons">{{range .Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
     {{end}}{{else}}<p class="muted">Aucune session prévue.</p>{{end}}
     <a class="more" href="/rotations#salmon">Prochaines sessions →</a>
