@@ -285,7 +285,9 @@ HLE_AS(nfp_GetModelInfo, "_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12Devic
     if (!g_mounted) { c->x[0] = kWrongDeviceState; return; }
     u8* o = (u8*)c->x[0];
     memset(o, 0, 0x40);
-    *(u16*)(o + 0) = (u16)(g_tag.model[0] << 8 | g_tag.model[1]);   // character id
+    // character id: the tag's two bytes as they are (little-endian read: Inkling 08 00 -> 0x0008). Read big-endian
+    // (0x0800) Splatoon 2 said "not an amiibo compatible with Splatoon 2" (2026-12-03). Model number: big-endian.
+    *(u16*)(o + 0) = (u16)(g_tag.model[0] | g_tag.model[1] << 8);
     o[2] = g_tag.model[2];                                            // variant
     o[3] = g_tag.model[3];                                            // type (figure, card, yarn)
     *(u16*)(o + 4) = (u16)(g_tag.model[4] << 8 | g_tag.model[5]);   // model number

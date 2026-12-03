@@ -45,7 +45,7 @@ off for the game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them). Al
 (Alt+Z → settings) if it still happens.
 
 **amiibo:** when the game asks you to touch an amiibo, a file picker opens: choose an amiibo dump (`.bin`) or a
-Flipper Zero `.nfc` file. The game's amiibo data is kept in `windows\Splatoon2\userdata\amiibo`; your file is never
+Flipper Zero `.nfc` file. The game's amiibo data is kept in `%APPDATA%\Inksplash2\userdata\amiibo`; your file is never
 changed.
 
 **Salmon Run below level 4 (tests):** in a command prompt, `set INKSPLASH_TEST_LEVEL=4` then run `Play.bat`.
