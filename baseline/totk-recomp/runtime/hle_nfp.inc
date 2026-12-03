@@ -3,7 +3,8 @@
 // When the game starts looking for an amiibo (StartDetection: the amiibo box in the lobby, Splatoon 2 2026-12-03), a
 // file dialog opens: an amiibo dump (.bin, 532/540/572 bytes, NTAG215 pages) or a Flipper Zero .nfc (text, "Page N: ..").
 // Cancelled: nothing is put on the reader (the game keeps waiting until it is backed out of); the next StartDetection
-// after a StopDetection asks again. INKSPLASH_AMIIBO=<file>: that file every time, no dialog.
+// after a StopDetection asks again (not while a cancelled search keeps restarting: the equipment menu). INKSPLASH_AMIIBO=<file>:
+// that file every time, no dialog.
 //
 // What is read from the file is only what an amiibo stores in clear: its serial number (UID) and the model (character,
 // variant, type, model number, series: pages 0x15-0x16). The game data area and the owner settings are encrypted with
@@ -46,6 +47,12 @@ bool g_have_tag, g_mounted, g_have_area, g_area_open, g_ask = true;
 Tag g_tag;
 Area g_area;
 std::atomic<int> g_dialog{0};   // 1 open
+// The equipment menu restarts detection in a loop (user 2026-12-03: "it opens the window all the time there"): once a
+// dialog is cancelled, no new one while the game restarts detection less than kQuietMs after stopping it.
+constexpr u64 kQuietMs = 5000;
+bool g_suppress;
+u64 g_last_stop_ms;
+u64 now_ms() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::string g_picked;           // (dialog thread -> poll) chosen file, "" = cancelled
 bool g_picked_ready;
 
@@ -217,7 +224,11 @@ void open_dialog() {   // (mu held)
 void poll() {   // (mu held) a chosen file goes on the reader while the game is still searching
     if (!g_picked_ready) return;
     g_picked_ready = false;
-    if (g_picked.empty()) { printf("[nfp] no amiibo chosen\n"); return; }
+    if (g_picked.empty()) {
+        g_suppress = true;
+        printf("[nfp] no amiibo chosen (no new file dialog while the game keeps searching)\n");
+        return;
+    }
     if (g_state == kSearching && load_tag(g_picked)) g_have_tag = true, g_state = kTagFound;
 }
 
@@ -252,7 +263,11 @@ HLE_AS(nfp_StartDetection, "_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE") {
         if (load_tag(e)) g_have_tag = true, g_state = kTagFound;
     } else if (g_ask) {
         g_ask = false;   // (again after the next StopDetection)
-        open_dialog();
+        if (g_suppress && now_ms() - g_last_stop_ms < kQuietMs) {
+        } else {
+            g_suppress = false;
+            open_dialog();
+        }
     }
     c->x[0] = 0;
 }
@@ -261,6 +276,7 @@ HLE_AS(nfp_StopDetection, "_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE") {
     g_state = kInit;
     g_have_tag = g_mounted = g_area_open = false;
     g_ask = true;
+    g_last_stop_ms = now_ms();
     c->x[0] = 0;
 }
 HLE_AS(nfp_Mount, "_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE") {
@@ -384,5 +400,49 @@ HLE_AS(nfp_StartGameDataEraser, "_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHa
 }
 HLE_AS(nfp_StartRestorer, "_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE") {
     if (c->x[0]) *(u64*)c->x[0] = kHandle;
+    c->x[0] = 0;
+}
+
+// ---- album (screenshots the game saves itself: the amiibo photo, 2026-12-03). The real calls go to the capture service
+// over IPC (none here: "ConnectToNamedPort(sm:)" then a null call). The picture (RGBA, 1280x720) becomes a PNG in
+// <userdata>/album/. Sharing (SaveAndShareScreenshot) only saves.
+extern "C" void vk_save_png(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h);
+static u32 album_save(const void* px, u64 size, u32 image_size) {
+    u32 w = 1280, h = 720;   // ImageSize 0 = 1280x720 (the only one)
+    if (image_size != 0 || size < (u64)w * h * 4) { printf("[album] screenshot: size %llu, image size %u: not saved\n", (unsigned long long)size, image_size); return 0; }
+    std::string dir = std::string(fs_user_dir()) + "/album";
+#ifdef _WIN32
+    CreateDirectoryA(fs_user_dir(), nullptr);
+    CreateDirectoryA(dir.c_str(), nullptr);
+#else
+    mkdir(fs_user_dir(), 0755);
+    mkdir(dir.c_str(), 0755);
+#endif
+    std::vector<u8> rgba((const u8*)px, (const u8*)px + (size_t)w * h * 4);
+    for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;   // (alpha is not meaningful in a game screenshot)
+    time_t now = time(nullptr);
+    struct tm tmv;
+#ifdef _WIN32
+    localtime_s(&tmv, &now);
+#else
+    localtime_r(&now, &tmv);
+#endif
+    char name[64];
+    strftime(name, sizeof name, "/Splatoon2_%Y%m%d_%H%M%S.png", &tmv);
+    vk_save_png((dir + name).c_str(), rgba.data(), w, h);
+    printf("[album] screenshot saved: %s%s\n", dir.c_str(), name);
+    return 0;
+}
+HLE_AS(album_Initialize, "_ZN2nn5album10InitializeEv") { c->x[0] = 0; }
+HLE_AS(album_SaveScreenshot, "_ZN2nn5album14SaveScreenshotEPKvmNS0_9ImageSizeENS0_17AlbumReportOptionE") {
+    c->x[0] = album_save((const void*)c->x[0], c->x[1], (u32)c->x[2]);
+}
+HLE_AS(album_SaveAndShareScreenshot,
+       "_ZN2nn5album22SaveAndShareScreenshotEPNS0_7ShareIdEPKvmNS0_9ImageSizeENS0_17AlbumReportOptionERKNS_7account3UidE") {
+    if (c->x[0]) memset((void*)c->x[0], 0, 0x10);   // ShareId: none
+    c->x[0] = album_save((const void*)c->x[1], c->x[2], (u32)c->x[3]);
+}
+HLE_AS(album_GetSharePostedLastUrl, "_ZN2nn5album21GetSharePostedLastUrlEPcmRKNS0_7ShareIdE") {
+    if (c->x[0] && c->x[1]) *(char*)c->x[0] = 0;
     c->x[0] = 0;
 }
