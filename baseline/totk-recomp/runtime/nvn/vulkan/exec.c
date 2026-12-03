@@ -4411,7 +4411,9 @@ static void shadow_copy_update(TexBackend *s) {
     }
     if (e->d.image && (e->d.width != s->width || e->d.height != s->height)) {
         vk_views_forget(&e->d); vk_defer_image(e->d.image, e->d.mem); e->d.image = VK_NULL_HANDLE; e->view = VK_NULL_HANDLE;
-        vmaDestroyBuffer(g_vk.vma, e->buf, e->bmem); e->buf = VK_NULL_HANDLE;
+        // (deferred like the image: copies into this buffer may already be recorded in the open submission, and a buffer
+        // destroyed before its submission = the driver reads a freed object in vkQueueSubmit2)
+        vk_defer_buffer(e->buf, e->bmem); e->buf = VK_NULL_HANDLE;
     }
     if (!e->d.image) {
         VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = df,

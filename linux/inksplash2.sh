@@ -40,6 +40,8 @@ export LARECOMP_VK_WB_ALWAYS="${LARECOMP_VK_WB_ALWAYS:-0}"
 # sans limite le jeu remplit la VRAM et le pilote NVIDIA finit par se bloquer (NV_ERR_NO_MEMORY puis STATE_IN_USE)
 # (par défaut : le budget que le système donne au jeu, moins une marge ; LARECOMP_VRAM_CAP_MB=4500 pour l'ancien plafond fixe)
 [ -n "${LARECOMP_VRAM_CAP_MB:-}" ] && export LARECOMP_VRAM_CAP_MB
+# test (2026-12-03) : crashs NVIDIA dans vkQueueSubmit2 ; commandes enregistrées sans le thread vk-record (LARECOMP_VKQ=1 : avec)
+export LARECOMP_VKQ="${LARECOMP_VKQ:-0}"
 # en ligne (serveur Inksplash2) : INKSPLASH_ONLINE=https://serveur -> connexion Discord (navigateur la 1re fois), jeton,
 # horaires BCAT et réglages réseau via inksplash2-login ; INKSPLASH_ONLINE=local -> serveur de test sur ce PC
 # compte : $state/online/account.txt ; contenu BCAT (horaires) : $state/online/bcat ; INKSPLASH_RELOGIN=1 pour changer de compte
