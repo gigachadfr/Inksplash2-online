@@ -370,7 +370,24 @@ static void lock_logged(pthread_mutex_t *m, const char *what) {
         char me[48], held[48];
         snprintf(held, sizeof held, "%s", owner);
         thread_label(me, sizeof me);
-        if (nlog++ < 20) LOG("[vk] %s used by two threads at once: %s waits for %s\n", what, me, held);
+        if (nlog++ < 20) {
+            // the waiter's call stack (exe offsets: tools resolve them with the build's map / addr2line)
+            char bt[512];
+            int o = 0;
+#ifdef _WIN32
+            void *fr[14];
+            unsigned short nf = RtlCaptureStackBackTrace(1, 14, fr, NULL);
+            uintptr_t base = (uintptr_t)GetModuleHandleW(NULL);
+            for (unsigned i = 0; i < nf && o < (int)sizeof bt - 24; i++) o += snprintf(bt + o, sizeof bt - o, " exe+%llx", (unsigned long long)((uintptr_t)fr[i] - base));
+#else
+            extern int backtrace(void **, int);
+            void *fr[14];
+            int nf = backtrace(fr, 14);
+            for (int i = 1; i < nf && o < (int)sizeof bt - 24; i++) o += snprintf(bt + o, sizeof bt - o, " %p", fr[i]);
+#endif
+            bt[o] = 0;
+            LOG("[vk] %s used by two threads at once: %s waits for %s; waiter stack:%s\n", what, me, held, bt);
+        }
         pthread_mutex_lock(m);
     }
     thread_label(owner, 48);
