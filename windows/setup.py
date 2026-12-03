@@ -322,6 +322,8 @@ set "SEND=%ST%\splat2.short.log"
 if not exist "%SEND%" set "SEND=%ST%\splat2.log"
 echo.
 echo En cas de probleme, envoie ce fichier : %SEND%
+rem un crash se voit aussi dans le journal : un code de sortie 0 malgre un crash (tester 2026-12-03) fermait la fenetre
+if "%CODE%"=="0" findstr /l /c:"[crash] " "%ST%\splat2.log" "%ST%\splat2.more.log" >nul 2>&1 && set "CODE=crash"
 if "%CODE%"=="0" goto :eof
 echo.
 echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
