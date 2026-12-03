@@ -1,10 +1,12 @@
 // inksplash2-login: the client side of the Inksplash2 online login, run by the launcher before the game.
 //
 //	inksplash2-login -server https://example.org -state <online dir> [-relogin] [-insecure]
+//	inksplash2-login -server https://example.org -state <online dir> -report <file> [-report <file>...]
 //
 // First run: Discord sign-in in the browser (device flow), the long-lived credential is kept in <state>/credential.
 // Every run: a fresh game token (<state>/account.txt, read by the runtime), the BCAT content (<state>/bcat) and the
 // network settings for the runtime (<state>/online.env: INKSPLASH_SERVER_IP, INKSPLASH_NAT_IP, INKSPLASH_TLS_PIN).
+// -report: send these files (the game's log after a crash) to the server (POST /api/crash) and stop, no sign-in.
 package main
 
 import (
@@ -35,11 +37,18 @@ var (
 	state    = flag.String("state", "", "folder for the credential, the account file and the BCAT content")
 	relogin  = flag.Bool("relogin", false, "forget the saved login and sign in again")
 	insecure = flag.Bool("insecure", false, "accept a self-signed server certificate (local tests)")
+	reports  multiFlag
 	client   *http.Client
 	spkiPin  string
 )
 
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
 func main() {
+	flag.Var(&reports, "report", "send this file to the server as a crash report (repeatable), then stop")
 	flag.Parse()
 	if *server == "" || *state == "" {
 		flag.Usage()
@@ -62,9 +71,56 @@ func main() {
 	if err := os.MkdirAll(*state, 0o700); err != nil {
 		fail(err)
 	}
+	if len(reports) > 0 {
+		if err := sendReports(); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fail(err)
 	}
+}
+
+func sendReports() error {
+	cred, _ := os.ReadFile(filepath.Join(*state, "credential"))
+	if len(bytes.TrimSpace(cred)) == 0 {
+		return errors.New("pas connecté au serveur : lance le jeu une fois en ligne d'abord")
+	}
+	client.Timeout = 2 * time.Minute
+	sent := 0
+	for _, f := range reports {
+		b, err := os.ReadFile(f)
+		if err != nil || len(b) == 0 {
+			continue // (a missing file: nothing to send)
+		}
+		const max = 8 << 20 // (the server's limit: keep the end, where the crash is)
+		if len(b) > max {
+			b = append([]byte("[report] (début du journal coupé)\n"), b[len(b)-max+64:]...)
+		}
+		req, _ := http.NewRequest("POST", *server+"/api/crash", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		req.Header.Set("X-Inksplash-Credential", string(bytes.TrimSpace(cred)))
+		req.Header.Set("X-Inksplash-File", filepath.Base(f))
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Error string `json:"error"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return fmt.Errorf("%s : refusé par le serveur (%d %s)", filepath.Base(f), resp.StatusCode, out.Error)
+		}
+		fmt.Printf("[login] envoyé : %s (%d Ko)\n", filepath.Base(f), (len(b)+1023)/1024)
+		sent++
+	}
+	if sent == 0 {
+		return errors.New("aucun fichier à envoyer")
+	}
+	return nil
 }
 
 func fail(err error) {

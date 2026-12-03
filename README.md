@@ -28,6 +28,9 @@ You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB 
 - **Controllers**: Xbox / generic pads, DualSense, **Pro Controller and Joy-Con with their real gyro** (motion
   aiming), gyro aiming simulated with the right stick on pads without one, **rumble**, keyboard and mouse;
   60 fps in battle, 30 in the hub like on the Switch.
+- **amiibo**: when the game asks for one, a file picker opens: choose an amiibo dump (`.bin`) or a Flipper Zero
+  `.nfc` file. The game's amiibo data is kept next to your saves (`userdata/amiibo/`); your file is never changed.
+  New, not tested much yet.
 
 **Online** (Inksplash2 server, [`server/`](server/))
 - **Sign-in with Discord**: your Discord name becomes your in-game name.
@@ -40,11 +43,12 @@ You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB 
 
 ## 🚧 In progress / not tested yet
 
-- **Octo Expansion DLC**: crashed when it loaded its music (its data mount was missing); a fix is in, not tested yet.
+- **Octo Expansion DLC**: it loads and plays, but long sessions can crash (see the NVIDIA crash below).
 - Players behind **CGNAT** (Starlink, some 4G/5G boxes) or a symmetric NAT: a relay is still missing. They reach the
   lobby, but matches with them may fail.
-- Some **NVIDIA PCs on Windows** crash now and then while a frame is shown, inside the driver: overlays (OBS game
-  capture, NVIDIA overlay, Steam / Epic overlays) are the main suspects.
+- **NVIDIA** (Windows and Linux): the game can crash now and then inside the driver, while a frame is sent to the
+  GPU. Not understood yet. The OBS, Steam, Epic and RivaTuner overlay layers are now turned off for the game (set
+  `INKSPLASH_OVERLAYS=1` to keep them). After a crash, the launcher offers to send the crash report to the server.
 - A private room made **"with the Nintendo Switch Online app"** (lounge, app voice chat) can still fail: make the
   room without it.
 - Rankings and replays (data storage): not done yet.

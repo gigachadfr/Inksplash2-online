@@ -40,10 +40,16 @@ Saves and logs: `%APPDATA%\Inksplash2`.
 **Controllers:** Xbox pads, DualSense and the **Pro Controller** (USB or Bluetooth) work, with rumble. To aim with the
 **gyro**, turn on motion controls in the game's options; pads without a gyro tilt with the right stick instead.
 
-**If the game crashes now and then (NVIDIA):** close OBS (or its game capture) and turn off the NVIDIA overlay
-(Alt+Z → settings) before starting the game.
+**If the game crashes now and then (NVIDIA):** the overlay layers of OBS, Steam, Epic and RivaTuner are now turned
+off for the game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them). Also turn off the NVIDIA overlay
+(Alt+Z → settings) if it still happens.
+
+**amiibo:** when the game asks you to touch an amiibo, a file picker opens: choose an amiibo dump (`.bin`) or a
+Flipper Zero `.nfc` file. The game's amiibo data is kept in `windows\Splatoon2\userdata\amiibo`; your file is never
+changed.
 
 **Salmon Run below level 4 (tests):** in a command prompt, `set INKSPLASH_TEST_LEVEL=4` then run `Play.bat`.
 
-**Reporting a problem:** send `%APPDATA%\Inksplash2\splat2.short.log` (a short summary of the game's log, written
-when the game closes). Send the full `splat2.log` only if you are asked for it.
+**Reporting a problem:** after a crash, `Play.bat` asks whether to send the crash report to the server: answer `O`
+(yes) and that's it. Otherwise, send `%APPDATA%\Inksplash2\splat2.short.log` (a short summary of the game's log,
+written when the game closes). Send the full `splat2.log` only if you are asked for it.

@@ -31,8 +31,8 @@
       "sha256": "405702798a354ca4faf3ca3bf979d6b81f7b8c447b28cdd6ea522710c1248923"
     },
     "login": {
-      "release": "inksplash2-login.exe",
-      "sha256": "aac224a766dbc2794f6f37b2412127413591d0ebceef04b5be7df90cf203fc16"
+      "release": "inksplash2-login-2.exe",
+      "sha256": "eb5971d7d124cc68103cea41d7d9afbf41f03de00d559206cc8884aa681e4d62"
     }
   }
 }

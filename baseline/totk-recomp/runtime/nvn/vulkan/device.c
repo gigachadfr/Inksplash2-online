@@ -81,6 +81,31 @@ static void create_instance(void) {
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
+    // Overlay layers off by default (2026-12-03): two Windows NVIDIA crashes of a tester running OBS game capture, ShadowPlay,
+    // Steam and Epic overlays, both inside nvoglv64.dll (+f09dd4) jumping to a non-executable heap page, once in
+    // vkQueuePresentKHR, once in vkQueueSubmit2. The loader drops these implicit layers for this process only
+    // (VK_LOADER_LAYERS_DISABLE, loader 1.3.234+; DISABLE_* = their own older switches). INKSPLASH_OVERLAYS=1: keep them;
+    // a VK_LOADER_LAYERS_DISABLE already set is left as it is.
+    {
+        const char *keep = getenv("INKSPLASH_OVERLAYS");
+        if (!(keep && *keep && *keep != '0') && !getenv("VK_LOADER_LAYERS_DISABLE")) {
+            static const char *const env[][2] = {
+                {"VK_LOADER_LAYERS_DISABLE", "VK_LAYER_OBS_HOOK,*obs*,VK_LAYER_EOS_Overlay,VK_LAYER_VALVE_steam_overlay*,"
+                                             "VK_LAYER_VALVE_steam_fossilize*,VK_LAYER_RTSS,VK_LAYER_OW_*"},
+                {"DISABLE_VULKAN_OBS_CAPTURE", "1"}, {"DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1"},
+                {"DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1"}, {"DISABLE_RTSS_LAYER", "1"}};
+            for (unsigned i = 0; i < sizeof env / sizeof env[0]; i++) {
+#ifdef _WIN32
+                extern __declspec(dllimport) int __stdcall SetEnvironmentVariableA(const char *, const char *);
+                SetEnvironmentVariableA(env[i][0], env[i][1]);   // (the loader reads the process environment block)
+                _putenv_s(env[i][0], env[i][1]);
+#else
+                setenv(env[i][0], env[i][1], 1);
+#endif
+            }
+            LOG("[vk] overlay layers (OBS, Steam, Epic, RivaTuner) off for the game: INKSPLASH_OVERLAYS=1 to keep them\n");
+        }
+    }
     {   // installed layers (overlays hook Vulkan through implicit layers: Steam, OBS, RivaTuner...; VK_LOADER_LAYERS_DISABLE)
         uint32_t nl = 0;
         vkEnumerateInstanceLayerProperties(&nl, NULL);

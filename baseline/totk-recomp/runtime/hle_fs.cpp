@@ -52,6 +52,7 @@ static const char* kUserDir = kUserStr.c_str();
 static const std::string kOverlayDir = env_or("TOTK_OVERLAY", std::string(rt_posix_exe_dir()) + "/data/overlay/romfs");
 static const std::string kSkipDir = env_or("TOTK_SKIP_DIR", std::string(rt_posix_exe_dir()) + "/data/overlay/skip_opening/romfs");
 #endif
+const char* fs_user_dir() { return kUserDir; }   // (hle_nfp.inc: amiibo game data next to the saves)
 extern "C" { volatile int g_skip_opening = 0, g_title_phase = 1, g_in_opening = 0; volatile uint64_t g_in_opening_since = 0; }
 static const int skip_init = (g_skip_opening = getenv("TOTK_SKIP_OPENING") && atoi(getenv("TOTK_SKIP_OPENING")) ? 1 : 0);
 // The title-screen "Skip opening" banner / F2-Minus toggle are Tears of the Kingdom features (its opening stage, its title

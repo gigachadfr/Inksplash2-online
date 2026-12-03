@@ -2008,3 +2008,4 @@ HLE_AS(hid_ShowControllerSupport, "_ZN2nn3hid21ShowControllerSupportEPNS0_27Cont
 }
 
 #include "hle_cheat_vm.inc"
+#include "hle_nfp.inc"

@@ -97,4 +97,14 @@ for ls in "$here/Inksplash2/tools/logsum.py" "$here/tools/logsum.py" "$here/../t
         break
     fi
 done
+# rapport de crash : proposé après une erreur (terminal interactif seulement, en ligne), envoie le résumé et le log
+# (sa fin, 8 Mo au plus) au serveur
+if [ "$code" != 0 ] && [ -n "${srv:-}" ] && [ -t 0 ] && [ -s "$state/online/credential" ]; then
+    echo "le jeu s'est arrêté avec une erreur (code $code)"
+    read -r -p "Envoyer le rapport de crash au serveur Inksplash2 ? [o/N] " rep
+    case "$rep" in
+        [oOyY]*) "$login" -server "$srv" -state "$state/online" $insecure -report splat2.short.log -report splat2.log &&
+            echo "rapport envoyé, merci !" ;;
+    esac
+fi
 exit "$code"

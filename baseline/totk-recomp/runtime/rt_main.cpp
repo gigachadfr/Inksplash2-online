@@ -29,6 +29,8 @@
 #else
 #include <sys/resource.h>
 #include <ucontext.h>
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include "linux/plat_posix.h"   // signals, exe location (runtime/linux/plat_posix.cpp)
 #endif
@@ -378,6 +380,44 @@ static void on_crash_signal(int sig, siginfo_t* si, void* uc) {
             g_stage, (unsigned long long)g_stage_idx);
     fprintf(stderr, "[crash] exe+%llx (load %llx)  in HLE: %s\n", (unsigned long long)(rip - rt_posix_exe_base()),
             (unsigned long long)rt_posix_exe_base(), t_hle_cur ? t_hle_cur : "(none: generated code)");
+    {   // the module holding rip, then host return addresses on the stack (any value inside a loaded library's code),
+        // named by library: the NVIDIA crashes in vkQueueSubmit2 / vkQueuePresentKHR (2026-11-30) only gave "exe+<garbage>"
+        Dl_info di{};
+        if (rip && dladdr((void*)rip, &di) && di.dli_fname)
+            fprintf(stderr, "[crash] rip in %s+%llx (%s)\n", strrchr(di.dli_fname, '/') ? strrchr(di.dli_fname, '/') + 1 : di.dli_fname,
+                    (unsigned long long)(rip - (u64)di.dli_fbase), di.dli_sname ? di.dli_sname : "?");
+        static char maps[1 << 20];   // executable mappings (/proc/self/maps "r-xp"): which stack values are code
+        static u64 xlo[512], xhi[512];
+        int nx = 0;
+        if (int fd = open("/proc/self/maps", O_RDONLY); fd >= 0) {
+            size_t got = 0;
+            for (ssize_t r; got < sizeof maps - 1 && (r = read(fd, maps + got, sizeof maps - 1 - got)) > 0;) got += (size_t)r;
+            close(fd);
+            maps[got] = 0;
+            for (char* l = maps; *l && nx < 512;) {
+                unsigned long long lo, hi; char perm[8];
+                if (sscanf(l, "%llx-%llx %7s", &lo, &hi, perm) == 3 && perm[2] == 'x') xlo[nx] = lo, xhi[nx++] = hi;
+                char* nl = strchr(l, '\n');
+                if (!nl) break;
+                l = nl + 1;
+            }
+        }
+        u64 rsp = (u64)ctx->uc_mcontext.gregs[REG_RSP];
+        fprintf(stderr, "[crash] host stack:");
+        int shown = 0;
+        for (u64 a = rsp; a < rsp + 0x2000 && shown < 24 && rt_posix_readable(a, 8); a += 8) {
+            u64 v = *(u64*)a;
+            bool code = false;
+            for (int i = 0; i < nx && !code; i++) code = v >= xlo[i] && v < xhi[i];
+            Dl_info vi{};
+            if (!code || !dladdr((void*)v, &vi) || !vi.dli_fname) continue;
+            const char* nm = strrchr(vi.dli_fname, '/') ? strrchr(vi.dli_fname, '/') + 1 : vi.dli_fname;
+            if (vi.dli_fbase == (void*)rt_posix_exe_base() || !*nm) fprintf(stderr, " exe+%llx", (unsigned long long)(v - rt_posix_exe_base()));
+            else fprintf(stderr, " %s+%llx", nm, (unsigned long long)(v - (u64)vi.dli_fbase));
+            shown++;
+        }
+        fprintf(stderr, "\n");
+    }
     if (sig == SIGSEGV || sig == SIGBUS)   // what the faulting page is
         fprintf(stderr, "[crash] fault address %llx is %sreadable; main heap %llx+%llx\n", (unsigned long long)(u64)si->si_addr,
                 rt_posix_readable((u64)si->si_addr, 1) ? "" : "NOT ", (unsigned long long)g_rt_heap_base, (unsigned long long)kernel_heap_size());

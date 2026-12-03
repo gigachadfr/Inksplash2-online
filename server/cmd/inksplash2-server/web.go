@@ -32,22 +32,25 @@ import (
 //	GET  /api/device/CODE           -> {"status":"pending"} | {"status":"ok","credential":...}
 //	POST /api/token  {credential}   -> {"account_file":...}        short-lived game token (the runtime's account file)
 //	GET  /api/config                -> addresses the client needs (NAT check addresses)
+//	POST /api/crash (credential header, log body) -> {"saved":...}  crash report (crash.go)
 //	GET  /api/bcat                  -> {"files":{"vsdata/VSSetting_0.byaml":"<sha256>",...}}
 //	GET  /bcat/<dir>/<file>         -> file
 type Web struct {
-	store    *Store
-	baseURL  string // https://domain
-	clientID string
-	secret   string
-	natIP    string
-	natAlt   string
-	bcatDir  string
-	mu       sync.Mutex
-	devices  map[string]*device
-	devLogin bool // local tests: sign in with a typed name instead of Discord
-	proxy    bool // behind an HTTPS tunnel: clients run the NAT check themselves
-	app      *App // (friends: who is online)
-	friends  friendsState
+	store      *Store
+	baseURL    string // https://domain
+	clientID   string
+	secret     string
+	natIP      string
+	natAlt     string
+	bcatDir    string
+	mu         sync.Mutex
+	devices    map[string]*device
+	devLogin   bool // local tests: sign in with a typed name instead of Discord
+	proxy      bool // behind an HTTPS tunnel: clients run the NAT check themselves
+	app        *App // (friends: who is online)
+	friends    friendsState
+	crashDay   string // (crash.go: reports per player and day)
+	crashCount map[uint64]int
 }
 
 type device struct {
@@ -78,6 +81,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/discord/callback", w.discordCallback)
 	mux.HandleFunc("GET /auth/dev", w.devCallback)
 	mux.HandleFunc("POST /api/token", w.token)
+	mux.HandleFunc("POST /api/crash", w.crashReport)
 	mux.HandleFunc("GET /api/config", w.config)
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)

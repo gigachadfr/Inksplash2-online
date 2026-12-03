@@ -322,22 +322,34 @@ set "SEND=%ST%\splat2.short.log"
 if not exist "%SEND%" set "SEND=%ST%\splat2.log"
 echo.
 echo En cas de probleme, envoie ce fichier : %SEND%
-if not "%CODE%"=="0" (
-  echo.
-  echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
-  echo Envoie ce fichier pour le debogage : %SEND%
-  echo ^(le journal complet splat2.log seulement si on te le demande^)
-  explorer /select,"%SEND%"
+if "%CODE%"=="0" goto :eof
+echo.
+echo Le jeu s'est arrete avec une erreur ^(code %CODE%^).
+rem rapport de crash : le resume et le journal (sa fin, 8 Mo au plus) envoyes au serveur, si le joueur est d'accord
+if "%SERVER%"=="" goto :nosend
+if not exist "%ST%\online\credential" goto :nosend
+choice /c ON /n /m "Envoyer le rapport de crash au serveur Inksplash2 ? [O/N] "
+if errorlevel 2 goto :nosend
+"%~dp0inksplash2-login.exe" -server %SERVER% -state "%ST%\online" -report "%ST%\splat2.short.log" -report "%ST%\splat2.log" && (
+  echo Rapport envoye, merci !
   pause
+  goto :eof
 )
+echo L'envoi a echoue.
+:nosend
+echo Envoie ce fichier pour le debogage : %SEND%
+echo ^(le journal complet splat2.log seulement si on te le demande^)
+explorer /select,"%SEND%"
+pause
 '''
 
 
 def assemble(t, data, img, exe):
     say('[5/5] dossier du jeu')
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
-    for f in (exe, t['login'], os.path.join(ROOT, 'tools', 'logsum.py')):
+    for f in (exe, os.path.join(ROOT, 'tools', 'logsum.py')):
         shutil.copy2(f, OUT)
+    shutil.copy2(t['login'], os.path.join(OUT, 'inksplash2-login.exe'))   # (the release file name carries a version)
     for dll in os.listdir(os.path.join(t['windeps'], 'bin')):
         if dll.lower().endswith('.dll'):
             shutil.copy2(os.path.join(t['windeps'], 'bin', dll), OUT)
