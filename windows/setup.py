@@ -299,9 +299,6 @@ set TOTK_AUX=bypass
 set TOTK_SHADOW_SCALE=1
 set LARECOMP_SYNC_SHADERS=persistent
 set LARECOMP_OCCLUSION=real
-rem test (2026-12-03) : crashs NVIDIA dans vkQueueSubmit2 ; enregistrement des commandes sans le thread vk-record
-rem (LARECOMP_VKQ=1 avant Play.bat pour le remettre)
-if not defined LARECOMP_VKQ set LARECOMP_VKQ=0
 rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVER= (vide) pour jouer hors ligne
 if not defined SERVER set "SERVER=__SERVER__"
 if not "%SERVER%"=="" (

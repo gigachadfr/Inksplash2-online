@@ -339,7 +339,7 @@ void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags as
 }
 
 // Images destroyed by the guest are kept until the submissions that may use them have completed.
-typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; uint64_t seq; } Dead;
+typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; uint64_t seq; const char *why; void *who; } Dead;
 static Dead *dead;
 static int ndead, cap_dead;
 static void views_forget(TexBackend *b);
@@ -471,15 +471,34 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
     }
 }
 
-static void defer(Dead d) {
+// The same object queued twice = destroyed twice = the driver frees freed memory. NVIDIA (Linux and Windows, 2026-12-03):
+// a segfault at address 0x1c7 / 0x1c8 inside libnvidia-glcore / nvoglv64, in vk_collect_dead right after vkQueueSubmit2,
+// every 10-30 minutes. A second request for an object already waiting is dropped and logged with both callers.
+static void defer_(Dead d, const char *why, void *who) {
+    for (int i = 0; i < ndead; i++) {
+        const Dead *o = &dead[i];
+        bool same = (d.view && o->view == d.view) || (d.img && o->img == d.img) || (d.buf && o->buf == d.buf) ||
+                    (!d.view && d.mem && o->mem == d.mem);
+        if (!same) continue;
+        static int nlog;
+        if (nlog++ < 40) {
+            LOG("[vk] destroy asked twice for %s %p (mem %p): first by %s (%p) for submission %llu, again by %s (%p) now: skipped (ref vk_collect_dead %p)\n",
+                d.view ? "view" : d.buf ? "buffer" : "image", d.view ? (void *)d.view : d.buf ? (void *)d.buf : (void *)d.img,
+                (void *)d.mem, o->why, o->who, (unsigned long long)o->seq, why, who, (void *)vk_collect_dead);
+        }
+        return;
+    }
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
     d.seq = vk_pending_seq();
+    d.why = why;
+    d.who = who;
     dead[ndead++] = d;
 }
+#define defer(d, why) defer_(d, why, __builtin_return_address(0))
 
-void vk_defer_image(VkImage img, VmaAllocation mem) { defer((Dead){.img = img, .mem = mem}); }
-void vk_defer_view(VkImageView v) { defer((Dead){.view = v}); }
-void vk_defer_buffer(VkBuffer b, VmaAllocation mem) { defer((Dead){.buf = b, .mem = mem}); }
+void vk_defer_image(VkImage img, VmaAllocation mem) { defer(((Dead){.img = img, .mem = mem}), "vk_defer_image"); }
+void vk_defer_view(VkImageView v) { defer(((Dead){.view = v}), "vk_defer_view"); }
+void vk_defer_buffer(VkBuffer b, VmaAllocation mem) { defer(((Dead){.buf = b, .mem = mem}), "vk_defer_buffer"); }
 
 void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv);  // (exec.c: LARECOMP_VK_DEVLOST_TRACE)
 
@@ -488,7 +507,7 @@ static uint32_t level_h(const TexBackend *b, uint32_t lv) { uint32_t v = b->heig
 
 static void destroy_image(TexBackend *b) {
     views_forget(b);
-    if (b->image || b->mem) defer((Dead){.img = b->image, .mem = b->mem});  // (never the same allocation twice)
+    if (b->image || b->mem) defer(((Dead){.img = b->image, .mem = b->mem}), "destroy_image");  // (never the same allocation twice)
     b->image = VK_NULL_HANDLE;
     b->mem = VK_NULL_HANDLE;
     if (b->blk) { destroy_image(b->blk); free(b->blk); b->blk = NULL; }
@@ -1270,7 +1289,7 @@ uint32_t vk_view_gen;  // bumped whenever a cached view may be destroyed (exec.c
 static void views_forget(TexBackend *b) {
     vk_view_gen++;
     for (int i = 0; i < VIEW_TAB; i++)
-        if (view_tab[i].b == b) { defer((Dead){.view = view_tab[i].view}); view_tab[i].b = NULL; view_tab[i].view = VK_NULL_HANDLE; }
+        if (view_tab[i].b == b) { defer(((Dead){.view = view_tab[i].view}), "views_forget"); view_tab[i].b = NULL; view_tab[i].view = VK_NULL_HANDLE; }
 }
 
 VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
@@ -1295,7 +1314,7 @@ VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uin
         return VK_NULL_HANDLE;
     }
     ViewEnt *e = &view_tab[slot];
-    if (e->b) { defer((Dead){.view = e->view}); vk_view_gen++; }  // evict (16 probes taken)
+    if (e->b) { defer(((Dead){.view = e->view}), "view cache eviction"); vk_view_gen++; }  // evict (16 probes taken)
     *e = (ViewEnt){b, k1, k2, v};
     return v;
 }
