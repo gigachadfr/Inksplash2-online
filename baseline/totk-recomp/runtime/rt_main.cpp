@@ -1027,6 +1027,24 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 3; i++) { Sleep((DWORD)(uintptr_t)p * 1000); watchdog_dump(); }
             return 0;
         }, (LPVOID)(uintptr_t)atoi(w), 0, nullptr);
+#ifndef _WIN32
+    // kill -USR1 <pid>: dump every guest thread's position now (a freeze in a running game: the amiibo photo, 2026-12-03;
+    // attaching a debugger to the player's game is not allowed with ptrace_scope 1)
+    {
+        static std::atomic<int> dump_req{0};
+        struct sigaction sa = {};
+        sa.sa_handler = [](int) { dump_req.store(1); };
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(SIGUSR1, &sa, nullptr);
+        std::thread([] {
+            for (;;) {
+                usleep(200000);
+                if (dump_req.exchange(0)) { printf("[watchdog] dump asked (SIGUSR1)\n"); watchdog_dump(); fflush(stdout); }
+            }
+        }).detach();
+    }
+#endif
 #ifdef TOTK_PGO_GEN
     // PGO instrumented build (mkninja TOTK_PGO=gen): write the profile at TOTK_PGO_DUMP seconds (default 150), since test
     // runs end by timeout and the at-exit write never runs then
