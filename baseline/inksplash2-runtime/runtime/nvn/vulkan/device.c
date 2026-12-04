@@ -91,7 +91,7 @@ static void create_instance(void) {
         if (!(keep && *keep && *keep != '0') && !getenv("VK_LOADER_LAYERS_DISABLE")) {
             static const char *const env[][2] = {
                 {"VK_LOADER_LAYERS_DISABLE", "VK_LAYER_OBS_HOOK,*obs*,VK_LAYER_EOS_Overlay,VK_LAYER_VALVE_steam_overlay*,"
-                                             "VK_LAYER_VALVE_steam_fossilize*,VK_LAYER_RTSS,VK_LAYER_OW_*"},
+                                             "VK_LAYER_VALVE_steam_fossilize*,VK_LAYER_RTSS,VK_LAYER_OW_*,VK_LAYER_MEDAL*,*medal*"},
                 {"DISABLE_VULKAN_OBS_CAPTURE", "1"}, {"DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1"},
                 {"DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1"}, {"DISABLE_RTSS_LAYER", "1"}};
             for (unsigned i = 0; i < sizeof env / sizeof env[0]; i++) {
@@ -103,7 +103,7 @@ static void create_instance(void) {
                 setenv(env[i][0], env[i][1], 1);
 #endif
             }
-            LOG("[vk] overlay layers (OBS, Steam, Epic, RivaTuner) off for the game: INKSPLASH_OVERLAYS=1 to keep them\n");
+            LOG("[vk] overlay layers (OBS, Steam, Epic, RivaTuner, Overwolf, Medal) off for the game: INKSPLASH_OVERLAYS=1 to keep them\n");
         }
     }
     {   // installed layers (overlays hook Vulkan through implicit layers: Steam, OBS, RivaTuner...; VK_LOADER_LAYERS_DISABLE)
