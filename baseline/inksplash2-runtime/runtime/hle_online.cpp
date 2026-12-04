@@ -536,4 +536,35 @@ void raise_rank(Ctx* c) {
 void hook_f_312260(Ctx* __restrict c) { if (!f_312260_orig) return; f_312260_orig(c); raise_rank(c); }
 void hook_f_312284(Ctx* __restrict c) { if (!f_312284_orig) return; f_312284_orig(c); raise_rank(c); }
 
+// ---- matchmaking countdown (2026-12-04): versus matchmaking waits for a full session (8) forever; Salmon Run and the other
+// modes have a countdown that, at 0, raises the matching sequence's "close now" flag ([this+0xb8] bit 0x100) and the game
+// starts with the players present (it still wants at least 2 stations, all ready for 30 frames). 0x36e150 is the online
+// matching sequence's cMatching state (main 5.5.2; it moves to cMatchClosing when FUN_710036d574 holds): hooked (gen.py
+// --hook 36e150), it raises that flag after INKSPLASH_MATCH_COUNTDOWN seconds in cMatching (default 90, like the game's
+// own 5460-frame countdowns; 0 = off, the game's behaviour). Only the session's host decides, so the host's client counts.
+void f_36e150_orig(Ctx* __restrict c) __attribute__((weak));
+void hook_f_36e150(Ctx* __restrict c) {
+    if (!f_36e150_orig) return;
+    static const int secs = [] {
+        const char* e = getenv("INKSPLASH_MATCH_COUNTDOWN");
+        int v = e && *e ? atoi(e) : 90;
+        printf("[match] matchmaking countdown: %s\n", v > 0 ? (std::to_string(v) + " s, then the match starts with the players present (2 or more)").c_str() : "off (full sessions only)");
+        return v;
+    }();
+    static u64 seq = 0;
+    static std::chrono::steady_clock::time_point t0, last;
+    auto now = std::chrono::steady_clock::now();
+    u64 me = c->x[0];
+    if (me != seq || now - last > std::chrono::seconds(1)) { seq = me; t0 = now; }   // (a new stay in cMatching)
+    last = now;
+    if (secs > 0 && now - t0 >= std::chrono::seconds(secs)) {
+        u32 f = ld32(me + 0xb8);
+        if (!(f & 0x100)) {
+            st32(me + 0xb8, f | 0x100);
+            printf("[match] countdown over (%d s): the match starts with the players present\n", secs);
+        }
+    }
+    f_36e150_orig(c);
+}
+
 #include "discord_rpc.inc"

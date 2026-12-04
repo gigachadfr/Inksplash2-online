@@ -23,9 +23,9 @@ OUT = os.path.join(HERE, 'Splatoon2')
 WIN = os.name == 'nt'
 MANIFEST = json.load(open(os.path.join(HERE, 'manifest.json')))
 LOG = None
-# game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>): 312260 and 312284 return the player's level
-# (hle_online.cpp: INKSPLASH_TEST_LEVEL)
-GEN_HOOKS = '312260,312284'
+# game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>, hle_online.cpp): 312260 and 312284 return the
+# player's level (INKSPLASH_TEST_LEVEL), 36e150 is the online matching sequence's cMatching state (matchmaking countdown)
+GEN_HOOKS = '312260,312284,36e150'
 
 
 def say(*a):
@@ -324,6 +324,11 @@ if not "%SERVER%"=="" (
     set "INKSPLASH_ACCOUNT_FILE=%ST%\online\account.txt"
     set "INKSPLASH_BCAT_DIR=%ST%\online\bcat"
   ) || echo Connexion au serveur impossible : le jeu demarre hors ligne.
+)
+rem logo de l'ecran titre pendant les festivals speciaux (le jeu n'a que celui d'Halloween) : une copie de l'ecran titre
+rem par type de festival, faite depuis tes fichiers du jeu (refaite seulement si besoin) ; le jeu prend celle du festival en cours
+if exist "%PY%" if exist "%~dp0..\..\tools\patch\title_logo.py" (
+  "%PY%" -I "%~dp0..\..\tools\patch\title_logo.py" build "%~dp0data\romfs" "%ST%\titlelogo" && set "INKSPLASH_TITLELOGO_DIR=%ST%\titlelogo"
 )
 rem un journal de plus d'1 Go (ancienne version sans limite) est supprime ; les suites (.more) du lancement d'avant aussi
 for %%F in ("%ST%\splat2*.log") do if %%~zF GEQ 1000000000 del /q "%%~fF"
