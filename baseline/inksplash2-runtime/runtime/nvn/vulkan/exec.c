@@ -4267,7 +4267,7 @@ static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
         VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL));
         d->format = src->format; d->width = src->width; d->height = src->height; d->depth = 1; d->layers = 1; d->levels = nlv;
         d->samples = src->samples; d->aspect = src->aspect; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
-        vk_image_init_layout(vk_cmd(), d->image, d->aspect);
+        vk_image_init_layout(vk_upload_cmd(), d->image, d->aspect);   // (new image: not inside the current render pass, VUID-01181)
     }
     return d;
 }
@@ -4322,7 +4322,7 @@ static void pk_take(NvnTexture *t) {   // (CMD_CLEAR_COLOR, before the clear)
         VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL));
         d->format = src->format; d->width = src->width; d->height = src->height; d->depth = 1; d->layers = 1; d->levels = 1;
         d->samples = 1; d->aspect = src->aspect; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
-        vk_image_init_layout(vk_cmd(), d->image, d->aspect);
+        vk_image_init_layout(vk_upload_cmd(), d->image, d->aspect);   // (new image: not inside the current render pass, VUID-01181)
     }
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
@@ -4478,7 +4478,7 @@ static void shadow_copy_update(TexBackend *s) {
         VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &e->d.image, &e->d.mem, NULL));
         e->d.format = df; e->d.width = s->width; e->d.height = s->height; e->d.depth = 1; e->d.layers = 1; e->d.levels = 1;
         e->d.samples = 1; e->d.aspect = VK_IMAGE_ASPECT_DEPTH_BIT; e->d.base_type = VK_IMAGE_VIEW_TYPE_2D;
-        vk_image_init_layout(vk_cmd(), e->d.image, VK_IMAGE_ASPECT_DEPTH_BIT);
+        vk_image_init_layout(vk_upload_cmd(), e->d.image, VK_IMAGE_ASPECT_DEPTH_BIT);   // (new image: outside the render pass)
         VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)s->width * s->height * bpp,
                                  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
         VmaAllocationCreateInfo bai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
@@ -5959,8 +5959,13 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
                         view = feedback_view_arr[k] ? feedback_view_arr[k] : vk_dummy_view(TEXTYPE_2D_ARRAY);
                 }
             if (pk_subst_tex && tex == pk_subst_tex && st_->type == TEXTYPE_2D) view = pk_subst_view;   // (pause capture)
-            if (st_->shadow && st_->type == TEXTYPE_2D && tex->backend) {   // colour texture behind a shadow sampler: its depth copy
-                ShadowCopy *sc_ = shadow_copy_find((TexBackend *)tex->backend);
+            if (st_->shadow && st_->type == TEXTYPE_2D) {   // colour texture behind a shadow sampler: its depth copy
+                // (looked up under the image actually sampled, like shadow_copies_prepare's vk_tex: another object's
+                // rendering at the same storage when there is one - else the copy was never found and the R32F view went
+                // to the compare sampler: VUID-vkCmdDraw-None-06479, an undefined shadow test)
+                NvnTexture *aw = renderer_texture_alias_writer(tex);
+                TexBackend *kb = aw && aw->backend ? (TexBackend *)aw->backend : (TexBackend *)tex->backend;
+                ShadowCopy *sc_ = kb ? shadow_copy_find(kb) : NULL;
                 if (sc_ && sc_->view) view = sc_->view;
             }
         }
@@ -8120,7 +8125,7 @@ static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
         VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL));
         d->format = VK_FORMAT_R8G8B8A8_UNORM; d->width = w; d->height = h; d->depth = 1; d->layers = 1; d->levels = 1;
         d->samples = 1; d->aspect = VK_IMAGE_ASPECT_COLOR_BIT; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
-        vk_image_init_layout(vk_cmd(), d->image, d->aspect);
+        vk_image_init_layout(vk_upload_cmd(), d->image, d->aspect);   // (new image: not inside the current render pass, VUID-01181)
     }
     return d;
 }

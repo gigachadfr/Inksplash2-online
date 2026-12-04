@@ -331,6 +331,18 @@ static void create_device(void) {
         ext[n_ext++] = VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
     }
     LOG("[vk] attachment feedback loops: %s\n", g_vk.feedback_loop ? "declared (EXT layout + dynamic state, unified layouts)" : "off");
+    // maintenance5 (validation run 2026-12-04, VUID-vkCmdDraw-primitiveTopology-10748): the game draws point lists with vertex
+    // shaders that write no point size (NVN takes the fixed-function size); without maintenance5 that size is undefined
+    // (driver-dependent: big opaque squares), with it a point is 1 pixel. LARECOMP_NO_MAINT5=1: off.
+    VkPhysicalDeviceMaintenance5FeaturesKHR m5 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
+    bool maint5 = has_ext(ep, ne, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) && !getenv("LARECOMP_NO_MAINT5");
+    if (maint5) {
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &m5};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+        maint5 = m5.maintenance5;
+    }
+    if (maint5) ext[n_ext++] = VK_KHR_MAINTENANCE_5_EXTENSION_NAME;
+    LOG("[vk] maintenance5 (default point size 1): %s\n", maint5 ? "on" : "off");
     free(ep);
 
     // features the backend relies on (all present on current desktop drivers)
@@ -361,6 +373,8 @@ static void create_device(void) {
     VkPhysicalDeviceExtendedDynamicState3FeaturesEXT eds3f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT,
                                                               .extendedDynamicState3DepthClampEnable = VK_TRUE};
     if (vk_dyn_clamp) { eds3f.pNext = f13.pNext; f13.pNext = &eds3f; }
+    VkPhysicalDeviceMaintenance5FeaturesKHR m5f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR, .maintenance5 = VK_TRUE};
+    if (maint5) { m5f.pNext = f13.pNext; f13.pNext = &m5f; }
     // vendor binary = the driver's own GPU crash dump (NVIDIA 617: supported), saved by vk_device_fault_report
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .deviceFaultVendorBinary = have_ff.deviceFaultVendorBinary, .pNext = &f11};
