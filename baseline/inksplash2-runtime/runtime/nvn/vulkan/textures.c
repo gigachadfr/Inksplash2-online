@@ -343,7 +343,14 @@ void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags as
 }
 
 // Images destroyed by the guest are kept until the submissions that may use them have completed.
-typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; uint64_t seq; const char *why; void *who; } Dead;
+// Two stages (NVIDIA validation run, 2026-12-04: vkUpdateDescriptorSets got a destroyed VkImageView, then draws sampled a
+// null view = the driver reading freed memory, the 0x1c8 crash): views are forgotten from other threads while the
+// drawing thread works, a frame makes several submissions, and the per-frame view memo / descriptor-set reuse keep a view
+// for the whole frame - so "until the submission pending when it was dropped completes" could free it before a later
+// submission of the same frame used it. Now an object waits two presented frames, is then stamped with the submission
+// pending at that moment, and is destroyed once that one has completed (all work recorded meanwhile included).
+typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; uint64_t seq, frame; bool stamped; const char *why; void *who; } Dead;
+uint64_t renderer_present_count(void);   // (exec.c)
 static Dead *dead;
 static int ndead, cap_dead;
 static void views_forget(TexBackend *b);
@@ -392,12 +399,18 @@ static void lock_logged(pthread_mutex_t *m, const char *what) {
     }
     thread_label(owner, 48);
 }
+static bool g_dead_force;   // (vk_textures_reset: the GPU is idle, everything goes now)
 void vk_collect_dead(void) {
     lock_logged(&dead_mu, "destroy list");
-    uint64_t done = vk_completed_seq();
+    uint64_t done = vk_completed_seq(), frame = renderer_present_count();
+    if (g_dead_force) { done = ~0ull; frame = ~0ull >> 1; }
     int k = 0;
     for (int i = 0; i < ndead; i++) {
-        if (dead[i].seq > done) { dead[k++] = dead[i]; continue; }
+        if (!dead[i].stamped) {   // stage 1: two presented frames since it was dropped
+            if (frame >= dead[i].frame + 2) { dead[i].seq = g_dead_force ? 0 : vk_pending_seq(); dead[i].stamped = true; }
+            if (!g_dead_force || !dead[i].stamped) { dead[k++] = dead[i]; continue; }
+        }
+        if (dead[i].seq > done) { dead[k++] = dead[i]; continue; }   // stage 2: the work recorded meanwhile has completed
         if (dead[i].view) vkDestroyImageView(g_vk.dev, dead[i].view, NULL);
         else if (dead[i].buf) vmaDestroyBuffer(g_vk.vma, dead[i].buf, dead[i].mem);
         else vmaDestroyImage(g_vk.vma, dead[i].img, dead[i].mem);
@@ -542,6 +555,8 @@ static void defer_(Dead d, const char *why, void *who) {
     }
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
     d.seq = vk_pending_seq();
+    d.frame = renderer_present_count();
+    d.stamped = false;
     d.why = why;
     d.who = who;
     dead[ndead++] = d;
@@ -883,7 +898,9 @@ void vk_textures_reset(void) {
     int n = g_nlive;
     while (g_nlive > 0) backend_texture_destroyed(g_live[g_nlive - 1]);
     recycle_flush();
+    g_dead_force = true;
     vk_collect_dead();
+    g_dead_force = false;
     LOG("[vk] reboot: %d textures released\n", n);
 }
 
