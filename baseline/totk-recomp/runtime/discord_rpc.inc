@@ -337,9 +337,14 @@ bool read_frame(u32& op, std::string& out, int ms) {
     out.resize(hdr[1]);
     return hdr[1] == 0 || read_all(&out[0], hdr[1], 2000);
 }
-void drain() {   // (answers to SET_ACTIVITY: read and dropped, so the socket never fills)
+void drain() {   // (answers to SET_ACTIVITY: read so the socket never fills; errors logged, the first answer too)
     u32 op; std::string s;
-    while (read_frame(op, s, 0)) { if (op == 2) { printf("[rpc] Discord closed the connection: %s\n", s.c_str()); disconnect(); return; } }
+    static int answers;
+    while (read_frame(op, s, 0)) {
+        if (op == 2) { printf("[rpc] Discord closed the connection: %s\n", s.c_str()); disconnect(); return; }
+        bool err = s.find("\"evt\":\"ERROR\"") != std::string::npos;
+        if (err || answers++ < 1) printf("[rpc] Discord %s: %.600s\n", err ? "refused the activity" : "answer", s.c_str());
+    }
 }
 
 std::string esc(const std::string& s) {
