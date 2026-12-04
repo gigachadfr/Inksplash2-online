@@ -299,6 +299,20 @@ set INKSPLASH_AUX=bypass
 set INKSPLASH_SHADOW_SCALE=1
 set LARECOMP_SYNC_SHADERS=persistent
 set LARECOMP_OCCLUSION=real
+rem mise a jour : si GitHub a une version plus recente que celle installee, proposer update.bat (dans une autre fenetre :
+rem il reecrit ce fichier) ; GitHub injoignable ou INKSPLASH_NO_UPDATE_CHECK=1 : le jeu demarre directement
+set "PY=%~dp0..\cache\python\python.exe"
+if not defined INKSPLASH_NO_UPDATE_CHECK if exist "%PY%" if exist "%~dp0..\update.py" if exist "%~dp0..\update.bat" (
+  "%PY%" -I "%~dp0..\update.py" --check
+  if errorlevel 10 (
+    choice /c ON /n /m "Installer la mise a jour maintenant ? [O/N] "
+    if not errorlevel 2 (
+      echo La mise a jour s'ouvre dans une autre fenetre : relance Play.bat quand elle est terminee.
+      start "Inksplash2 - mise a jour" "%~dp0..\update.bat"
+      exit /b 0
+    )
+  )
+)
 rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVER= (vide) pour jouer hors ligne
 if not defined SERVER set "SERVER=__SERVER__"
 if not "%SERVER%"=="" (

@@ -22,12 +22,29 @@ VERSION = os.path.join(CACHE, 'version.txt')    # commit installé
 FILES = os.path.join(CACHE, 'files.txt')        # fichiers installés par la dernière mise à jour
 
 
-def get(url, accept=None):
+def get(url, accept=None, timeout=120):
     h = {'User-Agent': 'Inksplash2-update'}
     if accept:
         h['Accept'] = accept
-    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
         return r.read()
+
+
+def check():
+    """--check (Play.bat at start): exit code 10 when GitHub has a newer version than the installed one, 0 when up to
+    date or when GitHub can't be reached (the game then starts as usual). Downloads nothing."""
+    try:
+        sha = get(f'https://api.github.com/repos/{REPO}/commits/{BRANCH}', 'application/vnd.github.sha', timeout=6).decode().strip()
+    except Exception:
+        return 0
+    if len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
+        return 0
+    have = read(VERSION).strip()
+    if have == sha:
+        return 0
+    # (no version file: installed without update.bat, version unknown -> offered once; the update writes the file)
+    print(f'Nouvelle version disponible : {sha[:7]} (installee : {have[:7] if have else "inconnue"}).')
+    return 10
 
 
 def read(p):
@@ -88,6 +105,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if '--check' in sys.argv:
+        sys.exit(check())
     try:
         main()
     except Exception as e:   # (réseau, GitHub indisponible...)
