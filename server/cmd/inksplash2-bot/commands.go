@@ -162,7 +162,7 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 		switch d.Name {
 		case "rotation":
-			public(s, i, b.turfEmbed(sc))
+			public(s, i, b.turfEmbeds(sc)...)
 		case "saumon":
 			public(s, i, b.coopEmbed(sc))
 		default:
@@ -419,6 +419,28 @@ func span(a, b time.Time) string {
 	return fmt.Sprintf("<t:%d:f> → <t:%d:f>", a.Unix(), b.Unix())
 }
 
+// turfEmbeds: the rotation, with the current stages' pictures. Embeds sharing the same URL are shown by Discord as
+// one message with an image gallery (up to 4).
+func (b *bot) turfEmbeds(sc schedule) []*discordgo.MessageEmbed {
+	e := b.turfEmbed(sc)
+	out := []*discordgo.MessageEmbed{e}
+	if len(sc.Turf) == 0 {
+		return out
+	}
+	for k, st := range sc.Turf[0].Stages {
+		if st.Image == "" {
+			continue
+		}
+		img := &discordgo.MessageEmbedImage{URL: b.cfg.site + st.Image}
+		if k == 0 && e.Image == nil {
+			e.Image = img
+			continue
+		}
+		out = append(out, &discordgo.MessageEmbed{URL: e.URL, Image: img})
+	}
+	return out
+}
+
 func (b *bot) turfEmbed(sc schedule) *discordgo.MessageEmbed {
 	e := &discordgo.MessageEmbed{Title: "🗺️ Rotations", Color: 0xc6f432, URL: b.cfg.site + "/rotations"}
 	for k, p := range sc.Turf {
@@ -462,6 +484,8 @@ func (b *bot) coopEmbed(sc schedule) *discordgo.MessageEmbed {
 	}
 	if len(e.Fields) == 0 {
 		e.Description = "Aucune session prévue."
+	} else if img := sc.Coop[0].Stage.Image; img != "" {
+		e.Image = &discordgo.MessageEmbedImage{URL: b.cfg.site + img}
 	}
 	return e
 }

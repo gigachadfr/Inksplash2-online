@@ -309,6 +309,23 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 			http.Redirect(rw, r, "/", http.StatusSeeOther)
 		}
 	})
+	// the game's Discord Rich Presence (runtime discord_rpc.inc): the current Salmon Run stage and its picture
+	mux.HandleFunc("GET /api/web/now", func(rw http.ResponseWriter, r *http.Request) {
+		sc := w.sched.Get(time.Now())
+		out := map[string]any{"site": w.baseURL, "logo": w.baseURL + "/static/logo.png"}
+		if len(sc.Coop) > 0 && !sc.Coop[0].Start.After(time.Now()) {
+			st := sc.Coop[0].Stage
+			img := ""
+			if st.Image != "" {
+				img = w.baseURL + st.Image
+			}
+			out["coop_stage"], out["coop_image"] = st.Name, img
+		}
+		if sc.Fest != nil && sc.Fest.State == "running" {
+			out["fest"] = sc.Fest.Teams[0].Name + " contre " + sc.Fest.Teams[1].Name
+		}
+		writeJSON(rw, 200, out)
+	})
 	mux.HandleFunc("GET /api/web/status", func(rw http.ResponseWriter, r *http.Request) {
 		st := w.status()
 		writeJSON(rw, 200, map[string]any{"online": st.Online, "playing": st.Playing, "sessions": st.Sessions})

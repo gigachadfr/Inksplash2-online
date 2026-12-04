@@ -33,8 +33,16 @@ type nameTable struct {
 }
 
 type Stage struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image,omitempty"` // (path of the operator's screenshot, site.go: /stage/<id>.jpg)
+}
+
+func withImage(st Stage) Stage {
+	if stageImageFile(st.ID) != "" {
+		st.Image = fmt.Sprintf("/stage/%d.jpg", st.ID)
+	}
+	return st
 }
 
 type TurfPhase struct {
@@ -157,7 +165,7 @@ func (s *scheduler) reload() {
 			for _, k := range []string{"MapID0", "MapID1"} {
 				if v, ok := reg[k]; ok {
 					id := byaml.Int(v)
-					ph.Stage = append(ph.Stage, Stage{id, s.name(s.names.Stages, id, "Stage")})
+					ph.Stage = append(ph.Stage, Stage{ID: id, Name: s.name(s.names.Stages, id, "Stage")})
 				}
 			}
 			ph.Mode = s.ruleName(ph.Rule)
@@ -175,7 +183,7 @@ func (s *scheduler) reload() {
 			pm := byaml.Map(p)
 			id := byaml.Int(pm["StageID"])
 			ph := CoopPhase{Start: byaml.Time(pm["StartDateTime"]), End: byaml.Time(pm["EndDateTime"]),
-				Stage: Stage{id, s.name(s.names.CoopStages, id, "Stage")}}
+				Stage: Stage{ID: id, Name: s.name(s.names.CoopStages, id, "Stage")}}
 			for _, w := range byaml.List(pm["WeaponSets"]) {
 				wid := byaml.Int(w)
 				ph.Weapons = append(ph.Weapons, CoopWeapon{wid, s.weaponName(wid)})
@@ -197,7 +205,7 @@ func (s *scheduler) reload() {
 			f.Mode = s.ruleName(rule)
 			if v, ok := fm["SpecialStage"]; ok {
 				id := byaml.Int(v)
-				f.Stage = &Stage{id, s.name(s.names.Stages, id, "Stage")}
+				f.Stage = &Stage{ID: id, Name: s.name(s.names.Stages, id, "Stage")}
 			}
 			lang := func(v any) string {
 				m := byaml.Map(v)
@@ -251,11 +259,16 @@ func (s *scheduler) Get(now time.Time) Schedule {
 	var out Schedule
 	for _, p := range s.turf {
 		if (p.End.IsZero() || p.End.After(now)) && len(out.Turf) < 3 {
+			p.Stage = append([]Stage(nil), p.Stage...)
+			for i := range p.Stage {
+				p.Stage[i] = withImage(p.Stage[i])
+			}
 			out.Turf = append(out.Turf, p)
 		}
 	}
 	for _, p := range s.coop {
 		if p.End.After(now) && len(out.Coop) < 4 {
+			p.Stage = withImage(p.Stage)
 			out.Coop = append(out.Coop, p)
 		}
 	}

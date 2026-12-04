@@ -101,7 +101,8 @@ void fr_fill(u8* f, const FriendRec& r) {
 }
 } // namespace
 
-HLE_AS(fr_Initialize, "_ZN2nn7friends10InitializeEv") { fr_start(); }
+namespace rpc { void start(); }   // (discord_rpc.inc, at the end of this file)
+HLE_AS(fr_Initialize, "_ZN2nn7friends10InitializeEv") { fr_start(); rpc::start(); }
 HLE_AS(fr_SetAllocator, "_ZN2nn7friends12SetAllocatorEPFPvmEPFvS1_mE") { }
 HLE_AS(fr_FriendCtor, "_ZN2nn7friends6FriendC1Ev") { memset((void*)c->x[0], 0, 0x200); }
 // GetFriendList(int* count, Friend* out, const Uid&, int offset, int max, const FriendFilter& filter): filter.presenceStatus
@@ -534,3 +535,5 @@ void raise_rank(Ctx* c) {
 }
 void hook_f_312260(Ctx* __restrict c) { if (!f_312260_orig) return; f_312260_orig(c); raise_rank(c); }
 void hook_f_312284(Ctx* __restrict c) { if (!f_312284_orig) return; f_312284_orig(c); raise_rank(c); }
+
+#include "discord_rpc.inc"

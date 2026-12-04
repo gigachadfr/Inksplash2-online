@@ -100,8 +100,9 @@ type serverStatus struct {
 }
 
 type Stage struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image"` // (site path, /stage/<id>.jpg)
 }
 
 type schedule struct {

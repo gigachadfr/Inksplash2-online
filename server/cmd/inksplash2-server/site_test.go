@@ -11,10 +11,10 @@ import (
 func TestSiteTemplates(t *testing.T) {
 	now := time.Now()
 	fest := &Festival{ID: 1, Announce: now.Add(-48 * time.Hour), Start: now.Add(-time.Hour), End: now.Add(time.Hour), Result: now.Add(2 * time.Hour),
-		Teams: []FestTeam{{Name: "Chaud", Color: "#ff4400"}, {Name: "Froid", Color: "#0044ff"}}, Mode: "Guerre de festival", Stage: &Stage{9999, "Plateforme"}}
-	sched := Schedule{Turf: []TurfPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Mode: "Guerre de territoire", Stage: []Stage{{1, "A"}, {2, "B"}}}},
-		Coop: []CoopPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Stage: Stage{5000, "C"}, Weapons: []CoopWeapon{{-1, "?"}, {0, "X"}}},
-			{Start: now.Add(time.Hour), End: now.Add(3 * time.Hour), Stage: Stage{5001, "D"}}}, Fest: fest}
+		Teams: []FestTeam{{Name: "Chaud", Color: "#ff4400"}, {Name: "Froid", Color: "#0044ff"}}, Mode: "Guerre de festival", Stage: &Stage{ID: 9999, Name: "Plateforme"}}
+	sched := Schedule{Turf: []TurfPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Mode: "Guerre de territoire", Stage: []Stage{{ID: 1, Name: "A"}, {ID: 2, Name: "B"}}}},
+		Coop: []CoopPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Stage: Stage{ID: 5000, Name: "C"}, Weapons: []CoopWeapon{{-1, "?"}, {0, "X"}}},
+			{Start: now.Add(time.Hour), End: now.Add(3 * time.Hour), Stage: Stage{ID: 5001, Name: "D"}}}, Fest: fest}
 	me := PlayerView{Name: "Moi", PID: 1, Status: "online", Activity: "En ligne", FriendCode: "SW-1234-5678-9012", Created: now}
 	friend := PlayerView{Name: "Ami", PID: 2, Status: "offline", Activity: "Hors ligne", LastSeen: now.Add(-time.Hour)}
 	pages := map[string]any{
