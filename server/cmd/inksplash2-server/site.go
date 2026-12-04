@@ -123,7 +123,18 @@ var siteFuncs = template.FuncMap{
 	"statusFR": func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
 }
 
+// assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
+var assetVersion = func() string {
+	h := sha256.New()
+	for _, f := range []string{"site/static/style.css", "site/static/app.js"} {
+		b, _ := siteFS.ReadFile(f)
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:10]
+}()
+
 func init() {
+	siteFuncs["asset"] = func(p string) string { return "/static/" + p + "?v=" + assetVersion }
 	pages, _ := fs.Glob(siteFS, "site/*.html")
 	for _, p := range pages {
 		name := strings.TrimSuffix(filepath.Base(p), ".html")
