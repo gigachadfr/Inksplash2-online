@@ -1,9 +1,10 @@
 package main
 
 // Slash commands (registered on DISCORD_GUILD_ID, so they appear at once):
-//   /ami ajouter|accepter|refuser|retirer|liste|demandes|code   friend lists (the game sees only accepted friends)
-//   /enligne /rotation /saumon /festival /profil /statut        server information
-//   /annonce (BOT_ADMIN_ROLE)                                    a message in the updates channel
+//   /friend add|accept|decline|remove|list|requests|code      friend lists (the game sees only accepted friends)
+//   /online /rotation /salmon /splatfest /profile /status      server information
+//   /announce (BOT_ADMIN_ROLE)                                 a message in the updates channel
+// Texts are in English (the server's own error texts are French, for the website: mapped by code, friendError).
 // A friend request also sends the asked player a DM with Accept / Decline buttons (custom ids "fr:<op>:<asker id>").
 
 import (
@@ -18,34 +19,34 @@ import (
 
 func (b *bot) registerCommands() error {
 	member := func(desc string, required bool) *discordgo.ApplicationCommandOption {
-		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "membre", Description: desc, Required: required}
+		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionUser, Name: "member", Description: desc, Required: required}
 	}
 	sub := func(name, desc string, opts ...*discordgo.ApplicationCommandOption) *discordgo.ApplicationCommandOption {
 		return &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionSubCommand, Name: name, Description: desc, Options: opts}
 	}
 	adminPerm := int64(discordgo.PermissionManageMessages)
 	cmds := []*discordgo.ApplicationCommand{
-		{Name: "ami", Description: "Tes amis Inksplash2 (ceux que tu vois et rejoins en jeu)", Options: []*discordgo.ApplicationCommandOption{
-			sub("ajouter", "Envoyer une demande d'ami", member("Le joueur à ajouter", false),
-				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "code", Description: "Ou son code ami (SW-1234-5678-9012)"}),
-			sub("accepter", "Accepter une demande", member("Qui t'a demandé", true)),
-			sub("refuser", "Refuser une demande (ou annuler la tienne)", member("Le joueur", true)),
-			sub("retirer", "Retirer un ami", member("L'ami à retirer", true)),
-			sub("liste", "Tes amis et ce qu'ils font"),
-			sub("demandes", "Demandes reçues et envoyées"),
-			sub("code", "Ton code ami"),
+		{Name: "friend", Description: "Your Inksplash2 friends (the ones you see and join in the game)", Options: []*discordgo.ApplicationCommandOption{
+			sub("add", "Send a friend request", member("The player to add", false),
+				&discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString, Name: "code", Description: "Or their friend code (SW-1234-5678-9012)"}),
+			sub("accept", "Accept a request", member("Who asked you", true)),
+			sub("decline", "Decline a request (or cancel yours)", member("The player", true)),
+			sub("remove", "Remove a friend", member("The friend to remove", true)),
+			sub("list", "Your friends and what they are doing"),
+			sub("requests", "Requests received and sent"),
+			sub("code", "Your friend code"),
 		}},
-		{Name: "enligne", Description: "Qui joue en ce moment"},
-		{Name: "rotation", Description: "Stages de Guerre de territoire en ce moment et ensuite"},
-		{Name: "saumon", Description: "Salmon Run : stage, armes et horaires"},
-		{Name: "festival", Description: "Le Festival en cours ou annoncé"},
-		{Name: "profil", Description: "Profil d'un joueur", Options: []*discordgo.ApplicationCommandOption{member("Le joueur (toi par défaut)", false)}},
-		{Name: "statut", Description: "État du serveur Inksplash2"},
-		{Name: "annonce", Description: "Publier une annonce dans le channel d'updates (admin)", DefaultMemberPermissions: &adminPerm,
+		{Name: "online", Description: "Who is playing right now"},
+		{Name: "rotation", Description: "Turf War stages now and next"},
+		{Name: "salmon", Description: "Salmon Run: stage, weapons and times"},
+		{Name: "splatfest", Description: "The current or announced Splatfest"},
+		{Name: "profile", Description: "A player's profile", Options: []*discordgo.ApplicationCommandOption{member("The player (you by default)", false)}},
+		{Name: "status", Description: "Inksplash2 server status"},
+		{Name: "announce", Description: "Post an announcement in the updates channel (admin)", DefaultMemberPermissions: &adminPerm,
 			Options: []*discordgo.ApplicationCommandOption{
-				{Type: discordgo.ApplicationCommandOptionString, Name: "titre", Description: "Titre", Required: true},
-				{Type: discordgo.ApplicationCommandOptionString, Name: "texte", Description: "Texte (\\n pour un retour à la ligne)", Required: true},
-				{Type: discordgo.ApplicationCommandOptionBoolean, Name: "ping", Description: "Mentionner @everyone"},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "title", Description: "Title", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "text", Description: "Text (\\n for a line break)", Required: true},
+				{Type: discordgo.ApplicationCommandOptionBoolean, Name: "ping", Description: "Mention @everyone"},
 			}},
 	}
 	app := b.dg.State.User.ID
@@ -79,15 +80,15 @@ func interactionUser(i *discordgo.InteractionCreate) *discordgo.User {
 
 func (b *bot) noAccount(who string) string {
 	if who == "" {
-		return "Tu n'as pas encore de compte Inksplash2 : connecte-toi une fois depuis le lanceur du jeu (Play.bat / inksplash2.sh) ou sur " + b.cfg.site + "."
+		return "You don't have an Inksplash2 account yet: sign in once from the game launcher (Play.bat / inksplash2.sh) or on " + b.cfg.site + "."
 	}
-	return who + " n'a pas encore de compte Inksplash2 (il doit se connecter une fois depuis le lanceur du jeu)."
+	return who + " doesn't have an Inksplash2 account yet (they need to sign in once from the game launcher)."
 }
 
 func (b *bot) apiFail(s *discordgo.Session, i *discordgo.InteractionCreate, err error) {
 	var ae *apiError
 	if errors.As(err, &ae) {
-		ephemeral(s, i, "❌ "+ae.Msg)
+		ephemeral(s, i, "❌ "+friendError(ae))
 		return
 	}
 	if errors.Is(err, errNoAccount) {
@@ -95,7 +96,7 @@ func (b *bot) apiFail(s *discordgo.Session, i *discordgo.InteractionCreate, err 
 		return
 	}
 	log.Printf("[bot] api: %v", err)
-	ephemeral(s, i, "❌ Le serveur de jeu ne répond pas pour le moment.")
+	ephemeral(s, i, "❌ The game server is not answering right now.")
 }
 
 func statusIcon(st string) string {
@@ -113,9 +114,9 @@ func playerLine(p PlayerView) string {
 	if p.Discord != "" {
 		who += " (<@" + p.Discord + ">)"
 	}
-	line := statusIcon(p.Status) + " **" + who + "** · " + p.Activity
+	line := statusIcon(p.Status) + " **" + who + "** · " + activityEN(p.Status)
 	if p.Status == "offline" && !p.LastSeen.IsZero() {
-		line += fmt.Sprintf(" · vu <t:%d:R>", p.LastSeen.Unix())
+		line += fmt.Sprintf(" · seen <t:%d:R>", p.LastSeen.Unix())
 	}
 	return line
 }
@@ -136,25 +137,25 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		return
 	}
 	switch d.Name {
-	case "ami":
+	case "friend":
 		b.cmdFriend(s, i, u, d.Options[0])
-	case "enligne":
+	case "online":
 		v, err := b.api.online()
 		if err != nil {
 			b.apiFail(s, i, err)
 			return
 		}
-		e := &discordgo.MessageEmbed{Title: fmt.Sprintf("🦑 %d joueur(s) en ligne", len(v)), Color: colGreen}
+		e := &discordgo.MessageEmbed{Title: fmt.Sprintf("🦑 %d player(s) online", len(v)), Color: colGreen}
 		var lines []string
 		for _, p := range v {
 			lines = append(lines, playerLine(p))
 		}
 		if len(lines) == 0 {
-			lines = []string{"Personne pour le moment."}
+			lines = []string{"Nobody right now."}
 		}
 		e.Description = strings.Join(lines, "\n")
 		public(s, i, e)
-	case "rotation", "saumon", "festival":
+	case "rotation", "salmon", "splatfest":
 		sc, err := b.api.schedule()
 		if err != nil {
 			b.apiFail(s, i, err)
@@ -163,16 +164,16 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		switch d.Name {
 		case "rotation":
 			public(s, i, b.turfEmbeds(sc)...)
-		case "saumon":
+		case "salmon":
 			public(s, i, b.coopEmbed(sc))
 		default:
 			if e := b.festEmbed(sc); e != nil {
 				public(s, i, e)
 			} else {
-				ephemeral(s, i, "Aucun Festival en cours ou annoncé.")
+				ephemeral(s, i, "No Splatfest running or announced.")
 			}
 		}
-	case "profil":
+	case "profile":
 		target := u
 		if len(d.Options) > 0 {
 			target = d.Options[0].UserValue(s)
@@ -192,32 +193,32 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 		e := &discordgo.MessageEmbed{Title: p.Name, Color: 0xc6f432, URL: b.cfg.site + "/profil/" + fmt.Sprint(p.PID),
 			Fields: []*discordgo.MessageEmbedField{
-				{Name: "Statut", Value: statusIcon(p.Status) + " " + p.Activity, Inline: true},
-				{Name: "Amis", Value: fmt.Sprint(n), Inline: true},
-				{Name: "Code ami", Value: "`" + p.FriendCode + "`", Inline: true},
-				{Name: "Inscrit", Value: fmt.Sprintf("<t:%d:D>", p.Created.Unix()), Inline: true},
+				{Name: "Status", Value: statusIcon(p.Status) + " " + activityEN(p.Status), Inline: true},
+				{Name: "Friends", Value: fmt.Sprint(n), Inline: true},
+				{Name: "Friend code", Value: "`" + p.FriendCode + "`", Inline: true},
+				{Name: "Joined", Value: fmt.Sprintf("<t:%d:D>", p.Created.Unix()), Inline: true},
 			}}
 		if !p.LastSeen.IsZero() && p.Status == "offline" {
-			e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Vu", Value: fmt.Sprintf("<t:%d:R>", p.LastSeen.Unix()), Inline: true})
+			e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Last seen", Value: fmt.Sprintf("<t:%d:R>", p.LastSeen.Unix()), Inline: true})
 		}
 		if p.AvatarURL != "" {
 			e.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: p.AvatarURL}
 		}
 		public(s, i, e)
-	case "statut":
+	case "status":
 		ephemeral(s, i, "", b.statusEmbed())
-	case "annonce":
+	case "announce":
 		if !b.isAdmin(i) {
-			ephemeral(s, i, "Réservé aux admins.")
+			ephemeral(s, i, "Admins only.")
 			return
 		}
 		var title, text string
 		ping := false
 		for _, o := range d.Options {
 			switch o.Name {
-			case "titre":
+			case "title":
 				title = o.StringValue()
-			case "texte":
+			case "text":
 				text = strings.ReplaceAll(o.StringValue(), `\n`, "\n")
 			case "ping":
 				ping = o.BoolValue()
@@ -232,7 +233,7 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			ephemeral(s, i, "❌ "+err.Error())
 			return
 		}
-		ephemeral(s, i, "✅ Annonce publiée dans <#"+b.cfg.updatesCh+">.")
+		ephemeral(s, i, "✅ Announcement posted in <#"+b.cfg.updatesCh+">.")
 	}
 }
 
@@ -256,14 +257,14 @@ func (b *bot) cmdFriend(s *discordgo.Session, i *discordgo.InteractionCreate, u 
 	code := ""
 	for _, opt := range o.Options {
 		switch opt.Name {
-		case "membre":
+		case "member":
 			target = opt.UserValue(s)
 		case "code":
 			code = opt.StringValue()
 		}
 	}
 	switch o.Name {
-	case "liste", "demandes", "code":
+	case "list", "requests", "code":
 		v, err := b.api.friends(u.ID)
 		if err != nil {
 			b.apiFail(s, i, err)
@@ -271,15 +272,15 @@ func (b *bot) cmdFriend(s *discordgo.Session, i *discordgo.InteractionCreate, u 
 		}
 		switch o.Name {
 		case "code":
-			ephemeral(s, i, "Ton code ami : **`"+v.Me.FriendCode+"`**\nDonne-le à quelqu'un pour qu'il t'ajoute avec `/ami ajouter code:` ou sur le site.")
-		case "liste":
-			e := &discordgo.MessageEmbed{Title: fmt.Sprintf("Tes amis (%d)", len(v.Friends)), Color: colGreen}
+			ephemeral(s, i, "Your friend code: **`"+v.Me.FriendCode+"`**\nGive it to someone so they can add you with `/friend add code:` or on the website.")
+		case "list":
+			e := &discordgo.MessageEmbed{Title: fmt.Sprintf("Your friends (%d)", len(v.Friends)), Color: colGreen}
 			var lines []string
 			for _, p := range v.Friends {
 				lines = append(lines, playerLine(p))
 			}
 			if len(lines) == 0 {
-				lines = []string{"Aucun ami pour l'instant : `/ami ajouter`."}
+				lines = []string{"No friends yet: `/friend add`."}
 			}
 			e.Description = truncate(strings.Join(lines, "\n"), 4000)
 			ephemeral(s, i, "", e)
@@ -291,18 +292,18 @@ func (b *bot) cmdFriend(s *discordgo.Session, i *discordgo.InteractionCreate, u 
 			for _, p := range v.Outgoing {
 				out = append(out, fmt.Sprintf("• **%s** <t:%d:R>", mentionName(p), p.At.Unix()))
 			}
-			e := &discordgo.MessageEmbed{Title: "Demandes d'ami", Color: 0xff4fa3, Fields: []*discordgo.MessageEmbedField{
-				{Name: fmt.Sprintf("Reçues (%d)", len(in)), Value: orNone(in) + "\n`/ami accepter` ou `/ami refuser`"},
-				{Name: fmt.Sprintf("Envoyées (%d)", len(out)), Value: orNone(out)}}}
+			e := &discordgo.MessageEmbed{Title: "Friend requests", Color: 0xff4fa3, Fields: []*discordgo.MessageEmbedField{
+				{Name: fmt.Sprintf("Received (%d)", len(in)), Value: orNone(in) + "\n`/friend accept` or `/friend decline`"},
+				{Name: fmt.Sprintf("Sent (%d)", len(out)), Value: orNone(out)}}}
 			ephemeral(s, i, "", e)
 		}
 		return
 	}
-	if target == nil && (o.Name != "ajouter" || code == "") {
-		ephemeral(s, i, "Indique un membre (ou un code ami pour `/ami ajouter`).")
+	if target == nil && (o.Name != "add" || code == "") {
+		ephemeral(s, i, "Pick a member (or give a friend code for `/friend add`).")
 		return
 	}
-	op := map[string]string{"ajouter": "request", "accepter": "accept", "refuser": "decline", "retirer": "remove"}[o.Name]
+	op := map[string]string{"add": "request", "accept": "accept", "decline": "decline", "remove": "remove"}[o.Name]
 	to := ""
 	if target != nil {
 		to = target.ID
@@ -319,15 +320,15 @@ func (b *bot) cmdFriend(s *discordgo.Session, i *discordgo.InteractionCreate, u 
 	}
 	switch res {
 	case "sent":
-		ephemeral(s, i, "📨 Demande envoyée à **"+mentionName(other)+"**.")
+		ephemeral(s, i, "📨 Request sent to **"+mentionName(other)+"**.")
 		b.dmRequest(u, other)
 	case "accepted":
-		ephemeral(s, i, "🤝 Toi et **"+mentionName(other)+"** êtes maintenant amis ! Vous vous verrez en jeu.")
-		b.dmText(other.Discord, "🤝 **"+u.Username+"** et toi êtes maintenant amis sur Inksplash2.")
+		ephemeral(s, i, "🤝 You and **"+mentionName(other)+"** are now friends! You will see each other in the game.")
+		b.dmText(other.Discord, "🤝 You and **"+u.Username+"** are now friends on Inksplash2.")
 	case "declined":
-		ephemeral(s, i, "Demande supprimée.")
+		ephemeral(s, i, "Request removed.")
 	case "removed":
-		ephemeral(s, i, "**"+other.Name+"** a été retiré de tes amis.")
+		ephemeral(s, i, "**"+other.Name+"** was removed from your friends.")
 	}
 }
 
@@ -340,7 +341,7 @@ func mentionName(p PlayerView) string {
 
 func orNone(l []string) string {
 	if len(l) == 0 {
-		return "Aucune"
+		return "None"
 	}
 	return truncate(strings.Join(l, "\n"), 1000)
 }
@@ -375,10 +376,10 @@ func (b *bot) dmRequest(from *discordgo.User, to PlayerView) {
 		return
 	}
 	_, err = b.dg.ChannelMessageSendComplex(ch.ID, &discordgo.MessageSend{
-		Content: "📨 **" + from.Username + "** veut être ton ami sur Inksplash2.",
+		Content: "📨 **" + from.Username + "** wants to be your friend on Inksplash2.",
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{Label: "Accepter", Style: discordgo.SuccessButton, CustomID: "fr:accept:" + from.ID},
-			discordgo.Button{Label: "Refuser", Style: discordgo.DangerButton, CustomID: "fr:decline:" + from.ID},
+			discordgo.Button{Label: "Accept", Style: discordgo.SuccessButton, CustomID: "fr:accept:" + from.ID},
+			discordgo.Button{Label: "Decline", Style: discordgo.DangerButton, CustomID: "fr:decline:" + from.ID},
 		}}},
 	})
 	if err != nil {
@@ -396,15 +397,15 @@ func (b *bot) onButton(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	text := ""
 	switch {
 	case err != nil:
-		text = "❌ " + err.Error()
+		text = "❌ " + errText(err)
 		if errors.Is(err, errNoAccount) {
 			text = b.noAccount("")
 		}
 	case res == "accepted":
-		text = "🤝 Toi et **" + other.Name + "** êtes maintenant amis !"
-		b.dmText(other.Discord, "🤝 **"+u.Username+"** a accepté ta demande d'ami sur Inksplash2.")
+		text = "🤝 You and **" + other.Name + "** are now friends!"
+		b.dmText(other.Discord, "🤝 **"+u.Username+"** accepted your friend request on Inksplash2.")
 	default:
-		text = "Demande de **" + other.Name + "** refusée."
+		text = "Request from **" + other.Name + "** declined."
 	}
 	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseUpdateMessage,
 		Data: &discordgo.InteractionResponseData{Content: text, Components: []discordgo.MessageComponent{}}})
@@ -414,7 +415,7 @@ func (b *bot) onButton(s *discordgo.Session, i *discordgo.InteractionCreate) {
 
 func span(a, b time.Time) string {
 	if b.IsZero() {
-		return fmt.Sprintf("depuis <t:%d:d>", a.Unix())
+		return fmt.Sprintf("since <t:%d:d>", a.Unix())
 	}
 	return fmt.Sprintf("<t:%d:f> → <t:%d:f>", a.Unix(), b.Unix())
 }
@@ -444,21 +445,21 @@ func (b *bot) turfEmbeds(sc schedule) []*discordgo.MessageEmbed {
 func (b *bot) turfEmbed(sc schedule) *discordgo.MessageEmbed {
 	e := &discordgo.MessageEmbed{Title: "🗺️ Rotations", Color: 0xc6f432, URL: b.cfg.site + "/rotations"}
 	for k, p := range sc.Turf {
-		name := "Maintenant"
+		name := "Now"
 		if k > 0 {
-			name = "Ensuite"
+			name = "Next"
 		}
 		var st []string
 		for _, s := range p.Stages {
 			st = append(st, s.Name)
 		}
 		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: name + " · " + p.Mode,
-			Value: "**" + strings.Join(st, "** et **") + "**\n" + span(p.Start, p.End)})
+			Value: "**" + strings.Join(st, "** and **") + "**\n" + span(p.Start, p.End)})
 	}
 	if f := sc.Fest; f != nil && f.State == "running" {
-		e.Fields = append([]*discordgo.MessageEmbedField{{Name: "🎆 Festival en cours", Value: f.Teams[0].Name + " contre " + f.Teams[1].Name}}, e.Fields...)
+		e.Fields = append([]*discordgo.MessageEmbedField{{Name: "🎆 Splatfest running", Value: f.Teams[0].Name + " vs " + f.Teams[1].Name}}, e.Fields...)
 	}
-	e.Footer = &discordgo.MessageEmbedFooter{Text: "Matchs Pro et Ligue : tirés par le jeu, bientôt affichés ici"}
+	e.Footer = &discordgo.MessageEmbedFooter{Text: "Ranked and League stages: drawn by the game, shown here soon"}
 	return e
 }
 
@@ -469,9 +470,9 @@ func (b *bot) coopEmbed(sc schedule) *discordgo.MessageEmbed {
 		if k == 3 {
 			break
 		}
-		name := "Prochaine session"
+		name := "Next shift"
 		if !p.Start.After(now) {
-			name = fmt.Sprintf("🟢 En cours · se termine <t:%d:R>", p.End.Unix())
+			name = fmt.Sprintf("🟢 Open · closes <t:%d:R>", p.End.Unix())
 		} else {
 			name += fmt.Sprintf(" · <t:%d:R>", p.Start.Unix())
 		}
@@ -483,7 +484,7 @@ func (b *bot) coopEmbed(sc schedule) *discordgo.MessageEmbed {
 			Value: "**" + p.Stage.Name + "**\n" + strings.Join(w, " · ") + "\n" + span(p.Start, p.End)})
 	}
 	if len(e.Fields) == 0 {
-		e.Description = "Aucune session prévue."
+		e.Description = "No shift scheduled."
 	} else if img := sc.Coop[0].Stage.Image; img != "" {
 		e.Image = &discordgo.MessageEmbedImage{URL: b.cfg.site + img}
 	}
@@ -495,17 +496,53 @@ func (b *bot) festEmbed(sc schedule) *discordgo.MessageEmbed {
 	if f == nil || len(f.Teams) < 2 || f.State == "past" || f.State == "upcoming" {
 		return nil
 	}
-	state := map[string]string{"announced": fmt.Sprintf("Annoncé · début <t:%d:R>", f.Start.Unix()),
-		"running": fmt.Sprintf("🎆 En cours · fin <t:%d:R>", f.End.Unix()), "counting": "Dépouillement en cours…",
-		"results": "Résultats disponibles en jeu"}[f.State]
-	e := &discordgo.MessageEmbed{Title: "🎉 Festival : " + f.Teams[0].Name + " contre " + f.Teams[1].Name, Color: hexColor(f.Teams[0].Color),
+	state := map[string]string{"announced": fmt.Sprintf("Announced · starts <t:%d:R>", f.Start.Unix()),
+		"running": fmt.Sprintf("🎆 Running · ends <t:%d:R>", f.End.Unix()), "counting": "Counting the votes…",
+		"results": "Results out in the game"}[f.State]
+	e := &discordgo.MessageEmbed{Title: "🎉 Splatfest: " + f.Teams[0].Name + " vs " + f.Teams[1].Name, Color: hexColor(f.Teams[0].Color),
 		URL: b.cfg.site + "/festival", Description: state,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Début", Value: fmt.Sprintf("<t:%d:F>", f.Start.Unix()), Inline: true},
-			{Name: "Fin", Value: fmt.Sprintf("<t:%d:F>", f.End.Unix()), Inline: true},
+			{Name: "Starts", Value: fmt.Sprintf("<t:%d:F>", f.Start.Unix()), Inline: true},
+			{Name: "Ends", Value: fmt.Sprintf("<t:%d:F>", f.End.Unix()), Inline: true},
 		}}
 	if f.Stage != nil {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Stage spécial", Value: f.Stage.Name, Inline: true})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Special stage", Value: f.Stage.Name, Inline: true})
 	}
 	return e
+}
+
+// activityEN: the player's state in English (the server's own text is French, for the website)
+func activityEN(status string) string {
+	switch status {
+	case "playing":
+		return "Playing"
+	case "online":
+		return "Online"
+	}
+	return "Offline"
+}
+
+// friendError / errText: the server's friend errors by code (its texts are French, for the website)
+var friendErrorsEN = map[string]string{
+	"self": "That's you.", "already": "You are already friends.", "pending": "Request already sent.",
+	"too_many": "Too many pending requests.", "full": "Friend list full.", "no_request": "No request from this player.",
+	"not_friend": "Not in your friends.", "not_found": "Player not found (they need to sign in to the server once).",
+}
+
+func friendError(ae *apiError) string {
+	if t, ok := friendErrorsEN[ae.Code]; ok {
+		return t
+	}
+	return ae.Msg
+}
+
+func errText(err error) string {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return friendError(ae)
+	}
+	if errors.Is(err, errNoAccount) {
+		return "You don't have an Inksplash2 account yet."
+	}
+	return "The game server is not answering right now."
 }

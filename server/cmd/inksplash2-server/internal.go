@@ -291,7 +291,13 @@ func (w *Web) internalHandler(key string) http.Handler {
 		}
 		res, err := w.friendAction(r.PathValue("op"), me, other)
 		if err != nil {
-			writeJSON(rw, 409, map[string]string{"error": err.Error()})
+			// (the text is French, for the website; the bot shows its own text for the code)
+			code := map[error]string{errFriendSelf: "self", errFriendAlready: "already", errFriendPending: "pending",
+				errFriendTooMany: "too_many", errFriendFull: "full", errFriendNoReq: "no_request", errFriendNotFound: "not_friend"}[err]
+			if other == nil {
+				code = "not_found"
+			}
+			writeJSON(rw, 409, map[string]string{"error": err.Error(), "code": code})
 			return
 		}
 		out := map[string]any{"result": res}

@@ -110,9 +110,9 @@ func fmtDur(d time.Duration) string {
 	m := int(d.Minutes()) % 60
 	switch {
 	case days > 0:
-		return fmt.Sprintf("%d j %d h", days, h)
+		return fmt.Sprintf("%d d %d h", days, h)
 	case h > 0:
-		return fmt.Sprintf("%d h %02d", h, m)
+		return fmt.Sprintf("%d h %02d min", h, m)
 	}
 	return fmt.Sprintf("%d min", m)
 }
@@ -151,20 +151,20 @@ func (b *bot) statusEmbed() *discordgo.MessageEmbed {
 
 	var svc strings.Builder
 	if apiErr == nil {
-		fmt.Fprintf(&svc, "%s **Serveur de jeu** · %d ms · en ligne depuis %s\n", dot(true), apiMS, fmtDur(time.Duration(st.UptimeSec)*time.Second))
+		fmt.Fprintf(&svc, "%s **Game server** · %d ms · up for %s\n", dot(true), apiMS, fmtDur(time.Duration(st.UptimeSec)*time.Second))
 	} else {
-		fmt.Fprintf(&svc, "%s **Serveur de jeu** · injoignable\n", dot(false))
+		fmt.Fprintf(&svc, "%s **Game server** · unreachable\n", dot(false))
 	}
-	fmt.Fprintf(&svc, "%s **Site et connexion du jeu** (%s) · %d ms\n", dot(siteOK), strings.TrimPrefix(b.cfg.site, "https://"), siteMS)
+	fmt.Fprintf(&svc, "%s **Website and game sign-in** (%s) · %d ms\n", dot(siteOK), strings.TrimPrefix(b.cfg.site, "https://"), siteMS)
 	if apiErr == nil {
-		fmt.Fprintf(&svc, "%s **Connexion Discord**\n", dot(st.DiscordLogin))
+		fmt.Fprintf(&svc, "%s **Discord sign-in**\n", dot(st.DiscordLogin))
 		bcat := "🟢"
 		if st.BCATFiles == 0 {
 			bcat = "🔴"
 		} else if st.BCATFiles < 3 {
 			bcat = "🟠"
 		}
-		fmt.Fprintf(&svc, "%s **Rotations / BCAT** · %d/3 fichiers\n", bcat, st.BCATFiles)
+		fmt.Fprintf(&svc, "%s **Schedules / BCAT** · %d/3 files\n", bcat, st.BCATFiles)
 	}
 
 	cpu := b.cpu.percent()
@@ -175,13 +175,13 @@ func (b *bot) statusEmbed() *discordgo.MessageEmbed {
 	fmt.Fprintf(&mach, "**CPU** `%s` %.0f %%\n", bar(cpu), cpu)
 	if total > 0 {
 		pct := 100 * float64(used) / float64(total)
-		fmt.Fprintf(&mach, "**RAM** `%s` %.0f %% · %.1f / %.1f Go\n", bar(pct), pct, float64(used)/1024, float64(total)/1024)
+		fmt.Fprintf(&mach, "**RAM** `%s` %.0f %% · %.1f / %.1f GB\n", bar(pct), pct, float64(used)/1024, float64(total)/1024)
 	}
 	if dTotal > 0 {
 		pct := 100 * dUsed / dTotal
-		fmt.Fprintf(&mach, "**Disque** `%s` %.0f %% · %.0f / %.0f Go\n", bar(pct), pct, dUsed, dTotal)
+		fmt.Fprintf(&mach, "**Disk** `%s` %.0f %% · %.0f / %.0f GB\n", bar(pct), pct, dUsed, dTotal)
 	}
-	fmt.Fprintf(&mach, "**Charge** %s · **allumée depuis** %s", loadAvg(), fmtDur(sysUptime()))
+	fmt.Fprintf(&mach, "**Load** %s · **up for** %s", loadAvg(), fmtDur(sysUptime()))
 
 	color := colGreen
 	switch {
@@ -190,27 +190,27 @@ func (b *bot) statusEmbed() *discordgo.MessageEmbed {
 	case !siteOK || !st.DiscordLogin || st.BCATFiles < 3:
 		color = colOrange
 	}
-	title := "✅ Tout fonctionne"
+	title := "✅ All systems working"
 	if color == colOrange {
-		title = "⚠️ Service partiellement dégradé"
+		title = "⚠️ Partially degraded"
 	} else if color == colRed {
-		title = "❌ Serveur de jeu hors ligne"
+		title = "❌ Game server offline"
 	}
 	e := &discordgo.MessageEmbed{
-		Title: "Statut d'Inksplash2 · " + title, Color: color, URL: b.cfg.site,
+		Title: "Inksplash2 status · " + title, Color: color, URL: b.cfg.site,
 		Fields: []*discordgo.MessageEmbedField{
 			{Name: "Services", Value: svc.String()},
 			{Name: "Machine", Value: mach.String()},
 		},
-		Footer:    &discordgo.MessageEmbedFooter{Text: "Mis à jour toutes les " + fmtDur(b.cfg.statusEvery)},
+		Footer:    &discordgo.MessageEmbedFooter{Text: "Updated every " + fmtDur(b.cfg.statusEvery)},
 		Timestamp: now.Format(time.RFC3339),
 	}
 	if apiErr == nil {
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Joueurs",
-			Value: fmt.Sprintf("**%d** en ligne · **%d** en partie · **%d** salles ouvertes\n%d comptes · %d posts · version `%s`",
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Players",
+			Value: fmt.Sprintf("**%d** online · **%d** playing · **%d** open rooms\n%d accounts · %d posts · version `%s`",
 				st.Online, st.Playing, st.Sessions, st.Accounts, st.Posts, st.Version)})
 	}
-	e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Dernière vérification", Value: fmt.Sprintf("<t:%d:R>", now.Unix())})
+	e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Last check", Value: fmt.Sprintf("<t:%d:R>", now.Unix())})
 	return e
 }
 

@@ -94,7 +94,7 @@ func (b *bot) checkManifest() {
 		var lines []string
 		for i, c := range commits {
 			if i == 15 {
-				lines = append(lines, fmt.Sprintf("… et %d autres", len(commits)-15))
+				lines = append(lines, fmt.Sprintf("… and %d more", len(commits)-15))
 				break
 			}
 			title, _, _ := strings.Cut(c.Commit.Message, "\n")
@@ -103,14 +103,14 @@ func (b *bot) checkManifest() {
 			}
 			lines = append(lines, fmt.Sprintf("• [`%s`](%s) %s", c.SHA[:7], c.URL, title))
 		}
-		desc := "Une nouvelle version du jeu est disponible.\n**Windows :** lance `update.bat`. **Linux :** `git pull` puis recompile.\n"
+		desc := "A new version of the game is available.\n**Windows:** run `update.bat`. **Linux:** `git pull`, then rebuild.\n"
 		if len(lines) > 0 {
-			desc += "\n**Changements**\n" + strings.Join(lines, "\n")
+			desc += "\n**Changes**\n" + strings.Join(lines, "\n")
 		}
 		if len(desc) > 4000 {
 			desc = desc[:3990] + "…"
 		}
-		e := &discordgo.MessageEmbed{Title: "🆕 Nouvelle version du client", Description: desc, Color: 0xc6f432,
+		e := &discordgo.MessageEmbed{Title: "🆕 New client version", Description: desc, Color: 0xc6f432,
 			URL: "https://github.com/" + b.cfg.repo, Timestamp: time.Now().Format(time.RFC3339)}
 		if _, err := b.dg.ChannelMessageSendEmbed(b.cfg.updatesCh, e); err != nil {
 			log.Printf("[updates] post: %v", err)
@@ -145,20 +145,20 @@ func (b *bot) checkFestival() {
 		return
 	}
 	var title, desc string
-	vs := fmt.Sprintf("**%s** contre **%s**", f.Teams[0].Name, f.Teams[1].Name)
+	vs := fmt.Sprintf("**%s** vs **%s**", f.Teams[0].Name, f.Teams[1].Name)
 	switch f.State {
 	case "announced":
-		title = "🎉 Festival annoncé !"
-		desc = fmt.Sprintf("%s\nDébut <t:%d:F> (<t:%d:R>), fin <t:%d:F>.\nVa voter en jeu !", vs, f.Start.Unix(), f.Start.Unix(), f.End.Unix())
+		title = "🎉 Splatfest announced!"
+		desc = fmt.Sprintf("%s\nStarts <t:%d:F> (<t:%d:R>), ends <t:%d:F>.\nGo vote in the game!", vs, f.Start.Unix(), f.Start.Unix(), f.End.Unix())
 	case "running":
-		title = "🎆 Le Festival a commencé !"
-		desc = fmt.Sprintf("%s\nIl se termine <t:%d:R>.", vs, f.End.Unix())
+		title = "🎆 The Splatfest has started!"
+		desc = fmt.Sprintf("%s\nIt ends <t:%d:R>.", vs, f.End.Unix())
 		if f.Stage != nil {
-			desc += "\nStage spécial : **" + f.Stage.Name + "**"
+			desc += "\nSpecial stage: **" + f.Stage.Name + "**"
 		}
 	case "results":
-		title = "🏆 Résultats du Festival"
-		desc = vs + "\nLes résultats sont disponibles en jeu."
+		title = "🏆 Splatfest results"
+		desc = vs + "\nThe results are out in the game."
 	}
 	// (the first run, or a step that does not get a message: only recorded; a past festival is never announced)
 	if title != "" && prev != "" && f.State != "past" {

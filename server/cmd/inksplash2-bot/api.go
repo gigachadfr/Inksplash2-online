@@ -19,8 +19,9 @@ type apiClient struct {
 var errNoAccount = errors.New("no account")
 
 type apiError struct {
-	Code int
-	Msg  string
+	Status int
+	Code   string // (friend errors: "self", "already"... see commands.go friendErrorsEN)
+	Msg    string
 }
 
 func (e *apiError) Error() string { return e.Msg }
@@ -47,7 +48,7 @@ func (c *apiClient) do(method, path string, body any, out any) error {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != 200 {
-		var e struct{ Error string }
+		var e struct{ Error, Code string }
 		json.Unmarshal(raw, &e)
 		if e.Error == "no account" {
 			return errNoAccount
@@ -55,7 +56,7 @@ func (c *apiClient) do(method, path string, body any, out any) error {
 		if e.Error == "" {
 			e.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return &apiError{resp.StatusCode, e.Error}
+		return &apiError{resp.StatusCode, e.Code, e.Error}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
