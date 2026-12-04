@@ -1,6 +1,6 @@
 # Boot -> tutorial for the Splatoon 2 / TotK-runtime port, driven by tools/input_sequencer.py.
 #
-# Runtime side:  TOTK_PAD_FILE=/w/pad.state ... ./totk   (and TOTK_TRACE_FS=1 so 'waitfor' can see layout opens)
+# Runtime side:  INKSPLASH_PAD_FILE=/w/pad.state ... ./inksplash2   (and INKSPLASH_TRACE_FS=1 so 'waitfor' can see layout opens)
 # Host side:     python3 tools/input_sequencer.py tools/scenarios/boot-to-tutorial.txt \
 #                    --pad work/pad.state --log work/logs/vk-XX.log
 #

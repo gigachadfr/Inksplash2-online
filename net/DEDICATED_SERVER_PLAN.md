@@ -195,7 +195,7 @@ checklist for when each method is called.
 A true dedicated server needs the simulation:
 
 - **Option A — headless recompiled game.** The repo already has a static
-  recompilation route (`Splat2-ReTotK`, `work/totk-linux`). Boot the recompiled
+  recompilation route (`Splat2-ReTotK`, `work/inksplash2-linux`). Boot the recompiled
   game headless, force LAN mode, and let it act as the Pia host. This still needs
   the renderer/audio/input to be stubbed and a headless game loop.
 - **Option B — clean-room simulation.** Reimplement Splatoon 2's movement,

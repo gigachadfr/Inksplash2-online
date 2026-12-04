@@ -38,7 +38,7 @@ It:
 ## `annotate_imports.py`
 
 Replaces Ghidra's `func_0x…` PLT stubs with the demangled import name from
-`gen-totk/main/report.json` (`plt_map`). Produces `*.ann.c`.
+`gen-inksplash2/main/report.json` (`plt_map`). Produces `*.ann.c`.
 
 Typical flow:
 

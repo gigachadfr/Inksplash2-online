@@ -47,13 +47,13 @@ sp2port-build/
 port/build/
 
 # Splatoon 2 / TotK baseline build and data
-baseline/totk-recomp/build/
-baseline/totk-recomp/gen/
-baseline/totk-recomp/data/
-baseline/totk-recomp/deps/
-baseline/totk-recomp/dist/
-baseline/totk-recomp/obj/
-baseline/totk-recomp/private/
+baseline/inksplash2-runtime/build/
+baseline/inksplash2-runtime/gen/
+baseline/inksplash2-runtime/data/
+baseline/inksplash2-runtime/deps/
+baseline/inksplash2-runtime/dist/
+baseline/inksplash2-runtime/obj/
+baseline/inksplash2-runtime/private/
 work/
 *.nsp
 *.xci

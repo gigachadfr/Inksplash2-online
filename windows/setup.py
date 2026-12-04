@@ -14,7 +14,7 @@ import ctypes, hashlib, json, os, shutil, subprocess, sys, time, urllib.request,
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TR = os.path.join(ROOT, 'baseline', 'totk-recomp')
+TR = os.path.join(ROOT, 'baseline', 'inksplash2-runtime')
 CACHE = os.path.join(HERE, 'cache')
 GAME = os.path.join(HERE, 'game')
 OLD_GAME = os.path.join(HERE, 'jeu')   # (first installs used the French name)
@@ -86,7 +86,7 @@ def ram_gb():
 
 
 def system_language():
-    """The game language from the Windows display language (TOTK_LANG codes of the runtime)."""
+    """The game language from the Windows display language (INKSPLASH_LANG codes of the runtime)."""
     name = ''
     if WIN:
         buf = ctypes.create_unicode_buffer(85)
@@ -278,7 +278,7 @@ def build(t, gen):
     if p.returncode != 0:
         say(open(os.path.join(CACHE, 'ninja.log'), errors='replace').read()[-3000:])
         die('la compilation a échoué (journal : cache\\ninja.log)')
-    return os.path.join(bdir, 'totk.exe')
+    return os.path.join(bdir, 'inksplash2.exe')
 
 
 PLAY_BAT = r'''@echo off
@@ -287,16 +287,16 @@ setlocal
 cd /d "%~dp0"
 set "ST=%APPDATA%\Inksplash2"
 if not exist "%ST%\userdata" mkdir "%ST%\userdata"
-set "TOTK_IMG=%~dp0data\img"
-set "TOTK_ROMFS=%~dp0data\romfs"
-set "TOTK_AOC_DIR=%~dp0data\aoc"
-set "TOTK_USERDATA=%ST%\userdata"
-if not defined TOTK_LANG set "TOTK_LANG=__LANG__"
-set TOTK_LIFT_ALL=1
-set TOTK_NVN_INT=0=53
-set TOTK_FPS=0
-set TOTK_AUX=bypass
-set TOTK_SHADOW_SCALE=1
+set "INKSPLASH_IMG=%~dp0data\img"
+set "INKSPLASH_ROMFS=%~dp0data\romfs"
+set "INKSPLASH_AOC_DIR=%~dp0data\aoc"
+set "INKSPLASH_USERDATA=%ST%\userdata"
+if not defined INKSPLASH_LANG set "INKSPLASH_LANG=__LANG__"
+set INKSPLASH_LIFT_ALL=1
+set INKSPLASH_NVN_INT=0=53
+set INKSPLASH_FPS=0
+set INKSPLASH_AUX=bypass
+set INKSPLASH_SHADOW_SCALE=1
 set LARECOMP_SYNC_SHADERS=persistent
 set LARECOMP_OCCLUSION=real
 rem en ligne : serveur Inksplash2 (connexion Discord dans le navigateur la premiere fois) ; SERVER= (vide) pour jouer hors ligne
@@ -313,7 +313,7 @@ for %%F in ("%ST%\splat2*.log") do if %%~zF GEQ 1000000000 del /q "%%~fF"
 del /q "%ST%\splat2.more*.log" "%ST%\splat2.short.log" 2>nul
 if exist "%ST%\splat2.log" move /y "%ST%\splat2.log" "%ST%\splat2.prev.log" >nul
 echo Journal : %ST%\splat2.log
-"%~dp0totk.exe" > "%ST%\splat2.log" 2>&1
+"%~dp0inksplash2.exe" > "%ST%\splat2.log" 2>&1
 set "CODE=%ERRORLEVEL%"
 rem resume court du journal (quelques dizaines de Ko) : c'est lui qu'il faut envoyer
 set "PY=%~dp0..\cache\python\python.exe"
@@ -361,8 +361,9 @@ def assemble(t, data, img, exe):
             shutil.move(src, dst)
     bat = PLAY_BAT.replace('__SERVER__', MANIFEST.get('server', '')).replace('__LANG__', system_language())
     open(os.path.join(OUT, 'Play.bat'), 'w', newline='\r\n').write(bat)
-    if os.path.exists(os.path.join(OUT, 'Jouer.bat')):
-        os.remove(os.path.join(OUT, 'Jouer.bat'))   # (old name)
+    for old in ('Jouer.bat', 'totk.exe', 'totk.exe.map'):   # (old names: the exe was totk.exe before the rename)
+        if os.path.exists(os.path.join(OUT, old)):
+            os.remove(os.path.join(OUT, old))
     say(f'  jeu prêt : {OUT}\\Play.bat')
 
 

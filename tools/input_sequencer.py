@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Host-side controller harness for the Splatoon 2 / TotK-runtime port.
 
-The runtime (baseline/totk-recomp/runtime/hle_hid.cpp) merges a small state file into its HID input when
-TOTK_PAD_FILE is set: 24 bytes, little endian --
+The runtime (baseline/inksplash2-runtime/runtime/hle_hid.cpp) merges a small state file into its HID input when
+INKSPLASH_PAD_FILE is set: 24 bytes, little endian --
 
     "PAD1" | u32 seq | u64 buttons | s16 lx | s16 ly | s16 rx | s16 ry
 
@@ -24,7 +24,7 @@ Buttons: A B X Y LS RS L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN (NpadButton bit o
 
 Examples:
     input_sequencer.py scenarios/boot-to-tutorial.txt --log work/logs/vk-10.log
-    TOTK_PAD_FILE=/w/pad.state ...   (runtime side; the host path is work/pad.state)
+    INKSPLASH_PAD_FILE=/w/pad.state ...   (runtime side; the host path is work/pad.state)
     input_sequencer.py --interactive            # type keys, the pad follows (q to quit)
 
 Interactive keys: a=A b=B x=X y=Y, arrows=d-pad, Enter=A, Esc=PLUS, m=MINUS, z=ZL, c=ZR, f=R, g=L,
@@ -229,8 +229,8 @@ def run_interactive(pad):
 def main():
     ap = argparse.ArgumentParser(description="host-side controller harness")
     ap.add_argument("scenario", nargs="?", help="scenario file (DSL above)")
-    ap.add_argument("--pad", default=os.environ.get("TOTK_PAD_FILE_HOST", "pad.state"),
-                    help="state file to write (host path that the runtime sees as TOTK_PAD_FILE)")
+    ap.add_argument("--pad", default=os.environ.get("INKSPLASH_PAD_FILE_HOST", "pad.state"),
+                    help="state file to write (host path that the runtime sees as INKSPLASH_PAD_FILE)")
     ap.add_argument("--log", default="", help="game log file for 'waitfor'")
     ap.add_argument("--rate", type=float, default=60.0, help="writes per second (default 60)")
     ap.add_argument("--interactive", action="store_true", help="drive from the keyboard")

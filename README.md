@@ -75,7 +75,8 @@ Setup and variants: [`server/DEPLOY.md`](server/DEPLOY.md).
 
 | Folder | Contents |
 |---|---|
-| `baseline/totk-recomp/` | Runtime and recompiler (`tools/recomp/gen.py`: AArch64 → C), HLE of the Switch services (`runtime/hle_*.cpp`: network, TLS, accounts, BCAT, sound, controllers…), NVN → Vulkan rendering |
+| `baseline/inksplash2-runtime/` | Runtime and recompiler (`tools/recomp/gen.py`: AArch64 → C), HLE of the Switch services (`runtime/hle_*.cpp`: network, TLS, accounts, BCAT, sound, controllers…), NVN → Vulkan rendering |
+| `branding/` | The application icon (`app-icon.png`, 256×256): compiled into `inksplash2.exe`, installed as a desktop entry on Linux (see its README) |
 | `windows/` | Windows installer (`setup.bat` / `setup.py`), updater (`update.bat`) and player guide |
 | `linux/` | Linux launcher |
 | `server/` | Online server (Go) and the `inksplash2-login` sign-in tool |
@@ -84,11 +85,15 @@ Setup and variants: [`server/DEPLOY.md`](server/DEPLOY.md).
 | `notes/` | Research and debugging notes (ink, lighting, network, Windows port…) |
 | `net/` | Research on Splatoon 2's network stack (Pia, NEX) |
 
+The game is `inksplash2` (`inksplash2.exe` on Windows); its settings are `INKSPLASH_*` environment variables. The runtime
+started as totk-recomp: the old `TOTK_*` names are still read, and an existing `~/.local/share/totk-recomp` data folder
+is still used.
+
 ## Credits and license
 
 - **[totk-recomp](https://github.com/Muhammad1259-sigma/totk-recomp)** by the totk-recomp contributors (MIT): the
   static-recompilation runtime (the *Tears of the Kingdom* Linux / Steam Deck port) this project is built on, under
-  `baseline/totk-recomp/`, with its own `LICENSE` and third-party notices.
+  `baseline/inksplash2-runtime/`, with its own `LICENSE` and third-party notices.
 - **[Inksplash2](https://github.com/azlekayn/Inksplash2)** by azlekayn: the Splatoon 2 port on this runtime, which this
   repository is a fork of.
 - **[sp2decomp](https://github.com/bangmcpe3321/sp2decomp)** by bangmcpe3321 (MIT): the Splatoon 2 reverse-engineering

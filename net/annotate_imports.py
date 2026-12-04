@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Annotate decompiled files: replace Ghidra's func_0x... PLT stubs with the
-demangled import name from the module's PLT map (gen-totk report)."""
+demangled import name from the module's PLT map (gen-inksplash2 report)."""
 import json
 import re
 import subprocess
@@ -11,7 +11,7 @@ ROOT = pathlib.Path(os.environ.get("SPLAT2_WORK", pathlib.Path(__file__).resolve
 NET = ROOT / "net"
 BASE = 0x100000
 
-pm = json.loads((ROOT / "gen-totk/main/report.json").read_text())["plt_map"]
+pm = json.loads((ROOT / "gen-inksplash2/main/report.json").read_text())["plt_map"]
 addrs = list(pm)
 names = [pm[a] or ("sub_%s" % a) for a in addrs]
 dem = subprocess.run(["c++filt"] + names, capture_output=True, text=True).stdout.splitlines()

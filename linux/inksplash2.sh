@@ -1,37 +1,37 @@
 #!/bin/bash
-# Lance Splatoon 2 (Inksplash2 / runtime totk-recomp) avec la config du HANDOFF.md.
+# Lance Splatoon 2 (Inksplash2, runtime dérivé de totk-recomp) avec la config du HANDOFF.md.
 # Saves + log : ~/.local/share/inksplash2  (log : run/splat2.log)
-# Options utiles (variables d'env) : TOTK_FULLSCREEN=1, TOTK_MOUSE_SENS=2.0, TOTK_PC_INPUT=0 (désactive le mapping PC)
+# Options utiles (variables d'env) : INKSPLASH_FULLSCREEN=1, INKSPLASH_MOUSE_SENS=2.0, INKSPLASH_PC_INPUT=0 (désactive le mapping PC)
 set -u
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 work="$here/work"
-state="${TOTK_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/inksplash2}"
+state="${INKSPLASH_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/inksplash2}"
 mkdir -p "$state/userdata" "$state/run/build"   # (build/: captures F9 / LARECOMP_SHOT_AT)
 
-# version du jeu : 5.5.2 (mise à jour appliquée) ; TOTK_GAME=1.0 pour l'ancienne extraction du jeu de base
-if [ "${TOTK_GAME:-5.5.2}" = 1.0 ]; then gd="$work/data"; gb="$work/build/totk"; else gd="$work/data552"; gb="$work/build552/totk"; fi
-export TOTK_IMG="${TOTK_IMG:-$gd/img}"
-export TOTK_ROMFS="${TOTK_ROMFS:-$gd/romfs}"
-export TOTK_USERDATA="${TOTK_USERDATA:-$state/userdata}"
-# langue du jeu : celle du système, ou TOTK_LANG=fr / en-US / en-GB / de / es / it / ja ...
-# DLC : un dossier par DLC (nom = title id) avec son romfs extrait ; TOTK_AOC= (vide) pour jouer sans DLC
-export TOTK_AOC_DIR="${TOTK_AOC_DIR:-$work/data/aoc}"
-export TOTK_LIFT_ALL="${TOTK_LIFT_ALL:-1}"
-export TOTK_NVN_INT="${TOTK_NVN_INT:-0=53}"
+# version du jeu : 5.5.2 (mise à jour appliquée) ; INKSPLASH_GAME=1.0 pour l'ancienne extraction du jeu de base
+if [ "${INKSPLASH_GAME:-5.5.2}" = 1.0 ]; then gd="$work/data"; gb="$work/build/inksplash2"; else gd="$work/data552"; gb="$work/build552/inksplash2"; fi
+export INKSPLASH_IMG="${INKSPLASH_IMG:-$gd/img}"
+export INKSPLASH_ROMFS="${INKSPLASH_ROMFS:-$gd/romfs}"
+export INKSPLASH_USERDATA="${INKSPLASH_USERDATA:-$state/userdata}"
+# langue du jeu : celle du système, ou INKSPLASH_LANG=fr / en-US / en-GB / de / es / it / ja ...
+# DLC : un dossier par DLC (nom = title id) avec son romfs extrait ; INKSPLASH_AOC= (vide) pour jouer sans DLC
+export INKSPLASH_AOC_DIR="${INKSPLASH_AOC_DIR:-$work/data/aoc}"
+export INKSPLASH_LIFT_ALL="${INKSPLASH_LIFT_ALL:-1}"
+export INKSPLASH_NVN_INT="${INKSPLASH_NVN_INT:-0=53}"
 # rythme d'affichage : 0 = celui du jeu (60 i/s en match, 30 en ville). 60 forçait la ville à 60 -> jeu accéléré x2
-export TOTK_FPS="${TOTK_FPS:-0}"
-export TOTK_FULLSCREEN="${TOTK_FULLSCREEN:-0}"
+export INKSPLASH_FPS="${INKSPLASH_FPS:-0}"
+export INKSPLASH_FULLSCREEN="${INKSPLASH_FULLSCREEN:-0}"
 # son : les effets Aux (traitement fait par le jeu, ex. réverb) renvoient du silence -> court-circuités ; =interleaved pour tester
-export TOTK_AUX="${TOTK_AUX:-bypass}"
+export INKSPLASH_AUX="${INKSPLASH_AUX:-bypass}"
 # ombres : la carte d'ombres à la taille voulue par le jeu (le x2 de TotK rendait l'ombre noire, ex. l'oeil sous les cheveux)
-export TOTK_SHADOW_SCALE="${TOTK_SHADOW_SCALE:-1}"
+export INKSPLASH_SHADOW_SCALE="${INKSPLASH_SHADOW_SCALE:-1}"
 # shaders compilés avant le dessin au lieu de sauter le dessin : le jeu calcule certaines textures UNE seule fois au
 # chargement (table BRDF de l'éclairage ambiant) ; sautées, elles restaient vides -> yeux / zones d'ombre noirs.
 # (premier lancement plus saccadé le temps de remplir le cache de shaders ; =0 pour l'ancien comportement)
 [ "${LARECOMP_SYNC_SHADERS:-1}" != 0 ] && export LARECOMP_SYNC_SHADERS=1 || unset LARECOMP_SYNC_SHADERS
 # manette préférée : celle dont le nom SDL contient ce texte (Bluetooth Xbox = "Xbox One Wireless Controller") ;
-# sans elle, la première manette trouvée (une filaire par exemple). TOTK_PAD_NAME= (vide) : pas de préférence
-export TOTK_PAD_NAME="${TOTK_PAD_NAME-Wireless}"
+# sans elle, la première manette trouvée (une filaire par exemple). INKSPLASH_PAD_NAME= (vide) : pas de préférence
+export INKSPLASH_PAD_NAME="${INKSPLASH_PAD_NAME-Wireless}"
 # encre : vraies requêtes d'occlusion Vulkan (le jeu compte les pixels peints) ; =fake pour l'ancien comportement
 export LARECOMP_OCCLUSION="${LARECOMP_OCCLUSION:-real}"
 # encre (expérimental, sans effet constaté) : recopie à chaque rendu des textures que le CPU relit ; =1 pour activer
@@ -83,16 +83,41 @@ find logs -name 'splat2-*.log' -size +200M -delete 2>/dev/null
 ls -1t logs/splat2-*.log 2>/dev/null | tail -n +11 | xargs -r rm -f --
 rm -f splat2.more.log splat2.more.prev.log
 echo "log : $state/run/splat2.log"
-# Taille du log plafonnée (TOTK_LOG_CAP_MB, 512 par défaut, 0 = sans limite) : au-delà, la suite va dans
+# Icône et nom dans la barre des tâches : branding/app-icon.png du dépôt (si présent) installé avec une entrée de bureau ;
+# la fenêtre du jeu a l'app id "inksplash2", que les barres des tâches / docks associent à cette entrée.
+icon_src="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/Inksplash2/branding/app-icon.png"
+[ -f "$icon_src" ] || icon_src="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../branding/app-icon.png"
+if [ -f "$icon_src" ]; then
+    icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+    app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$icon_dir" "$app_dir"
+    if ! cmp -s "$icon_src" "$icon_dir/inksplash2.png"; then
+        cp -f "$icon_src" "$icon_dir/inksplash2.png"
+        command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "${icon_dir%/256x256/apps}" 2>/dev/null
+    fi
+    desk="$app_dir/inksplash2.desktop"
+    want="[Desktop Entry]
+Type=Application
+Name=Inksplash2
+Comment=Splatoon 2 (Inksplash2)
+Exec=$(readlink -f "${BASH_SOURCE[0]}")
+Icon=inksplash2
+StartupWMClass=inksplash2
+Categories=Game;
+Terminal=false"
+    [ "$(cat "$desk" 2>/dev/null)" = "$want" ] || printf '%s\n' "$want" > "$desk"
+fi
+
+# Taille du log plafonnée (INKSPLASH_LOG_CAP_MB, 512 par défaut, 0 = sans limite) : au-delà, la suite va dans
 # splat2.more.log, qui repart à zéro à chaque moitié du plafond (le précédent gardé en splat2.more.prev.log).
-cap=$(( ${TOTK_LOG_CAP_MB:-512} * 1048576 ))
-"${TOTK_BIN:-$gb}" "$@" 2>&1 | awk -v cap="$cap" '
+cap=$(( ${INKSPLASH_LOG_CAP_MB:-512} * 1048576 ))
+"${INKSPLASH_BIN:-$gb}" "$@" 2>&1 | awk -v cap="$cap" '
     BEGIN { f = "splat2.log"; lim = cap }
     { print; print > f; n += length($0) + 1
       if (cap && n >= lim) {
           close(f)
           if (f != "splat2.log") system("mv -f splat2.more.log splat2.more.prev.log")
-          else print "[log] log over " int(cap / 1048576) " MB: continued in splat2.more.log (TOTK_LOG_CAP_MB)" >> f
+          else print "[log] log over " int(cap / 1048576) " MB: continued in splat2.more.log (INKSPLASH_LOG_CAP_MB)" >> f
           close(f); f = "splat2.more.log"; lim = cap / 2; n = 0
       } }'
 code=${PIPESTATUS[0]}
