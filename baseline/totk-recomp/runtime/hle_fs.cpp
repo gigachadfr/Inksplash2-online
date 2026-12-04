@@ -325,6 +325,7 @@ HLE_AS(fs_Commit, "_ZN2nn2fs6CommitEPKc") { c->x[0] = 0; }
 HLE_AS(fs_SetPriorityOnCurrentThread, "_ZN2nn2fs26SetPriorityOnCurrentThreadENS0_8PriorityE") { }
 
 void rpc_map_opened(const char* path);   // (hle_online.cpp, discord_rpc.inc)
+void rpc_file_opened(const char* path);
 HLE_AS(fs_OpenFile, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci") {
     const char* p = (const char*)c->x[1]; int mode = (int)c->x[2]; std::string hp;
     if (!host_path(p, &hp)) { printf("[fs] OpenFile %s: unknown mount\n", p); c->x[0] = kPathNotFound; return; }
@@ -339,6 +340,7 @@ HLE_AS(fs_OpenFile, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci") {
     }
     if (h == kNoFile) { c->x[0] = kPathNotFound; return; }
     g_opens_ok++;
+    rpc_file_opened(p);
     if (strstr(p, "Model/Fld_")) rpc_map_opened(p);   // (Discord Rich Presence: which stage / mission / station is loaded)
     std::lock_guard<std::mutex> l(g_h_mtx);
     g_files.push_back(new HFile{ h, mode, hp });

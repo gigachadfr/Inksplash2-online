@@ -178,7 +178,8 @@ Where classify(const std::string& code) {
     auto has = [&](const char* s) { return code.find(s) != std::string::npos; };
     std::string trimmed = code;   // (models of missions drop the map's trailing "00")
     while (!trimmed.empty() && isdigit((unsigned char)trimmed.back())) trimmed.pop_back();
-    if (code.rfind("Plaza", 0) == 0) w.place = Place::Square;
+    if (code.rfind("Plaza", 0) == 0 || code.rfind("Room_", 0) == 0) w.place = Place::Square;   // (Room_*: the Square's shops)
+    else if (code.rfind("BaseCamp", 0) == 0) w.place = Place::Octo;   // (the Octo Expansion hub, Deepsea Metro: shared models)
     else if (code.rfind("World", 0) == 0) {
         w.place = Place::Canyon;
         w.name = find(g_texts.world, code.substr(0, 7));
@@ -501,7 +502,16 @@ void start() {
 }
 } // namespace rpc
 
-// hle_fs.cpp: every file the game opens on its rom mount (only stage models matter here)
+// hle_fs.cpp: files the game opens on its rom mount (stage models; with INKSPLASH_RPC_TRACE=1, every distinct path,
+// logged once: to find what tells the levels apart)
+void rpc_file_opened(const char* path) {
+    static const bool trace = getenv("INKSPLASH_RPC_TRACE") && *getenv("INKSPLASH_RPC_TRACE") == '1';
+    if (!trace) return;
+    static std::mutex m;
+    static std::set<std::string> seen;
+    std::lock_guard<std::mutex> l(m);
+    if (seen.size() < 20000 && seen.insert(path).second) printf("[rpc-trace] %s\n", path);
+}
 void rpc_map_opened(const char* path) {
     if (!strstr(path, "Model/Fld_") || !rpc::enabled()) return;
     static std::once_flag once;
