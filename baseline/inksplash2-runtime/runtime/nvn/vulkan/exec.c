@@ -7007,7 +7007,10 @@ static void draw_(CmdRec *r, bool indexed) {
 
     // ---- rasterizer
     uint8_t cull = st.poly[0];
-    VkCullModeFlags cm = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    // NVN face: 1 front, 2 back, 3 front and back (every triangle culled: the game's hidden boxes in story / DLC levels -
+    // drawn whole when 3 fell to NONE = big opaque grey-white boxes over the scene, user 2026-12-04)
+    VkCullModeFlags cm = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT :
+                         cull == 3 ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE;
     DYN_SET(dyn.cull != cm, dyn.cull = cm, vkCmdSetCullMode(cb, cm));
     bool ccw = st.poly[1] == 1;
     static int flipw = -1;  // LARECOMP_VK_FLIP_WINDING: invert the front-face mapping (A/B against Metal)
