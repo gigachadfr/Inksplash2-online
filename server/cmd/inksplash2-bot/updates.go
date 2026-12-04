@@ -188,6 +188,11 @@ func (b *bot) updatesLoop() {
 
 // announce: the embed for a message written on request. Markdown body; a first "# title" line is used as title when
 // -title is not given.
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
 func announceEmbed(title, body string, color int) *discordgo.MessageEmbed {
 	body = strings.TrimSpace(body)
 	if title == "" && strings.HasPrefix(body, "# ") {
@@ -206,25 +211,46 @@ func announceEmbed(title, body string, color int) *discordgo.MessageEmbed {
 func (b *bot) cmdAnnounce(args []string) {
 	fs := flag.NewFlagSet("announce", flag.ExitOnError)
 	title := fs.String("title", "", "title (default: the file's first '# ' line)")
-	file := fs.String("file", "", "message (Markdown); - for stdin")
+	var files multiFlag
+	fs.Var(&files, "file", "message (Markdown); - for stdin; several -file: one embed each, in one message")
+	channel := fs.String("channel", "", "channel id (default BOT_UPDATES_CHANNEL)")
+	plain := fs.Bool("plain", false, "no 📣 before the titles (rules, info messages)")
 	ping := fs.Bool("ping", false, "mention @everyone")
 	mention := fs.String("mention", "", "role id to mention (only that role is pinged)")
 	color := fs.String("color", "", "embed colour, hex (default pink)")
 	fs.Parse(args)
-	if b.cfg.updatesCh == "" {
-		log.Fatal("BOT_UPDATES_CHANNEL is not set")
+	ch := *channel
+	if ch == "" {
+		ch = b.cfg.updatesCh
 	}
-	var raw []byte
-	var err error
-	if *file == "-" || *file == "" {
-		raw, err = io.ReadAll(os.Stdin)
-	} else {
-		raw, err = os.ReadFile(*file)
+	if ch == "" {
+		log.Fatal("no -channel and BOT_UPDATES_CHANNEL is not set")
 	}
-	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
-		log.Fatalf("message: %v (empty?)", err)
+	if len(files) == 0 {
+		files = multiFlag{"-"}
 	}
-	msg := &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{announceEmbed(*title, string(raw), hexColor(*color))}}
+	msg := &discordgo.MessageSend{}
+	for k, f := range files {
+		var raw []byte
+		var err error
+		if f == "-" {
+			raw, err = io.ReadAll(os.Stdin)
+		} else {
+			raw, err = os.ReadFile(f)
+		}
+		if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+			log.Fatalf("message %s: %v (empty?)", f, err)
+		}
+		t := ""
+		if k == 0 {
+			t = *title
+		}
+		e := announceEmbed(t, string(raw), hexColor(*color))
+		if *plain {
+			e.Title = strings.TrimPrefix(e.Title, "📣 ")
+		}
+		msg.Embeds = append(msg.Embeds, e)
+	}
 	msg.AllowedMentions = &discordgo.MessageAllowedMentions{} // (nothing pinged unless asked)
 	if *ping {
 		msg.Content = "@everyone"
@@ -237,7 +263,7 @@ func (b *bot) cmdAnnounce(args []string) {
 		msg.Content = strings.TrimSpace(msg.Content + " <@&" + *mention + ">")
 		msg.AllowedMentions.Roles = append(msg.AllowedMentions.Roles, *mention)
 	}
-	m, err := b.dg.ChannelMessageSendComplex(b.cfg.updatesCh, msg)
+	m, err := b.dg.ChannelMessageSendComplex(ch, msg)
 	if err != nil {
 		log.Fatalf("post: %v", err)
 	}
