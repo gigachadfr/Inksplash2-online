@@ -339,3 +339,23 @@ input[type="file"] { width: 100%; }
 .dialog h4 { margin: 0; font-size: 1.05rem; }
 .dialog > p { margin: .2rem 0 .7rem; }
 .line textarea { margin-top: 0; }
+
+/* ---- profile: gear and battles */
+.gear { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .7rem; }
+.gear-item { display: grid; gap: .3rem; background: rgba(0,0,0,.22); border-radius: 14px; padding: .7rem .9rem; }
+.gear-slot { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ab { display: inline-block; font-size: .8rem; font-weight: 700; padding: .12rem .55rem; border-radius: 999px; background: rgba(255,255,255,.08); }
+.ab.main { justify-self: start; background: var(--purple); color: #fff; }
+.ab.locked { color: var(--muted); }
+.subs { display: flex; flex-wrap: wrap; gap: .3rem; }
+.battles { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }
+.battle { background: rgba(0,0,0,.22); border-radius: 14px; padding: .7rem .9rem; border-left: 5px solid var(--muted); }
+.battle.win { border-left-color: var(--lime); }
+.battle.lose { border-left-color: var(--pink); }
+.battle.win .res { color: var(--lime); }
+.battle.lose .res { color: var(--pink); }
+.teams summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: .3rem; }
+.teams table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.teams caption { text-align: left; font-weight: 700; padding: .4rem 0 .2rem; }
+.teams td { padding: .2rem .3rem; border-top: 1px solid var(--line); }
+.teams tr.me td { color: var(--lime); font-weight: 700; }

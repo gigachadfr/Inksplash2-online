@@ -1,0 +1,234 @@
+package main
+
+// Online battle results (DataStore UploadRegularMatchResultV2, method 61; the other modes' uploads are tried with the
+// same layout), decoded from the uploads the game sends after each battle (results/<pid>/*.bin). Layout worked out from
+// a 1-vs-1 Turf War (both players' uploads of the same battle, 2026-12-04); fields still unsure are kept "raw".
+//
+//	struct v0 {                               (NEX structure: u8 version, u32 length)
+//	  u32 raw0; u32 raw1; u8 result (1 win, 2 lose); u32 raw2
+//	  record me
+//	  List<record> teammates; List<record> opponents
+//	  u32 raw3; DateTime battle start; u32 raw4; u32 raw5; u32 raw6; u32 raw7
+//	}
+//	u8 rule (0 Turf War...); u32 stage; u32 my team's score; u32 other team's score (Turf War: inked % x 10); u32 raw8
+//
+//	record = struct { struct player {u64 account id; String name; u8 level; u32 raw; u32 raw; u32 raw; i32 raw (-1);
+//	                                 u32 main weapon; gear head, clothes, shoes}
+//	                  u32 kills; u32 assists; u32 deaths; u32 specials; u32 inked; u32 raw }
+//	         u8 raw; u32 raw; u32 raw; u32 raw
+//	gear = u32 id; List<u32> abilities (main, then one per sub slot; 255 = slot not unlocked yet)
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type vsGear struct {
+	ID        uint32   `json:"id"`
+	Abilities []uint32 `json:"abilities"` // (main, subs; 255: slot still locked)
+}
+
+type vsPlayer struct {
+	Account uint64    `json:"account"`
+	Name    string    `json:"name"`
+	Level   uint8     `json:"level"`
+	Weapon  uint32    `json:"weapon"`
+	Gear    [3]vsGear `json:"gear"` // head, clothes, shoes
+	Kills   uint32    `json:"kills"`
+	Assists uint32    `json:"assists"`
+	Deaths  uint32    `json:"deaths"`
+	Special uint32    `json:"specials"`
+	Inked   uint32    `json:"inked"`
+	Raw     []uint32  `json:"raw,omitempty"`
+}
+
+type VSResult struct {
+	Method     int        `json:"method"`
+	Win        bool       `json:"win"`
+	ResultRaw  uint8      `json:"result_raw"`
+	Start      time.Time  `json:"start"`
+	Rule       uint8      `json:"rule"`
+	Stage      int64      `json:"stage"`
+	MyScore    uint32     `json:"my_score"`
+	TheirScore uint32     `json:"their_score"`
+	Me         vsPlayer   `json:"me"`
+	Team       []vsPlayer `json:"team"`
+	Opponents  []vsPlayer `json:"opponents"`
+	Raw        []uint32   `json:"raw,omitempty"`
+}
+
+func readVSGear(r *rd) vsGear {
+	g := vsGear{ID: r.u32()}
+	g.Abilities = r.list32()
+	return g
+}
+
+func readVSRecord(r *rd) vsPlayer {
+	rec := r.structBody()
+	pl := rec.structBody()
+	p := vsPlayer{Account: pl.u64(), Name: pl.str(), Level: pl.u8()}
+	p.Raw = append(p.Raw, pl.u32(), pl.u32(), pl.u32(), pl.u32())
+	p.Weapon = pl.u32()
+	for i := range p.Gear {
+		p.Gear[i] = readVSGear(pl)
+	}
+	p.Kills, p.Assists, p.Deaths, p.Special, p.Inked = rec.u32(), rec.u32(), rec.u32(), rec.u32(), rec.u32()
+	p.Raw = append(p.Raw, rec.u32(), uint32(r.u8()), r.u32(), r.u32(), r.u32())
+	if pl.err != nil {
+		r.err = pl.err
+	} else if rec.err != nil {
+		r.err = rec.err
+	}
+	return p
+}
+
+func decodeVSResult(raw []byte, method int) (*VSResult, error) {
+	top := &rd{b: raw}
+	r := top.structBody()
+	v := &VSResult{Method: method}
+	v.Raw = append(v.Raw, r.u32(), r.u32())
+	v.ResultRaw = r.u8()
+	v.Win = v.ResultRaw == 1
+	v.Raw = append(v.Raw, r.u32())
+	v.Me = readVSRecord(r)
+	for _, list := range []*[]vsPlayer{&v.Team, &v.Opponents} {
+		n := r.count(8)
+		for i := 0; i < n && r.err == nil; i++ {
+			*list = append(*list, readVSRecord(r))
+		}
+	}
+	v.Raw = append(v.Raw, r.u32())
+	v.Start = nexDateTime(r.u64())
+	v.Raw = append(v.Raw, r.u32(), r.u32(), r.u32(), r.u32())
+	v.Rule = top.u8()
+	v.Stage = int64(top.u32())
+	v.MyScore, v.TheirScore = top.u32(), top.u32()
+	v.Raw = append(v.Raw, top.u32())
+	for _, e := range []error{r.err, top.err} {
+		if e != nil {
+			return nil, e
+		}
+	}
+	if v.ResultRaw != 1 && v.ResultRaw != 2 {
+		return nil, fmt.Errorf("result byte %d", v.ResultRaw)
+	}
+	return v, nil
+}
+
+// ---- views (website)
+
+type gearView struct {
+	Slot, Name string
+	Main       string
+	Subs       []string // ("" : slot not unlocked yet)
+}
+
+type vsPlayerView struct {
+	Name                                   string
+	Weapon                                 string
+	Kills, Assists, Deaths, Special, Inked uint32
+	Me                                     bool
+}
+
+type vsView struct {
+	Start               time.Time
+	Mode, Stage         string
+	StageID             int64
+	Win                 bool
+	MyScore, TheirScore string
+	Me                  vsPlayerView
+	Team, Opponents     []vsPlayerView
+	Gear                []gearView
+}
+
+func (w *Web) gearViews(p vsPlayer, n nameTable) []gearView {
+	var out []gearView
+	for i, slot := range []string{"Tête", "Vêtement", "Chaussures"} {
+		g := p.Gear[i]
+		table := []map[string]string{n.Head, n.Clothes, n.Shoes}[i]
+		gv := gearView{Slot: slot, Name: nameOr(table, g.ID, fmt.Sprint("Équipement ", g.ID))}
+		for k, a := range g.Abilities {
+			name := ""
+			if a != 255 {
+				name = nameOr(n.Abilities, a, fmt.Sprint("Bonus ", a))
+			}
+			if k == 0 {
+				gv.Main = name
+			} else {
+				gv.Subs = append(gv.Subs, name)
+			}
+		}
+		out = append(out, gv)
+	}
+	return out
+}
+
+func vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
+	return vsPlayerView{Name: p.Name, Weapon: nameOr(n.Weapons, p.Weapon, fmt.Sprint("Arme ", p.Weapon)),
+		Kills: p.Kills, Assists: p.Assists, Deaths: p.Deaths, Special: p.Special, Inked: p.Inked}
+}
+
+// resultMethods: the battle uploads (datastore.go) by method number
+var resultMethods = map[int]string{51: "Match classique", 52: "Match pro", 53: "Match de ligue", 54: "Festival", 59: "Festival",
+	60: "Match X", 61: "Match classique", 62: "Match pro", 63: "Match de ligue", 64: "Festival", 65: "Match X", 68: "Festival"}
+
+// vsResults: a player's newest n battles, decoded from the kept uploads (those that do not decode are skipped).
+func (w *Web) vsResults(pid uint64, n int) []vsView {
+	if w.app == nil || w.app.resultsDir == "" {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*.bin"))
+	sort.Sort(sort.Reverse(sort.StringSlice(files)))
+	names := w.sched.Names()
+	var out []vsView
+	for _, f := range files {
+		if len(out) >= n {
+			break
+		}
+		var method int
+		parts := strings.Split(filepath.Base(f), "-")
+		if len(parts) < 4 {
+			continue
+		}
+		fmt.Sscan(parts[2], &method)
+		kind, ok := resultMethods[method]
+		if !ok {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		v, err := decodeVSResult(raw, method)
+		if err != nil {
+			continue
+		}
+		rule := map[uint8]string{0: "cPnt", 1: "cVar", 2: "cVlf", 3: "cVgl", 4: "cVcl"}[v.Rule]
+		view := vsView{Start: v.Start, Mode: kind, Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
+			Win: v.Win, Me: vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names)}
+		if r := nameOr(names.Rules, rule, ""); r != "" {
+			view.Mode += " · " + r
+		}
+		score := func(s uint32) string {
+			if v.Rule == 0 {
+				return strings.Replace(fmt.Sprintf("%.1f %%", float64(s)/10), ".", ",", 1)
+			}
+			return fmt.Sprint(s)
+		}
+		view.MyScore, view.TheirScore = score(v.MyScore), score(v.TheirScore)
+		view.Me.Me = true
+		view.Team = append(view.Team, view.Me)
+		for _, p := range v.Team {
+			view.Team = append(view.Team, vsPlayerViewOf(p, names))
+		}
+		for _, p := range v.Opponents {
+			view.Opponents = append(view.Opponents, vsPlayerViewOf(p, names))
+		}
+		out = append(out, view)
+	}
+	return out
+}

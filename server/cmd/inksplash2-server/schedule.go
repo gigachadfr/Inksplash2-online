@@ -31,6 +31,10 @@ type nameTable struct {
 	Grades     map[string]string `json:"coop_grades"`
 	Enemies    map[string]string `json:"coop_enemies"`
 	Codes      map[string]int64  `json:"stage_codes"` // (map code, e.g. "Amida01" -> stage id)
+	Head       map[string]string `json:"gear_head"`   // (gear ids in the match results)
+	Clothes    map[string]string `json:"gear_clothes"`
+	Shoes      map[string]string `json:"gear_shoes"`
+	Abilities  map[string]string `json:"abilities"`
 }
 
 type Stage struct {

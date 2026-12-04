@@ -545,6 +545,8 @@ type profileData struct {
 	Pending  bool
 	Posts    []postView
 	Coop     []coopView
+	VS       []vsView   // (vsresult.go: battles, newest first)
+	Gear     []gearView // (the gear of the newest battle)
 }
 
 func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
@@ -569,6 +571,10 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Coop = w.coopResults(a.PID, 10)
+	d.VS = w.vsResults(a.PID, 20)
+	if len(d.VS) > 0 {
+		d.Gear = d.VS[0].Gear
+	}
 	for _, p := range w.postViews(60) {
 		if p.Owner == a.PID {
 			d.Posts = append(d.Posts, p)

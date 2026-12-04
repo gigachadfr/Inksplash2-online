@@ -20,7 +20,49 @@
     <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">Demander en ami</button></form>
     {{end}}
   {{end}}
-  <p class="note">Matchs récents et équipement : bientôt (dès que le format des résultats de match sera décodé).</p>
+</section>
+
+{{if .Gear}}
+<section class="card">
+  <h2 class="sticker purple">Équipement</h2>
+  <p class="muted small">Au dernier match en ligne{{with index .VS 0}} (<time datetime="{{iso .Start}}">{{fr .Start}}</time>), arme : <b>{{.Me.Weapon}}</b>{{end}}.</p>
+  <div class="gear">{{range .Gear}}
+    <div class="gear-item">
+      <span class="gear-slot">{{.Slot}}</span>
+      <b>{{.Name}}</b>
+      <span class="ab main">{{if .Main}}{{.Main}}{{else}}?{{end}}</span>
+      <span class="subs">{{range .Subs}}<span class="ab{{if not .}} locked{{end}}">{{if .}}{{.}}{{else}}🔒{{end}}</span>{{end}}</span>
+    </div>{{end}}
+  </div>
+</section>
+{{end}}
+
+<section class="card">
+  <h2 class="sticker">Matchs récents</h2>
+  {{if .VS}}
+  <ul class="battles">{{range .VS}}
+    <li class="battle {{if .Win}}win{{else}}lose{{end}}">
+      <div class="coop-top">
+        <span><b class="res">{{if .Win}}Victoire{{else}}Défaite{{end}}</b> · {{.Mode}} · <b>{{.Stage}}</b></span>
+        <span class="muted"><time datetime="{{iso .Start}}">{{fr .Start}}</time></span>
+      </div>
+      <div class="coop-stats">
+        <span>{{.MyScore}} <span class="muted">contre</span> {{.TheirScore}}</span>
+        <span>{{.Me.Weapon}}</span>
+        <span title="Éliminations (dont assistances)">🎯 {{.Me.Kills}}{{if .Me.Assists}} ({{.Me.Assists}}){{end}}</span>
+        <span title="Morts">💀 {{.Me.Deaths}}</span>
+        <span title="Armes spéciales">✨ {{.Me.Special}}</span>
+        <span title="Points d'encrage">🖌️ {{.Me.Inked}}</span>
+      </div>
+      <details class="teams"><summary>Équipes</summary>
+        <div class="two">
+          <table><caption>Son équipe</caption>{{range .Team}}<tr{{if .Me}} class="me"{{end}}><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
+          <table><caption>Adversaires</caption>{{range .Opponents}}<tr><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
+        </div>
+      </details>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="muted">Aucun match enregistré pour l'instant (les matchs en ligne sont gardés depuis le 4 décembre).</p>{{end}}
 </section>
 
 <section class="card salmon">

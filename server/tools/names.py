@@ -1,4 +1,4 @@
-"""names.py OUT.json ROMFS... [-lang EUfr]: stage, Salmon Run stage and weapon display names from the player's own game files
+"""names.py OUT.json ROMFS... [-lang EUfr]: stage, Salmon Run stage, weapon, gear and ability display names from the player's own game files
 (Message/CommonMsg_<LANG>*.szs: Yaz0 > SARC > MSBT), for the website and the bot. The output stays on the server
 (data/names.json), never in git."""
 import json, struct, sys, glob, os
@@ -111,6 +111,20 @@ def main():
                  9: 'SakelienCupTwins', 12: 'SakelienShield', 13: 'SakelienSnake', 14: 'SakelienTower', 15: 'Sakediver',
                  16: 'Sakedozer', 21: 'Sakerocket'}
     res['coop_enemies'] = {str(i): msgs['CoopEnemy'][l] for i, l in enemy_ids.items() if l in msgs['CoopEnemy']}
+    # gear (match results: head / clothes / shoes ids) and abilities (ids as in the uploads; the id -> internal name table is
+    # the game's Mush/SkillInfo, which is encrypted: the 28 ids are listed here, their display names come from the messages)
+    for key, info, msg in (('gear_head', 'GearInfo_Head', 'GearName_Head'), ('gear_clothes', 'GearInfo_Clothes', 'GearName_Clothes'),
+                           ('gear_shoes', 'GearInfo_Shoes', 'GearName_Shoes')):
+        res[key] = {}
+        for g in byml_list(romfs, info):
+            if g.get('Id', -1) >= 0 and msgs[msg].get(g.get('Name')):
+                res[key][str(g['Id'])] = msgs[msg][g['Name']]
+    skills = {0: 'MainInk_Save', 1: 'SubInk_Save', 2: 'InkRecovery_Up', 3: 'HumanMove_Up', 4: 'SquidMove_Up', 5: 'SpecialIncrease_Up',
+              6: 'RespawnSpecialGauge_Save', 7: 'SpecialTime_Up', 8: 'RespawnTime_Save', 9: 'JumpTime_Save', 10: 'BombDistance_Up',
+              11: 'OpInkEffect_Reduction', 12: 'BombDamage_Reduction', 13: 'MarkingTime_Reduction', 100: 'StartAllUp', 101: 'EndAllUp',
+              102: 'MinorityUp', 103: 'ComeBack', 104: 'SquidMoveSpatter_Reduction', 105: 'DeathMarking', 106: 'ThermalInk',
+              107: 'Exorcist', 108: 'ExSkillDouble', 109: 'SuperJumpSign_Hide', 110: 'ObjectEffect_Up', 111: 'SomersaultLanding'}
+    res['abilities'] = {str(i): msgs['GearSkillName'][l] for i, l in skills.items() if msgs['GearSkillName'].get(l)}
     json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
     print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
 
