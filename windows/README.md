@@ -23,9 +23,12 @@ The game is **recompiled on your PC from YOUR copy** of Splatoon 2: no game file
 
 ## Update
 
-Double-click `windows\update.bat`: it downloads the latest version from GitHub, replaces the project files (without
-touching `windows\game`, `work`, `cache` or `Splatoon2`) and runs `setup.bat` again, which only rebuilds what changed.
-No need to download the ZIP again.
+When a new version is out, `Play.bat` asks at start whether to install it (O/N): the update opens in its own window,
+start `Play.bat` again once it is done. Set `INKSPLASH_NO_UPDATE_CHECK=1` to skip the question.
+
+You can also double-click `windows\update.bat` yourself: it downloads the latest version from GitHub, replaces the
+project files (without touching `windows\game`, `work`, `cache` or `Splatoon2`) and runs `setup.bat` again, which only
+rebuilds what changed. No need to download the ZIP again.
 
 ## Online
 
