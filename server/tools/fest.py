@@ -2,7 +2,7 @@
 
     python3 fest.py build FEST.json OUT_DIR --base BASE_FESDATA_DIR
 
-FEST.json: {"id": 4901, "announce": "...Z", "start": "...Z", "end": "...Z", "result": "...Z",
+FEST.json: {"id": 4901, "special": "SEL" (optional, see build), "announce": "...Z", "start": "...Z", "end": "...Z", "result": "...Z",
             "teams": [{"name": {"fr": "NEIGE", "en": "SNOW"}, "short": {...}, "color": "#8fd8ff", "art": "snow.png"}, {...}],
             "news": {"Announce": [["Left", "Happy", {"fr": "...", "en": "..."}], ...], "Start": [...], "ResultA": [...], "ResultB": [...]}}
 art: one picture per team (PNG; transparent, or on a plain light background that is cut out). The tool styles both the
@@ -378,6 +378,9 @@ def build(spec_path, out_dir, base_dir):
     old_id = root['FestivalId'].v if isinstance(root['FestivalId'], T) else root['FestivalId']
     root['FestivalId'] = T(root['FestivalId'].t, spec['id']) if isinstance(root['FestivalId'], T) else spec['id']
     root['Time'] = {k: fes_time(spec[k.lower()]) for k in ('Announce', 'Start', 'End', 'Result')}
+    # SpecialType: the game's special festival kinds (main: "Invalid, SquidOctopus, KAB, OME, KVW, HAR, SAI, SEL"),
+    # each with its own Square decorations (Obj_PlazaFesdeco_*). The base file's value is kept unless the spec sets one.
+    if 'special' in spec: root['SpecialType'] = spec['special']
     for i, team in enumerate(spec['teams']):
         rgb = hex_rgb(team['color'])
         root['Teams'][i]['Name'] = {l: pick(team['name'], l) for l in LANGS}

@@ -65,7 +65,10 @@ fi
 # Festival de test, chez soi seulement : INKSPLASH_FES_TEST=<dossier fesdata fait par server/tools/fest.py>. Le contenu
 # BCAT du serveur est copié dans $state/bcat-test avec ce dossier Festival à la place (le téléchargement normal n'est
 # pas touché ; sans la variable, tout redevient comme avant).
-if [ -n "${INKSPLASH_FES_TEST:-}" ] && [ -f "$INKSPLASH_FES_TEST/Festival.byaml" ]; then
+INKSPLASH_FES_TEST="${INKSPLASH_FES_TEST/#\~/$HOME}"   # (fish leaves a "~" after "=" as it is)
+if [ -n "${INKSPLASH_FES_TEST:-}" ] && [ ! -f "$INKSPLASH_FES_TEST/Festival.byaml" ]; then
+    echo "Festival de test introuvable : $INKSPLASH_FES_TEST (pas de Festival.byaml) : ignoré"
+elif [ -n "${INKSPLASH_FES_TEST:-}" ]; then
     t="$state/bcat-test"
     rm -rf "$t" && mkdir -p "$t"
     for d in "${INKSPLASH_BCAT_DIR:-$state/online/bcat}"/*/; do
