@@ -62,6 +62,19 @@ if [ -n "${INKSPLASH_SERVER_IP:-}" ]; then
     export INKSPLASH_ACCOUNT_FILE="${INKSPLASH_ACCOUNT_FILE:-$state/online/account.txt}"
     export INKSPLASH_BCAT_DIR="${INKSPLASH_BCAT_DIR:-$state/online/bcat}"
 fi
+# Festival de test, chez soi seulement : INKSPLASH_FES_TEST=<dossier fesdata fait par server/tools/fest.py>. Le contenu
+# BCAT du serveur est copié dans $state/bcat-test avec ce dossier Festival à la place (le téléchargement normal n'est
+# pas touché ; sans la variable, tout redevient comme avant).
+if [ -n "${INKSPLASH_FES_TEST:-}" ] && [ -f "$INKSPLASH_FES_TEST/Festival.byaml" ]; then
+    t="$state/bcat-test"
+    rm -rf "$t" && mkdir -p "$t"
+    for d in "${INKSPLASH_BCAT_DIR:-$state/online/bcat}"/*/; do
+        [ -d "$d" ] && [ "$(basename "$d")" != fesdata ] && cp -r "$d" "$t/"
+    done
+    mkdir -p "$t/fesdata" && cp "$INKSPLASH_FES_TEST"/*.byaml "$INKSPLASH_FES_TEST"/*.bfres "$INKSPLASH_FES_TEST"/*.szs "$t/fesdata/" 2>/dev/null
+    export INKSPLASH_BCAT_DIR="$t"
+    echo "Festival de test : $INKSPLASH_FES_TEST"
+fi
 export LD_LIBRARY_PATH="$work/deps/sdl3-install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # INKSPLASH_MEMCHECK=1 (diagnostic) : la mémoire libérée est remplie (glibc perturb) : une lecture après libération
 # plante plus tôt, plus près du coupable. (glibc.malloc.check=3 / libc_malloc_debug : inutilisable, le pilote NVIDIA libère
