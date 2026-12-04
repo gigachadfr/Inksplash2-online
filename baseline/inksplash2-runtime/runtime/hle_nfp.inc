@@ -1,10 +1,10 @@
 // amiibo (nn::nfp): a virtual NFC reader on controller 1 (included by hle_hid.cpp).
 //
-// When the game starts looking for an amiibo (StartDetection: the amiibo box in the lobby, Splatoon 2 2026-12-03), a
-// file dialog opens: an amiibo dump (.bin, 532/540/572 bytes, NTAG215 pages) or a Flipper Zero .nfc (text, "Page N: ..").
-// Cancelled: nothing is put on the reader (the game keeps waiting until it is backed out of); the next StartDetection
-// after a StopDetection asks again (not while a cancelled search keeps restarting: the equipment menu). INKSPLASH_AMIIBO=<file>:
-// that file every time, no dialog.
+// While the game is looking for an amiibo (StartDetection: the amiibo box in the lobby, the equipment menu...), pressing the
+// RIGHT STICK (R3, without L3: L3 + R3 is the graphics menu) opens a file dialog: an amiibo dump (.bin, 532/540/572 bytes,
+// NTAG215 pages) or a Flipper Zero .nfc (text, "Page N: .."). The menus search all the time, so the dialog no longer opens
+// by itself (user 2026-12-05). Cancelled: nothing is put on the reader; R3 again asks again. Not on a pad-less test
+// instance (INKSPLASH_NO_PAD: it replays the player's input). INKSPLASH_AMIIBO=<file>: that file every time, no dialog.
 //
 // What is read from the file is only what an amiibo stores in clear: its serial number (UID) and the model (character,
 // variant, type, model number, series: pages 0x15-0x16). The game data area and the owner settings are encrypted with
@@ -44,15 +44,12 @@ struct Area {                 // <userdata>/amiibo/<UID>.bin
 std::mutex mu;
 bool g_init;
 DeviceState g_state = kInit;
-bool g_have_tag, g_mounted, g_have_area, g_area_open, g_ask = true;
+bool g_have_tag, g_mounted, g_have_area, g_area_open;
 Tag g_tag;
 Area g_area;
 std::atomic<int> g_dialog{0};   // 1 open
-// The equipment menu restarts detection in a loop (user 2026-12-03: "it opens the window all the time there"): once a
-// dialog is cancelled, no new one while the game restarts detection less than kQuietMs after stopping it.
-constexpr u64 kQuietMs = 5000;
-bool g_suppress;
-u64 g_last_stop_ms;
+bool g_rs_was_down;              // (R3 edge)
+bool g_hinted;                   // (the "press R3" hint, once per search)
 u64 now_ms() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::string g_picked;           // (dialog thread -> poll) chosen file, "" = cancelled
 bool g_picked_ready;
@@ -243,7 +240,7 @@ std::string pick_file() {
 
 void open_dialog() {   // (mu held)
     if (g_dialog.exchange(1)) return;
-    printf("[nfp] the game is looking for an amiibo: file dialog\n");
+    printf("[nfp] R3: amiibo file dialog\n");
     fflush(stdout);
     std::thread([] {
         std::string f = pick_file();
@@ -258,8 +255,7 @@ void poll() {   // (mu held) a chosen file goes on the reader while the game is 
     if (!g_picked_ready) return;
     g_picked_ready = false;
     if (g_picked.empty()) {
-        g_suppress = true;
-        printf("[nfp] no amiibo chosen (no new file dialog while the game keeps searching)\n");
+        printf("[nfp] no amiibo chosen (R3 to try again)\n");
         return;
     }
     if (g_state == kSearching && load_tag(g_picked)) g_have_tag = true, g_state = kTagFound;
@@ -285,6 +281,13 @@ HLE_AS(nfp_ListDevices, "_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii") {
 HLE_AS(nfp_GetNpadId, "_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE") { *(u32*)c->x[0] = 0; c->x[0] = 0; }   // No1
 HLE_AS(nfp_GetDeviceState, "_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE") {
     std::lock_guard<std::mutex> lk(mu);
+    {   // R3 (right stick click, without L3) while the game searches: the file dialog
+        static const bool no_pad = getenv("INKSPLASH_NO_PAD") != nullptr;
+        u64 b = g_pad_buttons.load();
+        bool down = (b & BtnRS) && !(b & BtnLS);
+        if (down && !g_rs_was_down && g_state == kSearching && !no_pad && !g_have_tag) open_dialog();
+        g_rs_was_down = down;
+    }
     poll();
     c->x[0] = g_state;
 }
@@ -294,13 +297,9 @@ HLE_AS(nfp_StartDetection, "_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE") {
     g_have_tag = g_mounted = g_area_open = false;
     if (const char* e = getenv("INKSPLASH_AMIIBO"); e && *e) {
         if (load_tag(e)) g_have_tag = true, g_state = kTagFound;
-    } else if (g_ask) {
-        g_ask = false;   // (again after the next StopDetection)
-        if (g_suppress && now_ms() - g_last_stop_ms < kQuietMs) {
-        } else {
-            g_suppress = false;
-            open_dialog();
-        }
+    } else if (!g_hinted) {
+        g_hinted = true;
+        printf("[nfp] the game is looking for an amiibo: R3 (right stick) to choose a file\n");
     }
     c->x[0] = 0;
 }
@@ -308,8 +307,7 @@ HLE_AS(nfp_StopDetection, "_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE") {
     std::lock_guard<std::mutex> lk(mu);
     g_state = kInit;
     g_have_tag = g_mounted = g_area_open = false;
-    g_ask = true;
-    g_last_stop_ms = now_ms();
+    g_hinted = false;
     c->x[0] = 0;
 }
 HLE_AS(nfp_Mount, "_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE") {

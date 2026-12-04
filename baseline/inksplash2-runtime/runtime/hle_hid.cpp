@@ -1256,6 +1256,7 @@ static void vpad_merge(HostInput& in) {
 // The refresh clock is steady_clock (QueryPerformanceCounter): GetTickCount64 advances in 15.6 ms steps, so a read
 // could get input up to ~15 ms old (input latency, user 2026-10-15). INKSPLASH_INPUT_TICK=1: the old tick clock (A/B).
 // "[hid] input age" logs how old the returned sample was at each read (avg / max per 10 s, first minute).
+static std::atomic<u64> g_pad_buttons{0};   // (the player's merged buttons, last poll: hle_nfp.inc R3 = amiibo dialog)
 static HostInput host_input() {
     static std::mutex mtx;
     static HostInput cur;
@@ -1291,6 +1292,7 @@ static HostInput host_input() {
         mirror_send(in);               // (INKSPLASH_MIRROR_OUT: before the replayed input, so two instances never echo)
         mirror_merge(in);              // (INKSPLASH_MIRROR_IN)
         input_replay(in);              // (INKSPLASH_INPUT_REPLAY)
+        g_pad_buttons = in.buttons;
         stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
         // Graphics menu (hle_osd.cpp): L3 + R3 or F10; while it is open the game sees no input
         if (osd_menu_input(in.buttons | scripted_buttons(), g_f10_down)) in = {};
