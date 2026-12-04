@@ -173,13 +173,15 @@ std::mutex g_where_m;
 Where g_where;
 std::string g_sector;   // (last Octo Canyon sector visited: its missions belong to it)
 
-Where classify(const std::string& code) {
-    Where w; w.code = code;
+Where classify(const std::string& code_in) {
+    std::string code = code_in;
+    if (code.size() > 5 && code.compare(code.size() - 5, 5, "_Octa") == 0) code.erase(code.size() - 5);   // (DLC models)
+    Where w; w.code = code_in;
     auto has = [&](const char* s) { return code.find(s) != std::string::npos; };
     std::string trimmed = code;   // (models of missions drop the map's trailing "00")
     while (!trimmed.empty() && isdigit((unsigned char)trimmed.back())) trimmed.pop_back();
     if (code.rfind("Plaza", 0) == 0 || code.rfind("Room_", 0) == 0) w.place = Place::Square;   // (Room_*: the Square's shops)
-    else if (code.rfind("BaseCamp", 0) == 0) w.place = Place::Octo;   // (the Octo Expansion hub, Deepsea Metro: shared models)
+    else if (code.rfind("BaseCamp", 0) == 0 || code == "CentralStation") w.place = Place::Octo;   // (the Octo Expansion hub, Deepsea Metro: shared models)
     else if (code.rfind("World", 0) == 0) {
         w.place = Place::Canyon;
         w.name = find(g_texts.world, code.substr(0, 7));
@@ -204,6 +206,27 @@ Where classify(const std::string& code) {
         if (!w.name.empty() || code.rfind("Boss", 0) == 0) w.place = Place::CanyonMission;
     }
     return w;
+}
+
+// content:/Env/<area>.szs: each area's lighting (Plaza00, Fld_World01, BaseCampOcta00, Fld_<mission>...): only names
+// that are a known place count (Default, MiniMap, SkyParam... are shared)
+void env_opened(const char* path) {
+    const char* f = strstr(path, "Env/");
+    if (!f) return;
+    std::string code(f + 4);
+    code = code.substr(0, code.find('.'));
+    if (code.rfind("Fld_", 0) == 0) code.erase(0, 4);
+    if (code.rfind("BaseCampOcta", 0) == 0) code = "BaseCamp" + code.substr(12);
+    if (code.rfind("Shop", 0) == 0) code = "Plaza00";
+    Where w = classify(code);
+    if (w.place == Place::None) return;
+    std::lock_guard<std::mutex> l(g_where_m);
+    if (w.place == Place::Canyon && !w.name.empty()) g_sector = w.name;
+    if (w.place == Place::CanyonMission) w.sector = g_sector;
+    // (a level's Env names it less precisely than its model: keep the model's name when both say the same place)
+    if (w.place == g_where.place && !g_where.name.empty() && w.name.empty()) return;
+    if (w.code != g_where.code) printf("[rpc] now in %s (%s, from its lighting)\n", code.c_str(), w.name.empty() ? "-" : w.name.c_str());
+    g_where = w;
 }
 
 void map_opened(const char* path) {
@@ -510,11 +533,13 @@ void rpc_file_opened(const char* path) {
     static std::mutex m;
     static std::set<std::string> seen;
     std::lock_guard<std::mutex> l(m);
-    if (seen.size() < 20000 && seen.insert(path).second) printf("[rpc-trace] %s\n", path);
+    bool every = strstr(path, "/Env/") || strstr(path, "Model/Fld_");   // (these each time: do they load again on return?)
+    if (seen.size() < 20000 && (seen.insert(path).second || every)) printf("[rpc-trace] %s\n", path);
 }
 void rpc_map_opened(const char* path) {
-    if (!strstr(path, "Model/Fld_") || !rpc::enabled()) return;
+    bool model = strstr(path, "Model/Fld_") != nullptr, env = strstr(path, "/Env/") != nullptr;
+    if ((!model && !env) || !rpc::enabled()) return;
     static std::once_flag once;
     std::call_once(once, [] { rpc::load_texts(); });
-    rpc::map_opened(path);
+    if (model) rpc::map_opened(path); else rpc::env_opened(path);
 }

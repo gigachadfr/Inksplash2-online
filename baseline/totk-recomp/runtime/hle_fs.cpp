@@ -341,7 +341,7 @@ HLE_AS(fs_OpenFile, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci") {
     if (h == kNoFile) { c->x[0] = kPathNotFound; return; }
     g_opens_ok++;
     rpc_file_opened(p);
-    if (strstr(p, "Model/Fld_")) rpc_map_opened(p);   // (Discord Rich Presence: which stage / mission / station is loaded)
+    if (strstr(p, "Model/Fld_") || strstr(p, "/Env/")) rpc_map_opened(p);   // (Discord Rich Presence: which stage / mission / station is loaded)
     std::lock_guard<std::mutex> l(g_h_mtx);
     g_files.push_back(new HFile{ h, mode, hp });
     *(u64*)c->x[0] = g_files.size(); c->x[0] = 0;
