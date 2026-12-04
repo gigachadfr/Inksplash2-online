@@ -5,13 +5,19 @@
 FEST.json: {"id": 4901, "special": "SEL" (optional, see build), "announce": "...Z", "start": "...Z", "end": "...Z", "result": "...Z",
             "teams": [{"name": {"fr": "NEIGE", "en": "SNOW"}, "short": {...}, "color": "#8fd8ff", "art": "snow.png"}, {...}],
             "news": {"Announce": [["Left", "Happy", {"fr": "...", "en": "..."}], ...], "Start": [...], "ResultA": [...], "ResultB": [...]}}
+or, one script per language (the web editor's format; a language without one, or without one news: English, else
+French): "script": {"fr": {"Announce": [["Left", "Happy", "..."], ...], ...}, "de": {...}}; team "name" / "short":
+{"fr": ..., "en": ..., "de": ...}. Languages: fr en de es it nl ru ja (the game's EU and US versions share them).
+news: Left = Pearl, Right = Marina; emotions seen in the game's own files: Happy, Talk. ResultA is shown when the
+SECOND team wins, ResultB when the first one does (the game's FrostyFest, Family / Friends: ResultA = "the power of
+friendship was too much for Team Fam", ResultB = Pearl's rap for Team Family, the first team).
 art: one picture per team (PNG; transparent, or on a plain light background that is cut out). The tool styles both the
 same way (flat colours, sticker outline) and makes the five textures from fixed templates: the vote panel (910x540), the
 two team icons (128x128), the two Splatfest tee prints (480x480, our own tee template). BASE_FESDATA_DIR: an existing
 fesdata folder whose Festival.byaml / *.bfres give the file layout (formats, sizes, mip counts, other settings); only
 their texture data, the festival id in the texture names, the dates, teams and announcement texts are replaced.
 """
-import json, math, os, shutil, struct, sys
+import json, math, os, re, shutil, struct, sys
 from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
 
@@ -339,33 +345,83 @@ def make_panel(arts, colours, size=(910, 540)):
         img.paste(st, (i * w // 2 + (w // 2 - 380) // 2, (h - 380) // 2), st)
     return img
 
-def make_tee(art, fabric=(214, 214, 218), size=480):
-    """our own tee template: plain fabric with light seams and grain; the team print on the chest and the back
-    (the same places the game's tee layout puts them)"""
+def make_tee(art, colour, tint=0.45, size=480):
+    """our own tee template: fabric in a light shade of the team colour (the game draws the tee's albedo as it is, it
+    does not tint it), with a fine grain; the team print on the back and the chest, in the places and sizes of the
+    game's own tee prints (480 px layout: back centred (110,132) ~104 px, chest centred (305,118) ~92 px; the UV
+    islands around them are small, a bigger print spills onto the sleeves and the lower front)"""
     import random
+    fabric = tuple(int(240 + (c - 240) * tint) for c in colour)
     img = Image.new('RGB', (size, size), fabric); px = img.load(); rnd = random.Random(3)
     for y in range(size):
         for x in range(size):
             if (x * 7 + y * 13) % 5 == 0:
-                v = rnd.randint(-6, 6); p = px[x, y]; px[x, y] = (p[0] + v, p[1] + v, p[2] + v)
-    d = ImageDraw.Draw(img)
-    seam = shade(fabric, 0.86)
-    for y in (int(size * 0.52), int(size * 0.53)): d.line((0, y, size, y), fill=seam, width=2)
-    for x in (int(size * 0.6),): d.line((x, 0, x, int(size * 0.5)), fill=seam, width=2)
-    for cx, cy, s in ((0.23, 0.30, 0.30), (0.71, 0.24, 0.24)):   # back (big), chest (small)
-        st = sticker(art, int(size * s))
-        img.paste(st, (int(size * cx - st.width / 2), int(size * cy - st.height / 2)), st)
+                v = rnd.randint(-6, 6); p = px[x, y]; px[x, y] = tuple(max(0, min(255, c + v)) for c in p)
+    k = size / 480
+    for cx, cy, s in ((110, 132, 104), (305, 118, 92)):   # back, chest
+        st = sticker(art, int(s * k))
+        img.paste(st, (int(cx * k - st.width / 2), int(cy * k - st.height / 2)), st)
     return img
 
 # ---------------------------------------------------------------- Festival.byaml
 LANGS = ['EUde', 'EUen', 'EUes', 'EUfr', 'EUit', 'EUnl', 'EUru', 'JPja', 'USen', 'USes', 'USfr']
-def pick(text, lang): return text.get('fr') if lang in ('EUfr', 'USfr') else text.get('en', text.get('fr'))
+CODE = {l: l[2:] for l in LANGS}   # (the game's language -> ours: de en es fr it nl ru ja; EU and US share one text)
+KINDS = ('Announce', 'Start', 'ResultA', 'ResultB')
 
-def news_lines(lines, lang):
-    out, n = [], len(lines)
-    for i, (speaker, emotion, text) in enumerate(lines):
+def pick(text, lang):   # {code: text} -> the text for a game language (else English, else French)
+    return text.get(CODE[lang]) or text.get('en') or text.get('fr')
+
+WRAP = 40   # (columns per line in the news box: wider lines are cut off on both sides and overlap the next line)
+
+def cols(t):   # display width: full-width characters (Japanese) take two columns
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in t)
+
+def wrap(text, width):
+    """lines of at most `width` columns: at spaces, and anywhere between full-width characters (never before
+    Japanese closing punctuation)"""
+    words = re.findall(r'[^\s\u3000-\u9fff\uff00-\uffef]+[\u3001\u3002\u300d\uff01\uff1f]*|[\u3000-\u9fff\uff00-\uffef][\u3001\u3002\u300d\uff01\uff1f\u30fc]*', text)
+    lines, cur = [], ''
+    for w in words:
+        sep = ' ' if cur and not (cols(w[0]) == 2 or cols(cur[-1]) == 2) else ''
+        if cur and cols(cur + sep + w) > width:
+            lines.append(cur); cur = w
+        else:
+            cur += sep + w
+    if cur: lines.append(cur)
+    return lines
+
+def bubbles(text, width=WRAP):
+    """one line of dialogue -> the texts of its bubbles: at most 2 lines of `width` columns each (joined by "\\n");
+    a longer line is split into more bubbles, at a sentence end when there is one"""
+    if cols(text) <= width: return [text]
+    lines = wrap(text, width)
+    if len(lines) <= 2: return ['\n'.join(lines)]
+    for ends in r'(?<=[.!?…:]) |(?<=[。！？])', r'(?<=[,;]) |(?<=、)':   # (the last sentence end, else comma, whose first part fits one bubble)
+        best = None
+        for m in re.finditer(ends, text):
+            if m.start() == 0 or m.end() >= len(text): continue
+            if len(wrap(text[:m.start()], width)) <= 2 and cols(text[m.end():]) >= 12: best = m
+        if best: return bubbles(text[:best.start()].rstrip(), width) + bubbles(text[best.end():].lstrip(), width)
+    return ['\n'.join(lines[i:i + 2]) for i in range(0, len(lines), 2)]
+
+def script(spec, kind, lang):
+    """the replies of one news for a game language: [(speaker, emotion, text)]. spec "script": {code: {kind: [[speaker,
+    emotion, text]]}} (one script per language, any length; a missing one: English, else French); or the older
+    "news": {kind: [[speaker, emotion, {code: text}]]}"""
+    if 'script' in spec:
+        sc = spec['script']
+        for code in (CODE[lang], 'en', 'fr'):
+            if sc.get(code, {}).get(kind): return [tuple(x) for x in sc[code][kind]]
+        return []
+    return [(sp, emo, pick(text, lang)) for sp, emo, text in spec['news'][kind]]
+
+def news_lines(lines):
+    flat = [(sp, emo if k == 0 else 'Talk', t) for sp, emo, text in lines for k, t in enumerate(bubbles(text))]
+    out, n = [], len(flat)
+    for i, (speaker, emotion, text) in enumerate(flat):
         cam = 'Invalid' if i == 0 else 'Normal' if i == n - 1 and n > 1 else speaker
-        out.append({'CameraType': cam, 'Command': 'Speak', 'Emotion': emotion, 'Speaker': speaker, 'Text': pick(text, lang), 'WaitButton': 'True'})
+        out.append({'CameraType': cam, 'Command': 'Speak', 'Emotion': emotion, 'Speaker': speaker, 'Text': text, 'WaitButton': 'True'})
     return out
 
 def fes_time(s):
@@ -378,8 +434,14 @@ def build(spec_path, out_dir, base_dir):
     old_id = root['FestivalId'].v if isinstance(root['FestivalId'], T) else root['FestivalId']
     root['FestivalId'] = T(root['FestivalId'].t, spec['id']) if isinstance(root['FestivalId'], T) else spec['id']
     root['Time'] = {k: fes_time(spec[k.lower()]) for k in ('Announce', 'Start', 'End', 'Result')}
-    # SpecialType: the game's special festival kinds (main: "Invalid, SquidOctopus, KAB, OME, KVW, HAR, SAI, SEL"),
-    # each with its own Square decorations (Obj_PlazaFesdeco_*). The base file's value is kept unless the spec sets one.
+    # SpecialType: the game's special festival kinds (main: "Invalid, SquidOctopus, KAB, OME, KVW, HAR, SAI, SEL").
+    # Seen in game (running festival; with SAI and KAB the title screen shows the game's one special logo, "Splatoween"):
+    #   OME = Christmas Square (tree, garlands, snow: Obj_PlazaFesdeco_*OME, VR_SkyOME)
+    #   KAB = Halloween Square (full moon, green slime garlands)
+    #   HAR = party Square (big patterned discs, party hats)
+    #   SAI = Final Fest Square (barbed wire, Order / Chaos flags: Obj_PlazaFesdeco_bigflag_*SAI)
+    #   SquidOctopus, KVW, SEL: the normal festival Square.
+    # The base file's value is kept unless the spec sets one.
     if 'special' in spec: root['SpecialType'] = spec['special']
     for i, team in enumerate(spec['teams']):
         rgb = hex_rgb(team['color'])
@@ -387,19 +449,23 @@ def build(spec_path, out_dir, base_dir):
         root['Teams'][i]['ShortName'] = {l: pick(team.get('short', team['name']), l) for l in LANGS}
         root['Teams'][i]['Color'] = [T(0xD2, c / 255) for c in rgb] + [T(0xD2, 1.0)]
     news = []
-    for kind in ('Announce', 'Start', 'ResultA', 'ResultB'):
+    for kind in KINDS:
         entry = {'NewsType': kind}
-        for l in LANGS: entry[l] = news_lines(spec['news'][kind], l)
+        for l in LANGS: entry[l] = news_lines(script(spec, kind, l))
         news.append(entry)
     root['News'] = news
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(os.path.join(out_dir, 'preview'), exist_ok=True)
     open(os.path.join(out_dir, 'Festival.byaml'), 'wb').write(byml_dump(root, ver))
+    # (the bubbles as the game will show them, for the web editor: preview/news.json)
+    prev = {kind: {CODE[l]: [[x['Speaker'], x['Text']] for x in news_lines(script(spec, kind, l))] for l in LANGS if not l.startswith('US')}
+            for kind in KINDS}
+    json.dump(prev, open(os.path.join(out_dir, 'preview', 'news.json'), 'w'), ensure_ascii=False)
     arts = [Image.open(os.path.join(here, t['art'])) for t in spec['teams']]
     colours = [hex_rgb(t['color']) for t in spec['teams']]
     images = {'Panel_{id}': make_panel(arts, colours),
               'Icon_{id}_TeamA': sticker(arts[0], 128), 'Icon_{id}_TeamB': sticker(arts[1], 128),
-              'M_body_{id}_TeamA_Alb': make_tee(arts[0]), 'M_body_{id}_TeamB_Alb': make_tee(arts[1])}
-    os.makedirs(os.path.join(out_dir, 'preview'), exist_ok=True)
+              'M_body_{id}_TeamA_Alb': make_tee(arts[0], colours[0], spec.get('tee_tint', 0.45)),
+              'M_body_{id}_TeamB_Alb': make_tee(arts[1], colours[1], spec.get('tee_tint', 0.45))}
     for k, im in images.items(): im.save(os.path.join(out_dir, 'preview', k.format(id=spec['id']) + '.png'))
     for f in ('PanelTexture.bfres', 'IconTexture.bfres', 'HapTexture.bfres'):
         replace_textures(os.path.join(base_dir, f), os.path.join(out_dir, f), images, old_id, spec['id'])

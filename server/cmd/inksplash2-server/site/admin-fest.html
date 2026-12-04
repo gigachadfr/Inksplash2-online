@@ -1,0 +1,161 @@
+{{define "line"}}
+<li class="line" data-line>
+  <div class="line-head">
+    <select name="{{.P}}speaker" aria-label="Qui parle">
+      <option value="Left" {{if eq .L.Speaker "Left"}}selected{{end}}>Perle</option>
+      <option value="Right" {{if eq .L.Speaker "Right"}}selected{{end}}>Marina</option>
+    </select>
+    <select name="{{.P}}emotion" aria-label="Expression">
+      <option value="Talk" {{if eq .L.Emotion "Talk"}}selected{{end}}>Parle</option>
+      <option value="Happy" {{if eq .L.Emotion "Happy"}}selected{{end}}>Joyeuse</option>
+    </select>
+    <span class="line-tools">
+      <button type="button" class="icon" data-up title="Monter" aria-label="Monter">↑</button>
+      <button type="button" class="icon" data-down title="Descendre" aria-label="Descendre">↓</button>
+      <button type="button" class="icon danger" data-del title="Supprimer" aria-label="Supprimer">✕</button>
+    </span>
+  </div>
+  <textarea name="{{.P}}text" rows="2" data-count aria-label="Texte">{{.L.Text}}</textarea>
+</li>
+{{end}}
+
+{{define "content"}}{{with .Data}}
+<p><a href="/admin/festivals">← Festivals</a></p>
+<h1 class="tilt">{{.S.Title}}</h1>
+
+<div class="pills fest-state">
+  {{if .Active}}<span class="tag lime">Servi aux joueurs en ce moment</span>{{end}}
+  {{if .S.Enabled}}<span class="tag">Publié</span>{{else}}<span class="tag ghost">Brouillon (pas servi)</span>{{end}}
+  {{if .Built}}<span class="tag">Généré le {{fr .Built.At}}</span>{{if .Stale}}<span class="tag orange">Modifié depuis : à regénérer</span>{{end}}{{else}}<span class="tag orange">Pas encore généré</span>{{end}}
+</div>
+{{if .Problems}}
+<div class="card problems" role="alert">
+  <h2 class="sticker orange">À corriger avant de générer</h2>
+  <ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul>
+</div>
+{{end}}
+
+<form method="post" action="/admin/festivals/{{.Slug}}" enctype="multipart/form-data" class="fest-form" id="fest">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+
+<section class="card">
+  <h2 class="sticker">Général</h2>
+  <div class="fields">
+    <label class="wide"><span>Nom (pour toi, pas dans le jeu)</span><input name="title" value="{{.S.Title}}" maxlength="80"></label>
+    <label><span>Numéro du festival</span><input name="id" value="{{.S.ID}}" inputmode="numeric" pattern="[0-9]+"></label>
+    <label><span>Décor du Square</span>
+      <select name="special">{{range .Specials}}<option value="{{.Key}}" {{if eq .Key $.Data.S.Special}}selected{{end}}>{{.Label}}</option>{{end}}</select>
+    </label>
+    <label class="check wide"><input type="checkbox" name="enabled" value="1" {{if .S.Enabled}}checked{{end}}> <span>Publié : servi aux joueurs à partir de l'annonce</span></label>
+  </div>
+  <p class="note">Le numéro : le jeu ne remontre pas les dialogues d'un numéro qu'il a déjà affiché. Garde-le, sauf pour revoir les dialogues en test.</p>
+</section>
+
+<section class="card">
+  <h2 class="sticker purple">Dates (heure de Paris)</h2>
+  <div class="fields">
+    <label><span>Annonce</span><input type="datetime-local" name="announce" value="{{.Dates.announce}}"></label>
+    <label><span>Début</span><input type="datetime-local" name="start" value="{{.Dates.start}}"></label>
+    <label><span>Fin</span><input type="datetime-local" name="end" value="{{.Dates.end}}"></label>
+    <label><span>Résultats</span><input type="datetime-local" name="result" value="{{.Dates.result}}"></label>
+  </div>
+  <p class="note">Les joueurs reçoivent le festival au lancement du jeu une fois l'annonce passée. Le jeu enchaîne seul les étapes : vote, festival, résultats.</p>
+</section>
+
+<div class="grid2">
+{{range $i, $t := .S.Teams}}
+<section class="card fteam" style="--team: {{if $t.Color}}{{$t.Color}}{{else}}#888888{{end}}">
+  <h2 class="sticker" style="background: var(--team)">Équipe {{inc $i}}</h2>
+  <div class="fields">
+    <label><span>Couleur</span><input type="color" name="t{{$i}}_color" value="{{if $t.Color}}{{$t.Color}}{{else}}#888888{{end}}" data-team-color></label>
+  </div>
+  <div class="art">
+    {{if $t.Art}}<img src="/admin/festivals/{{$.Data.Slug}}/f/{{$t.Art}}?v={{$.Data.Stamp}}" alt="Image actuelle de l'équipe {{inc $i}}" loading="lazy">{{else}}<div class="art-empty">Pas d'image</div>{{end}}
+    <label><span>Nouvelle image (PNG transparent, ou sur fond clair uni)</span><input type="file" name="t{{$i}}_art" accept="image/png,image/jpeg,image/webp"></label>
+  </div>
+</section>
+{{end}}
+</div>
+
+<section class="card">
+  <h2 class="sticker orange">Tee du festival</h2>
+  <label class="range"><span>Teinte du tissu (0 = blanc, 1 = couleur de l'équipe)</span>
+    <input type="range" name="tint" min="0" max="1" step="0.05" value="{{.Tint}}" data-out="tint-out"> <output id="tint-out">{{.Tint}}</output></label>
+</section>
+
+<section class="card texts">
+  <h2 class="sticker pink">Textes</h2>
+  <p class="muted">Une version par langue du jeu. Le français et l'anglais sont obligatoires ; une langue laissée vide (ou une partie vide) prend l'anglais. Le <b>nom court</b> sert aussi aux titres que le jeu donne aux joueurs (« Neige » + son propre mot de rang).</p>
+  <div class="import">
+    <label><span>Importer des .txt (un par langue : fr.txt, en.txt, de.txt…) : ils remplacent les textes de leur langue à l'enregistrement</span>
+      <input type="file" name="texts" accept=".txt,text/plain" multiple></label>
+    <p class="muted small">Télécharger en .txt :{{range .Langs}} <a href="/admin/festivals/{{$.Data.Slug}}/f/{{.Code}}.txt">{{.Code}}</a>{{end}} (une langue vide donne l'anglais, prêt à traduire).</p>
+  </div>
+  <div class="tabs" role="tablist" data-tabs>
+    {{range .Langs}}<button type="button" role="tab" data-tab="{{.Code}}" class="tab {{.State}}" title="{{if eq .State "complete"}}complet{{else if eq .State "partial"}}en partie (l'anglais pour le reste){{else}}vide : l'anglais{{end}}">{{.Label}}</button>{{end}}
+  </div>
+  {{range $lang := .Langs}}
+  <div class="lang-panel" data-panel="{{.Code}}" role="tabpanel">
+    <h3 class="lang-title">{{.Label}} {{if eq .State "complete"}}<span class="tag lime">complet</span>{{else if eq .State "partial"}}<span class="tag orange">en partie : l'anglais pour le reste</span>{{else}}<span class="tag ghost">vide : l'anglais est utilisé</span>{{end}}</h3>
+    <div class="fields">
+      <label><span>Équipe 1 : nom</span><input name="{{.Code}}_t0_name" value="{{index .Names 0}}" maxlength="40"></label>
+      <label><span>Équipe 1 : nom court</span><input name="{{.Code}}_t0_short" value="{{index .Shorts 0}}" maxlength="40" placeholder="(comme le nom)"></label>
+      <label><span>Équipe 2 : nom</span><input name="{{.Code}}_t1_name" value="{{index .Names 1}}" maxlength="40"></label>
+      <label><span>Équipe 2 : nom court</span><input name="{{.Code}}_t1_short" value="{{index .Shorts 1}}" maxlength="40" placeholder="(comme le nom)"></label>
+    </div>
+    {{range .Kinds}}
+    <div class="dialog" data-kind="{{.Key}}">
+      <h4>{{.Label}}</h4>
+      <p class="muted small">{{.Help}}</p>
+      {{$p := printf "%s_%s_" $lang.Code .Key}}
+      <ol class="lines" data-lines>
+        {{range .Lines}}{{template "line" (dict "P" $p "L" .)}}{{end}}
+      </ol>
+      <template data-tpl>{{template "line" (dict "P" $p "L" (blankLine))}}</template>
+      <button type="button" class="btn small ghost" data-add>+ Ajouter une réplique</button>
+      {{if .Preview}}
+      <details class="preview">
+        <summary>Bulles de la dernière génération</summary>
+        <ol class="bubbles">{{range .Preview}}<li class="bubble {{index . 0}}"><b>{{if eq (index . 0) "Left"}}Perle{{else}}Marina{{end}}</b><span>{{index . 1}}</span></li>{{end}}</ol>
+      </details>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+</section>
+
+<div class="savebar">
+  <button class="btn ghost" name="op" value="save">Enregistrer</button>
+  <button class="btn" name="op" value="build">Enregistrer et générer</button>
+</div>
+</form>
+
+{{if .Built}}
+<section class="card">
+  <h2 class="sticker">Rendu (dernière génération)</h2>
+  <div class="textures">
+    {{range .Textures}}<figure><img src="/admin/festivals/{{$.Data.Slug}}/f/{{.}}.png?v={{$.Data.Stamp}}" alt="{{.}}" loading="lazy"><figcaption>{{.}}</figcaption></figure>{{end}}
+  </div>
+  <p><a class="btn small ghost" href="/admin/festivals/{{.Slug}}/f/fesdata.zip">Télécharger pour tester en local</a></p>
+  <p class="note">Décompresse-le, puis : <code>INKSPLASH_FES_TEST=$HOME/chemin/fes-{{.Slug}} ~/Documents/splat/inksplash2.sh</code></p>
+</section>
+{{end}}
+{{if .Log}}
+<details class="card log"><summary>Journal de la dernière génération</summary><pre>{{.Log}}</pre></details>
+{{end}}
+
+<section class="card danger-zone">
+  <h2 class="sticker purple">Autres actions</h2>
+  <form method="post" action="/admin/festivals" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="copy"><input type="hidden" name="slug" value="{{.Slug}}">
+    <button class="btn small ghost">Dupliquer (nouveau numéro, brouillon)</button>
+  </form>
+  <form method="post" action="/admin/festivals" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="slug" value="{{.Slug}}">
+    <label class="sr" for="confirm">Nom du dossier</label>
+    <input id="confirm" name="confirm" placeholder="Recopie « {{.Slug}} » pour supprimer" autocomplete="off">
+    <button class="btn small danger">Supprimer</button>
+  </form>
+</section>
+{{end}}{{end}}

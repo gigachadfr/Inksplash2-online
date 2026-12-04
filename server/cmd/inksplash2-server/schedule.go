@@ -94,6 +94,7 @@ type Schedule struct {
 
 type scheduler struct {
 	bcat, namesPath string
+	fesDir          func() string // (the served fesdata: festadmin.go)
 	mu              sync.Mutex
 	sum             [32]byte
 	names           nameTable
@@ -104,7 +105,9 @@ type scheduler struct {
 }
 
 func newScheduler(bcatDir, dataDir string) *scheduler {
-	return &scheduler{bcat: bcatDir, namesPath: filepath.Join(dataDir, "names.json")}
+	s := &scheduler{bcat: bcatDir, namesPath: filepath.Join(dataDir, "names.json")}
+	s.fesDir = func() string { return filepath.Join(s.bcat, "fesdata") }
+	return s
 }
 
 func (s *scheduler) name(m map[string]string, id int64, kind string) string {
@@ -138,7 +141,7 @@ func (s *scheduler) reload() {
 	}
 	s.loaded = time.Now()
 	files := []string{filepath.Join(s.bcat, "vsdata", "VSSetting_0.byaml"), filepath.Join(s.bcat, "coopdata", "CoopSetting.byaml"),
-		filepath.Join(s.bcat, "fesdata", "Festival.byaml"), s.namesPath}
+		filepath.Join(s.fesDir(), "Festival.byaml"), s.namesPath}
 	data := make([][]byte, len(files))
 	h := sha256.New()
 	for i, f := range files {
@@ -284,8 +287,9 @@ func (s *scheduler) Get(now time.Time) Schedule {
 // BCATFiles: how many schedule files are present (status).
 func (s *scheduler) BCATFiles() int {
 	n := 0
-	for _, f := range []string{"vsdata/VSSetting_0.byaml", "coopdata/CoopSetting.byaml", "fesdata/Festival.byaml"} {
-		if _, err := os.Stat(filepath.Join(s.bcat, f)); err == nil {
+	for _, f := range []string{filepath.Join(s.bcat, "vsdata/VSSetting_0.byaml"), filepath.Join(s.bcat, "coopdata/CoopSetting.byaml"),
+		filepath.Join(s.fesDir(), "Festival.byaml")} {
+		if _, err := os.Stat(f); err == nil {
 			n++
 		}
 	}

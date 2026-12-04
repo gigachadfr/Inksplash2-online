@@ -1,5 +1,5 @@
 {
- "id": 4901,
+ "id": 4903,
  "announce": "2026-12-04T06:00:00Z",
  "start": "2026-12-07T18:00:00Z",
  "end": "2026-12-09T18:00:00Z",
@@ -205,48 +205,6 @@
   ],
   "ResultA": [
    [
-    "Right",
-    "Happy",
-    {
-     "fr": "Il neige, il neige ! L'équipe Neige l'emporte !",
-     "en": "It's snowing, it's snowing! Team Snow wins!"
-    }
-   ],
-   [
-    "Left",
-    "Talk",
-    {
-     "fr": "Sérieux ?! Mon sapin gonflable vient de se dégonfler...",
-     "en": "Seriously?! My inflatable tree just deflated..."
-    }
-   ],
-   [
-    "Right",
-    "Talk",
-    {
-     "fr": "Ne t'en fais pas, Perle. Je t'offrirai une écharpe. Une qui ne gratte pas, promis.",
-     "en": "Don't worry, Pearl. I'll get you a scarf. One that doesn't itch, I promise."
-    }
-   ],
-   [
-    "Left",
-    "Talk",
-    {
-     "fr": "...Bon, d'accord. Mais elle sera dorée.",
-     "en": "...Fine. But it's gonna be gold."
-    }
-   ],
-   [
-    "Right",
-    "Talk",
-    {
-     "fr": "Joyeux Noël à tous, et merci d'avoir participé ! Vos prix vous attendent sur la place.",
-     "en": "Happy holidays, everyone, and thanks for taking part! Your prizes are waiting in the Square."
-    }
-   ]
-  ],
-  "ResultB": [
-   [
     "Left",
     "Happy",
     {
@@ -286,6 +244,49 @@
      "en": "Happy holidays, everyone! Your prizes are waiting in the Square."
     }
    ]
+  ],
+  "ResultB": [
+   [
+    "Right",
+    "Happy",
+    {
+     "fr": "Il neige, il neige ! L'équipe Neige l'emporte !",
+     "en": "It's snowing, it's snowing! Team Snow wins!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Sérieux ?! Mon sapin gonflable vient de se dégonfler...",
+     "en": "Seriously?! My inflatable tree just deflated..."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Ne t'en fais pas, Perle. Je t'offrirai une écharpe. Une qui ne gratte pas, promis.",
+     "en": "Don't worry, Pearl. I'll get you a scarf. One that doesn't itch, I promise."
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "...Bon, d'accord. Mais elle sera dorée.",
+     "en": "...Fine. But it's gonna be gold."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Joyeux Noël à tous, et merci d'avoir participé ! Vos prix vous attendent sur la place.",
+     "en": "Happy holidays, everyone, and thanks for taking part! Your prizes are waiting in the Square."
+    }
+   ]
   ]
- }
+ },
+ "special": "OME"
 }

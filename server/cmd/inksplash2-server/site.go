@@ -120,13 +120,21 @@ var siteFuncs = template.FuncMap{
 		}
 		return fmt.Sprintf("/stage/%d.jpg", id)
 	},
-	"statusFR": func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
+	"dict": func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[fmt.Sprint(kv[i])] = kv[i+1]
+		}
+		return m
+	},
+	"blankLine": func() festLine { return festLine{Speaker: "Left", Emotion: "Talk"} },
+	"statusFR":  func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
 }
 
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
 var assetVersion = func() string {
 	h := sha256.New()
-	for _, f := range []string{"site/static/style.css", "site/static/app.js"} {
+	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js"} {
 		b, _ := siteFS.ReadFile(f)
 		h.Write(b)
 	}
@@ -156,6 +164,7 @@ func init() {
 type sitePage struct {
 	Title, Nav string
 	Me         *PlayerView
+	Admin      bool // (festadmin.go: INKSPLASH_ADMINS)
 	CSRF       string
 	Flash      string
 	Site       string
@@ -229,7 +238,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL}
 	if a, sess := w.sessionAccount(r); a != nil {
 		v := w.view(a, false)
-		p.Me, p.CSRF = &v, w.csrfToken(sess)
+		p.Me, p.CSRF, p.Admin = &v, w.csrfToken(sess), w.isAdmin(a)
 	}
 	if c, err := r.Cookie("isw_flash"); err == nil {
 		if b, err := base64.RawURLEncoding.DecodeString(c.Value); err == nil {
@@ -319,6 +328,11 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
 	mux.HandleFunc("GET /plaza", w.pagePlaza)
+	mux.HandleFunc("GET /admin/festivals", w.pageAdminFests)
+	mux.HandleFunc("POST /admin/festivals", w.postAdminFests)
+	mux.HandleFunc("GET /admin/festivals/{slug}", w.pageAdminFest)
+	mux.HandleFunc("POST /admin/festivals/{slug}", w.postAdminFest)
+	mux.HandleFunc("GET /admin/festivals/{slug}/f/{name}", w.adminFestFile)
 	mux.HandleFunc("GET /post/{file}", w.postImage)
 	mux.HandleFunc("GET /connexion", w.webLogin)
 	mux.HandleFunc("POST /deconnexion", func(rw http.ResponseWriter, r *http.Request) {

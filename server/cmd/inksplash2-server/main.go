@@ -31,6 +31,10 @@ func main() {
 		cmdAccount(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "fest-build" {
+		cmdFestBuild(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "friends-all" {
 		cmdFriendsAll(os.Args[2:])
 		return
@@ -105,6 +109,8 @@ func main() {
 		log.Fatal(err)
 	}
 	web.sched = newScheduler(web.bcatDir, *data)
+	web.fests = newFestStore(*data, web.bcatDir)
+	web.sched.fesDir = func() string { return web.bcatSub("fesdata") }
 	stageImages.dir = filepath.Join(*data, "stage-images")
 	web.startInternal(*internalListen)
 	if *devLogin {
@@ -177,6 +183,20 @@ func selfSigned(certPath, keyPath string) error {
 		return err
 	}
 	return os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
+}
+
+// "fest-build -data DIR -bcat DIR SLUG": build a festival made on the website (festadmin.go), as its "Générer" button
+func cmdFestBuild(args []string) {
+	fs := flag.NewFlagSet("fest-build", flag.ExitOnError)
+	data := fs.String("data", "data", "data directory")
+	bcat := fs.String("bcat", os.Getenv("INKSPLASH_BCAT_DIR"), "BCAT directory (its fesdata/ is the base festival)")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		log.Fatal("fest-build [-data DIR] [-bcat DIR] SLUG")
+	}
+	if err := newFestStore(*data, *bcat).build(fs.Arg(0)); err != nil {
+		log.Fatal(err)
+	}
 }
 
 // "account -name X -out FILE": create (or reuse) a local account and write the game's account file (tests

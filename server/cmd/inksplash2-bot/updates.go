@@ -5,7 +5,8 @@ package main
 //     or /annonce (admin role);
 //   - every 5 minutes: windows/manifest.json on the repo's main branch. When it changes (a new client build for
 //     update.bat), a "new version" message with the commit titles since the last one announced;
-//   - Splatfest steps from the schedules (announced, started, results).
+//   - Splatfest steps from the schedules (announced, started, results); "announced" (the vote opens) mentions
+//     BOT_FEST_ROLE. Discord server events for the festivals: festevents.go.
 // The state (manifest hash, last commit, last Splatfest step) is in the state file; the first run only records it.
 
 import (
@@ -164,7 +165,17 @@ func (b *bot) checkFestival() {
 	if title != "" && prev != "" && f.State != "past" {
 		e := &discordgo.MessageEmbed{Title: title, Description: desc, Color: hexColor(f.Teams[0].Color), URL: b.cfg.site + "/festival",
 			Timestamp: time.Now().Format(time.RFC3339)}
-		if _, err := b.dg.ChannelMessageSendEmbed(b.cfg.updatesCh, e); err != nil {
+		msg := &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{e}, AllowedMentions: &discordgo.MessageAllowedMentions{}}
+		if f.State == "announced" { // (the vote opens: the festival role is mentioned, and the Discord event linked)
+			if u := b.festEventURL(f.ID); u != "" {
+				e.Description += "\n[Discord event](" + u + ")"
+			}
+			if b.cfg.festRole != "" {
+				msg.Content = "<@&" + b.cfg.festRole + "> the vote is open!"
+				msg.AllowedMentions.Roles = []string{b.cfg.festRole}
+			}
+		}
+		if _, err := b.dg.ChannelMessageSendComplex(b.cfg.updatesCh, msg); err != nil {
 			log.Printf("[updates] festival: %v", err)
 			return
 		}
@@ -182,6 +193,7 @@ func (b *bot) updatesLoop() {
 	for {
 		b.checkManifest()
 		b.checkFestival()
+		b.checkFestEvents()
 		time.Sleep(5 * time.Minute)
 	}
 }

@@ -180,6 +180,45 @@ HLE_AS(aoc_ListAddOnContent, "_ZN2nn3aoc16ListAddOnContentEPiii") {   // (int* o
 }
 HLE_AS(aoc_CountAddOnContent, "_ZN2nn3aoc18CountAddOnContentEv") { c->x[0] = (u64)aoc_list().size(); }
 
+// The running festival's SpecialType ("OME", "KAB"...; "" when none): the root dictionary of the BCAT
+// INKSPLASH_BCAT_DIR/fesdata/Festival.byaml (BYAML v2/v3, little-endian: key table, string table, root offsets).
+// Letters only, so it can name a folder.
+static std::string fes_special_type() {
+    const char* b = getenv("INKSPLASH_BCAT_DIR");
+    if (!b || !*b) return "";
+    std::FILE* f = nullptr;
+#ifdef _WIN32
+    f = _wfopen(widen(std::string(b) + "/fesdata/Festival.byaml").c_str(), L"rb");
+#else
+    f = std::fopen((std::string(b) + "/fesdata/Festival.byaml").c_str(), "rb");
+#endif
+    if (!f) return "";
+    std::vector<unsigned char> d(1 << 20);
+    d.resize(std::fread(d.data(), 1, d.size(), f)); std::fclose(f);
+    const size_t n = d.size();
+    auto u24 = [&](size_t o) -> uint32_t { return o + 3 <= n ? d[o] | d[o + 1] << 8 | d[o + 2] << 16 : 0; };
+    auto u32 = [&](size_t o) -> uint32_t { return o + 4 <= n ? u24(o) | (uint32_t)d[o + 3] << 24 : 0; };
+    auto str = [&](uint32_t tab, uint32_t i) -> std::string {
+        if (!tab || tab >= n || d[tab] != 0xC2 || i >= u24(tab + 1)) return "";
+        size_t o = tab + (size_t)u32(tab + 4 + 4 * (size_t)i), e = o;
+        while (e < n && d[e]) e++;
+        return o < n ? std::string((const char*)&d[o], e - o) : "";
+    };
+    if (n < 16 || d[0] != 'Y' || d[1] != 'B') return "";
+    uint32_t keys = u32(4), strs = u32(8), root = u32(12);
+    if (root >= n || d[root] != 0xC1) return "";
+    for (uint32_t i = 0, cnt = u24(root + 1); i < cnt; i++) {
+        size_t e = root + 4 + 8 * (size_t)i;
+        if (e + 8 > n) break;
+        if (d[e + 3] == 0xA0 && str(keys, u24(e)) == "SpecialType") {
+            std::string v = str(strs, u32(e + 4));
+            for (char ch : v) if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))) return "";
+            return v == "Invalid" ? "" : v;
+        }
+    }
+    return "";
+}
+
 static bool host_path(const char* p, std::string* out) {
     std::string s = p; size_t k = s.find(':');
     if (k == std::string::npos) return false;
@@ -219,6 +258,21 @@ static bool host_path(const char* p, std::string* out) {
             printf("[fs] skip-opening overlay %s\n", sk.c_str());
             *out = sk;
             return true;
+        }
+    }
+    if (it->second == kRomDir && !no_overlay && rel == "/Layout/Plz_Title_01.Nin_NX_NVN.szs") {
+        // title logo of a special Splatfest (2026-12-04): the game has one, Halloween's, shown for every special type.
+        // tools/patch/title_logo.py makes one copy of this layout per type (with the normal logo; none for KAB, the
+        // Halloween festival): the running festival's SpecialType picks it.
+        const char* dir = getenv("INKSPLASH_TITLELOGO_DIR");
+        std::string ty = fes_special_type();
+        if (dir && *dir && !ty.empty()) {
+            std::string tp = std::string(dir) + "/" + ty + "/Plz_Title_01.Nin_NX_NVN.szs";
+            if (host_file_exists(tp)) {
+                printf("[fs] title logo for the %s Splatfest: %s\n", ty.c_str(), tp.c_str());
+                *out = tp;
+                return true;
+            }
         }
     }
     if (it->second == kRomDir && !no_overlay) {    // INKSPLASH_MODS (launcher, 2026-10-20): romfs folders of enabled mods, first listed wins

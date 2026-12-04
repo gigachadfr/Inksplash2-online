@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -253,6 +254,16 @@ func (w *Web) internalHandler(key string) http.Handler {
 		writeJSON(rw, 200, w.sched.Get(time.Now()))
 	})
 	mux.HandleFunc("GET /internal/online", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.onlinePlayers()) })
+	// festivals made on the website, published and built (the bot's Discord events: festadmin.go)
+	mux.HandleFunc("GET /internal/festivals", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.fests.published()) })
+	mux.HandleFunc("GET /internal/festivals/{slug}/panel.png", func(rw http.ResponseWriter, r *http.Request) {
+		bi := w.fests.built(r.PathValue("slug"))
+		if bi == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		http.ServeFile(rw, r, w.fests.path(r.PathValue("slug"), "fesdata", "preview", "Panel_"+strconv.Itoa(bi.ID)+".png"))
+	})
 	mux.HandleFunc("GET /internal/player/{discord}", func(rw http.ResponseWriter, r *http.Request) {
 		a := w.store.ByDiscord(r.PathValue("discord"))
 		if a == nil {

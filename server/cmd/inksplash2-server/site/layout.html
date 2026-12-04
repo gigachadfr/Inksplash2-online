@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
 <link rel="stylesheet" href="{{asset "style.css"}}">
 <script src="{{asset "app.js"}}" defer></script>
+{{if eq .Nav "admin"}}<script src="{{asset "admin.js"}}" defer></script>{{end}}
 </head>
 <body>
 <header class="top">
@@ -24,6 +25,7 @@
     <a href="/amis" {{if eq .Nav "amis"}}aria-current="page"{{end}}>Amis</a>
     <a href="/plaza" {{if eq .Nav "plaza"}}aria-current="page"{{end}}>Plaza</a>
     <a href="/statut" {{if eq .Nav "statut"}}aria-current="page"{{end}}>Statut</a>
+    {{if .Admin}}<a href="/admin/festivals" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Admin</a>{{end}}
   </nav>
   <div class="who">
     {{if .Me}}

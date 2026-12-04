@@ -1,0 +1,292 @@
+{
+ "id": 4902,
+ "announce": "2026-12-01T06:00:00Z",
+ "start": "2026-12-03T18:00:00Z",
+ "end": "2026-12-10T18:00:00Z",
+ "result": "2026-12-10T20:00:00Z",
+ "teams": [
+  {
+   "name": {
+    "fr": "NEIGE",
+    "en": "SNOW"
+   },
+   "short": {
+    "fr": "Neige",
+    "en": "Snow"
+   },
+   "color": "#8fd8ff",
+   "art": "snow.png"
+  },
+  {
+   "name": {
+    "fr": "SOLEIL",
+    "en": "SUN"
+   },
+   "short": {
+    "fr": "Soleil",
+    "en": "Sun"
+   },
+   "color": "#ff9a1f",
+   "art": "sun.png"
+  }
+ ],
+ "news": {
+  "Announce": [
+   [
+    "Left",
+    "Happy",
+    {
+     "fr": "Yo yo yo ! Accrochez vos bonnets, c'est le Festival de Noël !",
+     "en": "Yo yo yo! Hold on to your beanies, it's the Holiday Splatfest!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Cette année, une seule question compte...",
+     "en": "This year, there's only one question that matters..."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Pour Noël, vous rêvez plutôt de neige... ou de soleil ?",
+     "en": "For the holidays, do you dream of snow... or of sunshine?"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Soleil, évidemment ! Du sable chaud, des lunettes noires et un sapin gonflable sur la plage !",
+     "en": "Sunshine, obviously! Warm sand, shades, and an inflatable tree on the beach!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "La neige, ça mouille, ça gèle, et ça finit toujours dans le col de quelqu'un. En général, le mien.",
+     "en": "Snow is wet, it's freezing, and it always ends up down somebody's collar. Usually mine."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Mais Perle... la neige, c'est magique !",
+     "en": "But Pearl... snow is magical!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Là où j'ai grandi, tout au fond de l'océan, il ne neigeait jamais.",
+     "en": "Where I grew up, way down at the bottom of the ocean, it never snowed."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "La première fois que j'ai vu des flocons tomber sur Chromapolis, je suis restée dehors des heures à les regarder.",
+     "en": "The first time I saw snowflakes falling on Inkopolis, I stayed outside for hours just watching them."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Tu savais que chaque flocon a six branches ? À chaque fois ! C'est de la géométrie parfaite !",
+     "en": "Did you know every snowflake has six branches? Every single one! It's perfect geometry!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "...T'as compté les branches pendant que je me gelais les tentacules ?",
+     "en": "...You were counting branches while my tentacles were freezing off?"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Peut-être un peu.",
+     "en": "Maybe a little."
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Écoute bien, Coralie. Noël au soleil, c'est le sommet du style :",
+     "en": "Listen up, Marina. Holidays in the sun are peak style:"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Pas d'écharpe qui gratte, pas de gadoue, juste une glace à l'ombre et des cadeaux en tongs !",
+     "en": "No itchy scarves, no slush, just ice cream in the shade and presents in flip-flops!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Et un chocolat chaud au coin du feu, pendant que la neige tombe dehors ? Tu ne peux pas battre ça !",
+     "en": "And a hot cocoa by the fire while the snow falls outside? You can't beat that!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Un chocolat chaud ? À la plage ? Version glacée, alors !",
+     "en": "Hot cocoa? At the beach? Iced, then!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Ce n'est plus vraiment un chocolat chaud, Perle...",
+     "en": "That's not really hot cocoa anymore, Pearl..."
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Neige ou soleil, y a pas photo dans le décor : moi, je bronze, et toi, tu grelottes encore !",
+     "en": "Snow or sun, the picture's crystal clear: I'm getting tanned while you shiver over here!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "On verra bien qui grelottera à la fin du Festival !",
+     "en": "We'll see who's shivering when the Splatfest is over!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "À vous de choisir : équipe Neige ou équipe Soleil ?",
+     "en": "Your turn to choose: Team Snow or Team Sun?"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Filez à la borne festive pour voter, et que le meilleur Noël gagne !",
+     "en": "Head to the Splatfest kiosk to vote, and may the best holiday win!"
+    }
+   ]
+  ],
+  "Start": [
+   [
+    "Left",
+    "Happy",
+    {
+     "fr": "C'est parti ! Neige ou soleil : montrez-nous votre Noël idéal !",
+     "en": "Here we go! Snow or sun: show us your perfect holiday!"
+    }
+   ]
+  ],
+  "ResultA": [
+   [
+    "Left",
+    "Happy",
+    {
+     "fr": "SOLEIL ! SOLEIL ! Sortez les tongs, l'équipe Soleil a gagné !",
+     "en": "SUN! SUN! Grab your flip-flops, Team Sun wins!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Le père Noël en maillot, la dinde au barbecue : voilà le Noël du futur !",
+     "en": "Santa in swim trunks, turkey on the barbecue: that's the holiday of the future!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Bravo, l'équipe Soleil ! Moi, je garde quand même un peu d'espoir pour la neige...",
+     "en": "Congrats, Team Sun! I'm still keeping a little hope for snow, though..."
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "T'inquiète, je te découperai des flocons en papier. Avec six branches, promis !",
+     "en": "Don't worry, I'll cut you some paper snowflakes. With six branches, promise!"
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Joyeux Noël à tous ! Vos prix vous attendent sur la place.",
+     "en": "Happy holidays, everyone! Your prizes are waiting in the Square."
+    }
+   ]
+  ],
+  "ResultB": [
+   [
+    "Right",
+    "Happy",
+    {
+     "fr": "Il neige, il neige ! L'équipe Neige l'emporte !",
+     "en": "It's snowing, it's snowing! Team Snow wins!"
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "Sérieux ?! Mon sapin gonflable vient de se dégonfler...",
+     "en": "Seriously?! My inflatable tree just deflated..."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Ne t'en fais pas, Perle. Je t'offrirai une écharpe. Une qui ne gratte pas, promis.",
+     "en": "Don't worry, Pearl. I'll get you a scarf. One that doesn't itch, I promise."
+    }
+   ],
+   [
+    "Left",
+    "Talk",
+    {
+     "fr": "...Bon, d'accord. Mais elle sera dorée.",
+     "en": "...Fine. But it's gonna be gold."
+    }
+   ],
+   [
+    "Right",
+    "Talk",
+    {
+     "fr": "Joyeux Noël à tous, et merci d'avoir participé ! Vos prix vous attendent sur la place.",
+     "en": "Happy holidays, everyone, and thanks for taking part! Your prizes are waiting in the Square."
+    }
+   ]
+  ]
+ },
+ "special": "OME"
+}

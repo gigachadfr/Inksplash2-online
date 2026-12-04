@@ -84,3 +84,30 @@ lui amène le HTTPS de `splat.giga-chad.eu` (WebSocket compris).
 - Service : `deploy/inksplash2-tunnel.service` (service utilisateur, voir l'en-tête).
 
 Pour revenir sur Oracle : supprimer l'enregistrement CNAME `splat` (tunnel) et remettre l'enregistrement A en DNS only.
+
+## 8. Festivals (éditeur du site)
+
+`https://splat.giga-chad.eu/admin/festivals`, réservé aux comptes Discord listés dans `INKSPLASH_ADMINS` (ids
+Discord séparés par des virgules, dans le fichier d'environnement). Les autres comptes reçoivent une page introuvable.
+
+- Chaque festival est un dossier `<data>/festivals/<nom>/` : `fest.json` (dates, équipes, couleurs, dialogues Perle /
+  Marina en FR et EN, décor du Square), les deux images d'équipe et `fesdata/`, le dossier BCAT généré.
+- « Générer » lance `python3 -I tools/fest.py build …`, avec Python 3 et Pillow sur le serveur.
+  - fest.py : `INKSPLASH_FEST_TOOL`, par défaut `<binaire>/../tools/fest.py`.
+  - Le festival de base de Nintendo vient de `$INKSPLASH_BCAT_DIR/fesdata`. Il n'est jamais modifié.
+- Servi aux joueurs : le festival **publié** et **généré** dont l'annonce est passée, le plus récent si plusieurs.
+  Sans festival de ce genre, c'est `$INKSPLASH_BCAT_DIR/fesdata`. Le lanceur télécharge les fichiers au démarrage du
+  jeu, et le jeu enchaîne seul annonce, festival et résultats d'après les dates.
+- Dialogues :
+  - ResultA est montré quand la **2e** équipe gagne, ResultB quand la 1re gagne. La page les présente ainsi.
+  - Le jeu ne remontre pas les dialogues d'un numéro de festival qu'il a déjà affiché : chaque nouveau festival reçoit
+    un numéro neuf.
+- Textes : une version par langue du jeu (fr, en, de, es, it, nl, ru, ja). Le français et l'anglais sont obligatoires,
+  et une langue absente prend l'anglais. Chaque langue s'importe et s'exporte en `.txt` (`fr.txt`, `de.txt`…) ; le
+  format est décrit en tête de `cmd/inksplash2-server/festtext.go`. Les titres des joueurs viennent du jeu : il ajoute
+  son propre mot de rang au *nom court* de l'équipe.
+- `inksplash2-server fest-build -data DIR -bcat DIR NOM` fait la même chose que le bouton « Générer », depuis ssh.
+- Le bot crée un **événement Discord** une semaine avant le début de chaque festival publié et généré. Il le démarre au
+  début du festival et le termine à la fin. Il lui faut la permission « Créer des événements » ; le journal du bot dit
+  au démarrage si elle manque. À l'annonce, quand le vote ouvre, son message « Splatfest announced » mentionne le rôle
+  `BOT_FEST_ROLE`.

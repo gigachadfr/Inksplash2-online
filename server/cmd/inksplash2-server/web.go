@@ -54,6 +54,7 @@ type Web struct {
 	crashCount map[uint64]int
 	graph      *friendGraph // (friendstore.go: friend lists)
 	sched      *scheduler   // (schedule.go: rotations from BCAT)
+	fests      *festStore   // (festadmin.go: Splatfests made on the website)
 	started    time.Time
 }
 
@@ -356,21 +357,23 @@ func (w *Web) config(rw http.ResponseWriter, r *http.Request) {
 func (w *Web) bcatManifest(rw http.ResponseWriter, r *http.Request) {
 	files := map[string]string{}
 	if w.bcatDir != "" {
-		filepath.WalkDir(w.bcatDir, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
+		subs, _ := os.ReadDir(w.bcatDir)
+		for _, sub := range subs {
+			if !sub.IsDir() || strings.HasPrefix(sub.Name(), ".") {
+				continue
 			}
-			rel, _ := filepath.Rel(w.bcatDir, p)
-			if strings.Count(rel, string(filepath.Separator)) != 1 {
-				return nil
+			dir := w.bcatSub(sub.Name()) // (fesdata: the festival made on the website, festadmin.go)
+			ents, _ := os.ReadDir(dir)
+			for _, e := range ents {
+				if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+					s := sha256.Sum256(b)
+					files[sub.Name()+"/"+e.Name()] = hex.EncodeToString(s[:])
+				}
 			}
-			b, err := os.ReadFile(p)
-			if err == nil {
-				s := sha256.Sum256(b)
-				files[filepath.ToSlash(rel)] = hex.EncodeToString(s[:])
-			}
-			return nil
-		})
+		}
 	}
 	writeJSON(rw, 200, map[string]any{"files": files})
 }
@@ -381,5 +384,5 @@ func (w *Web) bcatFile(rw http.ResponseWriter, r *http.Request) {
 		http.NotFound(rw, r)
 		return
 	}
-	http.ServeFile(rw, r, filepath.Join(w.bcatDir, dir, file))
+	http.ServeFile(rw, r, filepath.Join(w.bcatSub(dir), file))
 }

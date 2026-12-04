@@ -1,0 +1,37 @@
+{{define "content"}}{{with .Data}}
+<h1 class="tilt">Festivals</h1>
+<p class="lead">Les festivals des joueurs. Celui qui est <b>publié</b>, <b>généré</b> et dont l'annonce est passée est servi au jeu (le plus récent). Les heures sont celles de Paris.</p>
+{{if not .Base}}<p class="flash">INKSPLASH_BCAT_DIR n'est pas réglé sur le serveur : impossible de générer.</p>{{end}}
+
+<section class="card">
+  <h2 class="sticker">Calendrier</h2>
+  {{if .Rows}}
+  <ul class="fest-list">{{range .Rows}}
+    <li>
+      <a class="fest-row" href="/admin/festivals/{{.Slug}}">
+        <span class="fl-title">{{.Title}} <span class="muted">#{{.ID}}</span></span>
+        <span class="fl-dates">{{if .Start.IsZero}}<span class="muted">sans dates</span>{{else}}{{fr .Start}} → {{fr .End}}{{end}}</span>
+        <span class="fl-type muted">{{.Special}}</span>
+        <span class="fl-tags">
+          {{if .Active}}<span class="tag lime">Servi en ce moment</span>{{end}}
+          {{if .Enabled}}<span class="tag">Publié</span>{{else}}<span class="tag ghost">Brouillon</span>{{end}}
+          {{if not .Built}}<span class="tag orange">Pas généré</span>{{else if .Stale}}<span class="tag orange">À regénérer</span>{{end}}
+          {{if .Problems}}<span class="tag red">{{.Problems}} à corriger</span>{{end}}
+        </span>
+      </a>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="muted">Aucun festival pour l'instant.</p>{{end}}
+</section>
+
+<section class="card">
+  <h2 class="sticker pink">Nouveau festival</h2>
+  <form method="post" action="/admin/festivals" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="new">
+    <label class="sr" for="title">Nom</label>
+    <input id="title" name="title" placeholder="Ex. : Nouvel An 2027" required maxlength="80">
+    <button class="btn">Créer</button>
+  </form>
+  <p class="muted">Il reçoit un numéro neuf (le jeu remontre les dialogues d'un numéro qu'il n'a jamais vu). Pour repartir d'un festival existant : « Dupliquer » sur sa page.</p>
+</section>
+{{end}}{{end}}

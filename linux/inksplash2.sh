@@ -65,7 +65,7 @@ fi
 # Festival de test, chez soi seulement : INKSPLASH_FES_TEST=<dossier fesdata fait par server/tools/fest.py>. Le contenu
 # BCAT du serveur est copié dans $state/bcat-test avec ce dossier Festival à la place (le téléchargement normal n'est
 # pas touché ; sans la variable, tout redevient comme avant).
-INKSPLASH_FES_TEST="${INKSPLASH_FES_TEST/#\~/$HOME}"   # (fish leaves a "~" after "=" as it is)
+INKSPLASH_FES_TEST="${INKSPLASH_FES_TEST:-}"; INKSPLASH_FES_TEST="${INKSPLASH_FES_TEST/#\~/$HOME}"   # (fish leaves a "~" after "=" as it is)
 if [ -n "${INKSPLASH_FES_TEST:-}" ] && [ ! -f "$INKSPLASH_FES_TEST/Festival.byaml" ]; then
     echo "Festival de test introuvable : $INKSPLASH_FES_TEST (pas de Festival.byaml) : ignoré"
 elif [ -n "${INKSPLASH_FES_TEST:-}" ]; then
@@ -77,6 +77,14 @@ elif [ -n "${INKSPLASH_FES_TEST:-}" ]; then
     mkdir -p "$t/fesdata" && cp "$INKSPLASH_FES_TEST"/*.byaml "$INKSPLASH_FES_TEST"/*.bfres "$INKSPLASH_FES_TEST"/*.szs "$t/fesdata/" 2>/dev/null
     export INKSPLASH_BCAT_DIR="$t"
     echo "Festival de test : $INKSPLASH_FES_TEST"
+fi
+# Logo de l'écran titre pendant les festivals spéciaux (le jeu n'a que celui d'Halloween) : une copie de l'écran titre
+# par type de festival, faite ici depuis tes fichiers du jeu (tools/patch/title_logo.py, refaite seulement si besoin) ;
+# le jeu prend celle du festival en cours. INKSPLASH_TITLELOGO_DIR= (vide) : le logo du jeu partout.
+repo="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/Inksplash2"; [ -d "$repo/tools" ] || repo="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
+if [ -z "${INKSPLASH_TITLELOGO_DIR+x}" ] && [ -f "$repo/tools/patch/title_logo.py" ]; then
+    python3 "$repo/tools/patch/title_logo.py" build "$INKSPLASH_ROMFS" "$state/titlelogo" \
+        && export INKSPLASH_TITLELOGO_DIR="$state/titlelogo" || echo "logos des festivals spéciaux : non préparés (logo du jeu)"
 fi
 export LD_LIBRARY_PATH="$work/deps/sdl3-install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # INKSPLASH_MEMCHECK=1 (diagnostic) : la mémoire libérée est remplie (glibc perturb) : une lecture après libération

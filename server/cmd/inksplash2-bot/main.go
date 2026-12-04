@@ -30,15 +30,17 @@ import (
 
 type config struct {
 	token, guild, statusCh, updatesCh, adminRole string
+	festRole                                     string // (mentioned when a festival's vote opens: BOT_FEST_ROLE)
 	apiKey, apiBase, site, repo                  string
 	statusEvery                                  time.Duration
 }
 
 type botState struct {
-	StatusMsg    string `json:"status_message"`
-	ManifestHash string `json:"manifest_sha256"`
-	LastCommit   string `json:"last_announced_commit"`
-	FestKey      string `json:"festival_step"` // "<id>:<state>" last announced
+	StatusMsg    string                `json:"status_message"`
+	ManifestHash string                `json:"manifest_sha256"`
+	LastCommit   string                `json:"last_announced_commit"`
+	FestKey      string                `json:"festival_step"`             // "<id>:<state>" last announced
+	FestEvents   map[string]*festEvent `json:"festival_events,omitempty"` // festival id -> Discord event (festevents.go)
 }
 
 type bot struct {
@@ -78,7 +80,7 @@ func loadEnv(path string) {
 func readConfig() config {
 	c := config{token: os.Getenv("DISCORD_BOT_TOKEN"), guild: os.Getenv("DISCORD_GUILD_ID"),
 		statusCh: os.Getenv("BOT_STATUS_CHANNEL"), updatesCh: os.Getenv("BOT_UPDATES_CHANNEL"),
-		adminRole: os.Getenv("BOT_ADMIN_ROLE"), apiKey: os.Getenv("INKSPLASH_BOT_KEY"),
+		adminRole: os.Getenv("BOT_ADMIN_ROLE"), festRole: os.Getenv("BOT_FEST_ROLE"), apiKey: os.Getenv("INKSPLASH_BOT_KEY"),
 		apiBase: os.Getenv("INKSPLASH_INTERNAL"), site: strings.TrimRight(os.Getenv("INKSPLASH_BASE_URL"), "/"),
 		repo: os.Getenv("BOT_REPO"), statusEvery: 60 * time.Second}
 	if c.apiBase == "" {
@@ -142,6 +144,7 @@ func main() {
 	dg.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
 		log.Printf("[bot] connected as %s", r.User.Username)
 		s.UpdateCustomStatus("splat.giga-chad.eu")
+		go b.checkEventPermission(r.User.ID)
 	})
 	dg.AddHandler(b.onInteraction)
 	if err := dg.Open(); err != nil {
