@@ -97,6 +97,7 @@ def main():
         fn, i = m.get('MapFileName', ''), m.get('Id', -1)
         if not fn.startswith('Fld_') or i < 0: continue
         code = fn[4:].rsplit('_', 1)[0]           # Fld_Ditch02_Vss -> Ditch02
+        if fn.endswith('_Vss') or fn.endswith('_Cop'): res.setdefault('stage_codes', {})[code] = i   # (Rich Presence: model name -> id)
         if fn.endswith('_Vss') and code in msgs['VSStageName']: res['stages'][str(i)] = msgs['VSStageName'][code]
         if fn.endswith('_Cop') and code in msgs['CoopStageName']: res['coop_stages'][str(i)] = msgs['CoopStageName'][code]
     for key, info, msg in (('weapons', 'WeaponInfo_Main', 'WeaponName_Main'), ('subs', 'WeaponInfo_Sub', 'WeaponName_Sub'),

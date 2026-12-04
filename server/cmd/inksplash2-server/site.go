@@ -288,6 +288,16 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 		http.Redirect(rw, r, "/static/splat.svg", http.StatusMovedPermanently)
 	})
 	mux.HandleFunc("GET /stage/{file}", w.stageImage)
+	// by map code (the game's Rich Presence knows the stage's model name, not its id)
+	mux.HandleFunc("GET /stage/code/{code}", func(rw http.ResponseWriter, r *http.Request) {
+		id, ok := w.sched.Names().Codes[r.PathValue("code")]
+		if !ok || stageImageFile(id) == "" {
+			http.NotFound(rw, r)
+			return
+		}
+		rw.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeFile(rw, r, filepath.Join(stageImages.dir, stageImageFile(id)))
+	})
 	mux.HandleFunc("GET /{$}", w.pageHome)
 	mux.HandleFunc("GET /rotations", w.pageRotations)
 	mux.HandleFunc("GET /festival", w.pageFestival)

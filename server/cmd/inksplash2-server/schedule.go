@@ -30,6 +30,7 @@ type nameTable struct {
 	Specials   map[string]string `json:"specials"`
 	Grades     map[string]string `json:"coop_grades"`
 	Enemies    map[string]string `json:"coop_enemies"`
+	Codes      map[string]int64  `json:"stage_codes"` // (map code, e.g. "Amida01" -> stage id)
 }
 
 type Stage struct {
