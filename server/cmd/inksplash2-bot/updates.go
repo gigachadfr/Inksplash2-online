@@ -208,6 +208,7 @@ func (b *bot) cmdAnnounce(args []string) {
 	title := fs.String("title", "", "title (default: the file's first '# ' line)")
 	file := fs.String("file", "", "message (Markdown); - for stdin")
 	ping := fs.Bool("ping", false, "mention @everyone")
+	mention := fs.String("mention", "", "role id to mention (only that role is pinged)")
 	color := fs.String("color", "", "embed colour, hex (default pink)")
 	fs.Parse(args)
 	if b.cfg.updatesCh == "" {
@@ -224,9 +225,17 @@ func (b *bot) cmdAnnounce(args []string) {
 		log.Fatalf("message: %v (empty?)", err)
 	}
 	msg := &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{announceEmbed(*title, string(raw), hexColor(*color))}}
+	msg.AllowedMentions = &discordgo.MessageAllowedMentions{} // (nothing pinged unless asked)
 	if *ping {
 		msg.Content = "@everyone"
 		msg.AllowedMentions = &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{discordgo.AllowedMentionTypeEveryone}}
+	}
+	if *mention != "" {
+		if _, err := strconv.ParseUint(*mention, 10, 64); err != nil {
+			log.Fatalf("-mention: not a role id: %q", *mention)
+		}
+		msg.Content = strings.TrimSpace(msg.Content + " <@&" + *mention + ">")
+		msg.AllowedMentions.Roles = append(msg.AllowedMentions.Roles, *mention)
 	}
 	m, err := b.dg.ChannelMessageSendComplex(b.cfg.updatesCh, msg)
 	if err != nil {
