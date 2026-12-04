@@ -538,8 +538,21 @@ void rpc_file_opened(const char* path) {
 }
 void rpc_map_opened(const char* path) {
     bool model = strstr(path, "Model/Fld_") != nullptr, env = strstr(path, "/Env/") != nullptr;
-    if ((!model && !env) || !rpc::enabled()) return;
+    bool plaza_music = strstr(path, "/Stream/") && strstr(path, "Plaza");
+    if ((!model && !env && !plaza_music) || !rpc::enabled()) return;
     static std::once_flag once;
     std::call_once(once, [] { rpc::load_texts(); });
+    if (plaza_music) {
+        // The Square stays loaded: going back to it opens no model / Env file, but its music and ambience are streamed
+        // from disk (Stream/Plaza*.bfstm, BaseNoise_Plaza): back in the Square.
+        std::lock_guard<std::mutex> l(rpc::g_where_m);
+        if (rpc::g_where.place != rpc::Place::Square) {
+            printf("[rpc] now in the Square (its music: %s)\n", strrchr(path, '/') + 1);
+            rpc::g_where = rpc::Where{};
+            rpc::g_where.place = rpc::Place::Square;
+            rpc::g_where.code = "Plaza00";
+        }
+        return;
+    }
     if (model) rpc::map_opened(path); else rpc::env_opened(path);
 }
