@@ -94,31 +94,33 @@ static _Atomic int stat_compiles;   // (builds done since the last stats line: t
 // Build timing (AMD Windows tester 2026-12-04: the tutorial load "frozen" > 10 min, < 1 min on NVIDIA): each pipeline
 // creation's duration and how many run at once; a "[compile]" line every 10 s while builds happen (vk_prof_frame).
 static _Atomic int g_comp_inflight, g_comp_inflight_max;
-static _Atomic uint64_t g_comp_n, g_comp_ns, g_comp_max_ns;
+enum { CK_LIB, CK_LINK, CK_FULL, CK_COMPUTE, CK_N };   // shader library builds, fast links, monolithic pipelines, compute
+static const char *const ck_name[CK_N] = {"libs", "links", "full", "compute"};
+static _Atomic uint64_t g_comp_n[CK_N], g_comp_ns[CK_N], g_comp_max_ns[CK_N];
 static uint64_t comp_begin(void) {
     int n = atomic_fetch_add(&g_comp_inflight, 1) + 1, m = atomic_load(&g_comp_inflight_max);
     while (n > m && !atomic_compare_exchange_weak(&g_comp_inflight_max, &m, n)) {}
     return SDL_GetTicksNS();
 }
-static void comp_end(uint64_t t0) {
-    uint64_t d = SDL_GetTicksNS() - t0, m = atomic_load(&g_comp_max_ns);
+static void comp_end(int kind, uint64_t t0) {
+    uint64_t d = SDL_GetTicksNS() - t0, m = atomic_load(&g_comp_max_ns[kind]);
     atomic_fetch_sub(&g_comp_inflight, 1);
-    atomic_fetch_add(&g_comp_n, 1);
-    atomic_fetch_add(&g_comp_ns, d);
-    while (d > m && !atomic_compare_exchange_weak(&g_comp_max_ns, &m, d)) {}
+    atomic_fetch_add(&g_comp_n[kind], 1);
+    atomic_fetch_add(&g_comp_ns[kind], d);
+    while (d > m && !atomic_compare_exchange_weak(&g_comp_max_ns[kind], &m, d)) {}
 }
-static VkResult timed_gp(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *pi,
+static VkResult timed_gp(int kind, VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *pi,
                          const VkAllocationCallbacks *a, VkPipeline *out) {
     uint64_t t0 = comp_begin();
     VkResult r = vkCreateGraphicsPipelines(d, c, n, pi, a, out);
-    comp_end(t0);
+    comp_end(kind, t0);
     return r;
 }
 static VkResult timed_cp(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *ci,
                          const VkAllocationCallbacks *a, VkPipeline *out) {
     uint64_t t0 = comp_begin();
     VkResult r = vkCreateComputePipelines(d, c, n, ci, a, out);
-    comp_end(t0);
+    comp_end(CK_COMPUTE, t0);
     return r;
 }
 static uint64_t op_counts[CMD_COUNT];
@@ -1341,12 +1343,20 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
         if (!comp_t) comp_t = now;
         if (now - comp_t >= 10000000000ull) {
             comp_t = now;
-            uint64_t n = atomic_exchange(&g_comp_n, 0), ns = atomic_exchange(&g_comp_ns, 0), mx = atomic_exchange(&g_comp_max_ns, 0);
+            char line[512];
+            int o = 0;
+            uint64_t total = 0;
+            for (int k = 0; k < CK_N; k++) {
+                uint64_t n = atomic_exchange(&g_comp_n[k], 0), ns = atomic_exchange(&g_comp_ns[k], 0), mx = atomic_exchange(&g_comp_max_ns[k], 0);
+                total += n;
+                if (n) o += snprintf(line + o, sizeof line - o, "%s%s %llu (avg %.0f ms, max %.0f ms)", o ? ", " : "", ck_name[k],
+                                     (unsigned long long)n, ns / 1e6 / n, mx / 1e6);
+            }
             int most = atomic_exchange(&g_comp_inflight_max, atomic_load(&g_comp_inflight));
             int queued = atomic_load(&g_jobs_pending);
-            if (n || queued)
-                LOG("[compile] last 10 s: %llu pipeline builds, avg %.0f ms, max %.0f ms, up to %d at once; game shader work queued %d\n",
-                    (unsigned long long)n, n ? ns / 1e6 / n : 0.0, mx / 1e6, most, queued);
+            if (total || queued)
+                LOG("[compile] last 10 s: %s; up to %d at once; game shader work queued %d; %s%s\n", total ? line : "no builds", most, queued,
+                    g_vk.gpl ? "pipeline libraries" : "no pipeline libraries", getenv("LARECOMP_VK_OPT") ? ", SPIR-V optimised" : "");
         }
     }
     static uint64_t hitch_ns;  // LARECOMP_HITCH_MS: log threshold (default 50 ms; 20 shows the late frames of a 60 fps run)
@@ -2465,7 +2475,7 @@ static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelin
     if (pa_tm_on) pi->pNext = &fci;
     pi->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult r = timed_gp(g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
+    VkResult r = timed_gp(CK_LIB, g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
     vk_note_compile_progress();
     if (pa_tm_on && r == VK_SUCCESS) {
         pa_tm[7]++;
@@ -3243,7 +3253,7 @@ static bool gpl_link(Pipe *pp) {
     VkPipelineLibraryCreateInfoKHR lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, .libraryCount = 4, .pLibraries = libs};
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &lci, .layout = k->prog->layout};
     uint64_t t0 = SDL_GetTicksNS();
-    VkResult r = timed_gp(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pp->pipe);   // fast link (no LTO)
+    VkResult r = timed_gp(CK_LINK, g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pp->pipe);   // fast link (no LTO)
     vk_note_compile_progress();
     atomic_fetch_add(&stat_gpl_links, 1);
     atomic_fetch_add(&stat_gpl_link_ns, SDL_GetTicksNS() - t0);
@@ -3329,7 +3339,7 @@ static void build_pipeline_body(Pipe *pp) {
                                        .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
                                        .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
-    VkResult r = timed_gp(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    VkResult r = timed_gp(CK_FULL, g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
     vk_note_compile_progress();
     for (int s = 0; s < 2; s++) if (tmp[s]) vkDestroyShaderModule(g_vk.dev, tmp[s], NULL);
     if (r != VK_SUCCESS) {

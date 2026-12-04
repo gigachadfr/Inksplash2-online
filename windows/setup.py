@@ -299,6 +299,9 @@ set INKSPLASH_AUX=bypass
 set INKSPLASH_SHADOW_SCALE=1
 set LARECOMP_SYNC_SHADERS=persistent
 set LARECOMP_OCCLUSION=real
+rem options personnelles : %APPDATA%\Inksplash2\options.txt, une ligne NOM=valeur par option (# = commentaire) ;
+rem elles remplacent les reglages ci-dessus (ex. LARECOMP_NO_GPL=1)
+if exist "%ST%\options.txt" for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%ST%\options.txt") do set "%%a=%%b"
 rem mise a jour : si GitHub a une version plus recente que celle installee, proposer update.bat (dans une autre fenetre :
 rem il reecrit ce fichier) ; GitHub injoignable ou INKSPLASH_NO_UPDATE_CHECK=1 : le jeu demarre directement
 set "PY=%~dp0..\cache\python\python.exe"
