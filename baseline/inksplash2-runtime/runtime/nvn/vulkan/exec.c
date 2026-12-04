@@ -90,7 +90,37 @@ static double prof_ns_per_tick = 1;
 static inline uint64_t prof_now(void) { return prof_ns0 + (uint64_t)((double)(__rdtsc() - prof_tsc0) * prof_ns_per_tick); }
 #define PROF_T0() uint64_t prof_t0_ = prof ? prof_now() : 0
 #define PROF_ADD(v) do { if (prof) v += prof_now() - prof_t0_; } while (0)
-static _Atomic int stat_compiles;
+static _Atomic int stat_compiles;   // (builds done since the last stats line: the "[hitch] ... compiles N" figure)
+// Build timing (AMD Windows tester 2026-12-04: the tutorial load "frozen" > 10 min, < 1 min on NVIDIA): each pipeline
+// creation's duration and how many run at once; a "[compile]" line every 10 s while builds happen (vk_prof_frame).
+static _Atomic int g_comp_inflight, g_comp_inflight_max;
+static _Atomic uint64_t g_comp_n, g_comp_ns, g_comp_max_ns;
+static uint64_t comp_begin(void) {
+    int n = atomic_fetch_add(&g_comp_inflight, 1) + 1, m = atomic_load(&g_comp_inflight_max);
+    while (n > m && !atomic_compare_exchange_weak(&g_comp_inflight_max, &m, n)) {}
+    return SDL_GetTicksNS();
+}
+static void comp_end(uint64_t t0) {
+    uint64_t d = SDL_GetTicksNS() - t0, m = atomic_load(&g_comp_max_ns);
+    atomic_fetch_sub(&g_comp_inflight, 1);
+    atomic_fetch_add(&g_comp_n, 1);
+    atomic_fetch_add(&g_comp_ns, d);
+    while (d > m && !atomic_compare_exchange_weak(&g_comp_max_ns, &m, d)) {}
+}
+static VkResult timed_gp(VkDevice d, VkPipelineCache c, uint32_t n, const VkGraphicsPipelineCreateInfo *pi,
+                         const VkAllocationCallbacks *a, VkPipeline *out) {
+    uint64_t t0 = comp_begin();
+    VkResult r = vkCreateGraphicsPipelines(d, c, n, pi, a, out);
+    comp_end(t0);
+    return r;
+}
+static VkResult timed_cp(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *ci,
+                         const VkAllocationCallbacks *a, VkPipeline *out) {
+    uint64_t t0 = comp_begin();
+    VkResult r = vkCreateComputePipelines(d, c, n, ci, a, out);
+    comp_end(t0);
+    return r;
+}
 static uint64_t op_counts[CMD_COUNT];
 static uint64_t op_ns[CMD_COUNT], op_t0, op_n2[CMD_COUNT];  // (LARECOMP_VK_PROF) render-thread time per command kind
 static int op_last;
@@ -1127,6 +1157,8 @@ typedef struct Job { void (*fn)(void *); void *arg; struct Job *next; } Job;
 // shader the game is waiting for never queues behind the backlog (Deck run 2026-10-16: 2 precompile threads on 4 cores,
 // "program not built" draws for minutes, frames held = 0.5 fps on screen).
 static _Atomic int g_jobs_pending;
+// game shader work queued or running (translations + builds), for the on-screen "Compiling shaders" banner (hle_osd.cpp)
+int vk_shader_backlog(void) { return atomic_load(&g_jobs_pending); }
 static Job *jobs_head, *jobs_tail;
 static pthread_mutex_t jobs_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t jobs_cond = PTHREAD_COND_INITIALIZER;
@@ -1304,12 +1336,25 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
     extern unsigned long long hle_fs_read_bytes(void);
     uint64_t now = SDL_GetTicksNS(), fs = hle_fs_read_bytes();
     int progs = atomic_load(&cum_prog_builds);
+    {   // "[compile]" every 10 s while builds run: how long each takes, how many at once, how many still queued
+        static uint64_t comp_t;
+        if (!comp_t) comp_t = now;
+        if (now - comp_t >= 10000000000ull) {
+            comp_t = now;
+            uint64_t n = atomic_exchange(&g_comp_n, 0), ns = atomic_exchange(&g_comp_ns, 0), mx = atomic_exchange(&g_comp_max_ns, 0);
+            int most = atomic_exchange(&g_comp_inflight_max, atomic_load(&g_comp_inflight));
+            int queued = atomic_load(&g_jobs_pending);
+            if (n || queued)
+                LOG("[compile] last 10 s: %llu pipeline builds, avg %.0f ms, max %.0f ms, up to %d at once; game shader work queued %d\n",
+                    (unsigned long long)n, n ? ns / 1e6 / n : 0.0, mx / 1e6, most, queued);
+        }
+    }
     static uint64_t hitch_ns;  // LARECOMP_HITCH_MS: log threshold (default 50 ms; 20 shows the late frames of a 60 fps run)
     if (!hitch_ns) hitch_ns = (getenv("LARECOMP_HITCH_MS") ? (uint64_t)atoi(getenv("LARECOMP_HITCH_MS")) : 50) * 1000000ull;
     if (last_t && now - last_t > hitch_ns) {
         uint64_t dt = now - last_t, ex = cum_exec - l_exec, wt = cum_wait - l_wait;
         LOG("[hitch] frame %llu: %.0f ms = backend exec %.1f (of which GPU waits %.1f) + present %.1f + other %.1f; %llu draws, "
-            "%llu submits, compiles %d pending, new programs %d, texture upload %.1f MB, game file reads %.1f MB, images %llu (%.1f ms)\n",
+            "%llu submits, %d builds since the last stats line, new programs %d, texture upload %.1f MB, game file reads %.1f MB, images %llu (%.1f ms)\n",
             (unsigned long long)frame, dt / 1e6, ex / 1e6, wt / 1e6, present_ns / 1e6,
             ((double)dt - ex - present_ns) / 1e6, (unsigned long long)(cum_draws - l_draws), (unsigned long long)(cum_submits - l_subs),
             atomic_load(&stat_compiles), progs - l_progs, (cum_tex_up - l_tex) / 1048576.0, (fs - l_fs) / 1048576.0,
@@ -2420,7 +2465,7 @@ static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelin
     if (pa_tm_on) pi->pNext = &fci;
     pi->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
+    VkResult r = timed_gp(g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
     vk_note_compile_progress();
     if (pa_tm_on && r == VK_SUCCESS) {
         pa_tm[7]++;
@@ -3198,7 +3243,7 @@ static bool gpl_link(Pipe *pp) {
     VkPipelineLibraryCreateInfoKHR lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, .libraryCount = 4, .pLibraries = libs};
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &lci, .layout = k->prog->layout};
     uint64_t t0 = SDL_GetTicksNS();
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pp->pipe);   // fast link (no LTO)
+    VkResult r = timed_gp(g_vk.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pp->pipe);   // fast link (no LTO)
     vk_note_compile_progress();
     atomic_fetch_add(&stat_gpl_links, 1);
     atomic_fetch_add(&stat_gpl_link_ns, SDL_GetTicksNS() - t0);
@@ -3284,7 +3329,7 @@ static void build_pipeline_body(Pipe *pp) {
                                        .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
                                        .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    VkResult r = timed_gp(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
     vk_note_compile_progress();
     for (int s = 0; s < 2; s++) if (tmp[s]) vkDestroyShaderModule(g_vk.dev, tmp[s], NULL);
     if (r != VK_SUCCESS) {
@@ -6193,7 +6238,7 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
-    VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    VkResult r = timed_cp(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
     vk_note_compile_progress();
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&cp->p.state, r == VK_SUCCESS ? 1 : 2);

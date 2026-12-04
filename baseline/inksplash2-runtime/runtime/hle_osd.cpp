@@ -26,6 +26,7 @@ extern "C" volatile int g_skip_opening, g_title_phase, g_in_opening, g_skip_hold
 extern "C" volatile uint64_t g_in_opening_since;
 extern "C" uint64_t nvn_present_count(void);
 extern "C" int vk_precompile_recorded_progress(int* done, int* total);   // exec.c shader precompile (recorded phase)
+extern "C" int vk_shader_backlog(void);   // exec.c: the game's shader work queued or running
 extern "C" int vk_precompile_warmup_progress(int* done, int* total);     // exec.c, INKSPLASH_WARMUP only
 extern "C" uint64_t vk_scene_idle_frames(void);                           // exec.c (pause screens)
 extern "C" int osd_menu_is_open(void);                                    // below (Graphics menu)
@@ -171,6 +172,17 @@ extern "C" const uint32_t* osd_banner(int target_h, int* w, int* h) {
         if (t.empty() && vk_precompile_recorded_progress(&d, &n) && n) {   // (cache loads: "Loading", not compiling)
             char b[96];
             snprintf(b, sizeof b, "Loading shaders %d %%", d * 100 / n);
+            t = b;
+        }
+    }
+    {   // the game waits for shaders (first launch on a PC whose driver compiles slowly, e.g. AMD on Windows: the
+        // picture can hold for minutes on a loading screen): show that work is going on, and how much is left
+        int q = vk_shader_backlog();
+        static int shown;   // (hysteresis: on from 12 queued, off under 4)
+        shown = q >= 12 || (shown && q >= 4);
+        if (t.empty() && shown) {
+            char b[128];
+            snprintf(b, sizeof b, "Compiling shaders: %d left (only slow the first time)", q);
             t = b;
         }
     }
