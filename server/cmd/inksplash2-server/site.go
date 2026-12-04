@@ -133,6 +133,14 @@ var assetVersion = func() string {
 	return hex.EncodeToString(h.Sum(nil))[:10]
 }()
 
+// logoVersion: a hash of logo.png in its URL for Discord (its image proxy keeps external images by URL: a new logo
+// gets a new URL)
+var logoVersion = func() string {
+	b, _ := siteFS.ReadFile("site/static/logo.png")
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])[:10]
+}()
+
 func init() {
 	siteFuncs["asset"] = func(p string) string { return "/static/" + p + "?v=" + assetVersion }
 	pages, _ := fs.Glob(siteFS, "site/*.html")
@@ -285,7 +293,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 		fileServer.ServeHTTP(rw, r)
 	}))
 	mux.HandleFunc("GET /favicon.ico", func(rw http.ResponseWriter, r *http.Request) {
-		http.Redirect(rw, r, "/static/splat.svg", http.StatusMovedPermanently)
+		http.Redirect(rw, r, "/static/splat.png", http.StatusMovedPermanently)
 	})
 	mux.HandleFunc("GET /stage/{file}", w.stageImage)
 	// by map code (the game's Rich Presence knows the stage's model name, not its id)
@@ -322,7 +330,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	// the game's Discord Rich Presence (runtime discord_rpc.inc): the current Salmon Run stage and its picture
 	mux.HandleFunc("GET /api/web/now", func(rw http.ResponseWriter, r *http.Request) {
 		sc := w.sched.Get(time.Now())
-		out := map[string]any{"site": w.baseURL, "logo": w.baseURL + "/static/logo.png"}
+		out := map[string]any{"site": w.baseURL, "logo": w.baseURL + "/static/logo.png?v=" + logoVersion}
 		if len(sc.Coop) > 0 && !sc.Coop[0].Start.After(time.Now()) {
 			st := sc.Coop[0].Stage
 			img := ""
