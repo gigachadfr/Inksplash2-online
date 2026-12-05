@@ -26,6 +26,7 @@ static void sock_wait(int fd, bool read, int ms) { WSAPOLLFD p{(SOCKET)(uintptr_
 #else
 #include <poll.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <strings.h>
 #include <arpa/inet.h>
 static void sock_nonblock(int fd) { int fl = fcntl(fd, F_GETFL, 0); if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK); }
@@ -95,7 +96,26 @@ static void load_system_roots(SSL_CTX* ctx) {
     }
     printf("[ssl] %d root certificates from the Windows store\n", n);
 #else
+    // OpenSSL's own default paths are the ones it was built with: the static OpenSSL of the Linux kit points into the
+    // build machine (no certificates there: every server certificate was rejected). The distributions' CA bundles
+    // instead (SSL_CERT_FILE / SSL_CERT_DIR, when set, still come first through the default paths).
     SSL_CTX_set_default_verify_paths(ctx);
+    ERR_clear_error();
+    static const char* bundles[] = {
+        "/etc/ssl/certs/ca-certificates.crt",                 // Debian, Ubuntu, Arch, Gentoo, SteamOS
+        "/etc/pki/tls/certs/ca-bundle.crt",                   // Fedora, RHEL
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  // Fedora, RHEL (newer)
+        "/etc/ssl/ca-bundle.pem",                             // openSUSE
+        "/etc/ssl/cert.pem",                                  // Alpine, Arch, Void
+        "/var/lib/ca-certificates/ca-bundle.pem",             // openSUSE (older)
+    };
+    const char* used = nullptr;
+    for (const char* b : bundles)
+        if (access(b, R_OK) == 0 && SSL_CTX_load_verify_locations(ctx, b, nullptr) == 1) { used = b; break; }
+    if (!used && access("/etc/ssl/certs", R_OK) == 0 && SSL_CTX_load_verify_locations(ctx, nullptr, "/etc/ssl/certs") == 1)
+        used = "/etc/ssl/certs";
+    ERR_clear_error();
+    printf("[ssl] root certificates: %s\n", used ? used : "none found (set SSL_CERT_FILE)");
 #endif
 }
 

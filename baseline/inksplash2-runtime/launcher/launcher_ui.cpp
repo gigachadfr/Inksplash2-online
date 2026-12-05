@@ -27,18 +27,15 @@ struct Setting {           // (section, label, help and option names: i18n.txt k
 };
 const vector<Setting>& settings() {
     static const vector<Setting> v = {
-        // graphics: the in-game menu's list (runtime/hle_osd.cpp menu_items), same file and values
+        // graphics: the in-game menu's list (runtime/hle_osd.cpp menu_items), same file and values. (Not here: the
+        // runtime's Dynamic resolution, 3D upscaler, Frame rate and Skip opening, Tears of the Kingdom's.)
         {"sec.graphics", "INKSPLASH_RES_SCALE", "s.res", "s.res_h", K_CHOICE, "1",
          {{"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "o.native"}, {"1.5", "150 %"}, {"2", "200 %"}}, 0, 1, true},
-        {"sec.graphics", "INKSPLASH_DYNRES", "s.dynres", "s.dynres_h", K_CHOICE, "0", {{"0", "o.off"}, {"1", "o.on"}}, 0, 1, true},
-        {"sec.graphics", "INKSPLASH_SSAA", "s.ssaa", "", K_CHOICE, "", {{"", "o.bicubic"}, {"fetch", "o.fsr_game"}}, 0, 1, true},
         {"sec.graphics", "INKSPLASH_UPSCALE", "s.upscale", "s.upscale_h", K_CHOICE, "", {{"", "o.bilinear"}, {"fsr", "FSR 1"}}, 0, 1, true},
         {"sec.graphics", "INKSPLASH_SHARPEN", "s.sharpen", "", K_CHOICE, "", {{"", "o.off"}, {"1", "o.low"}, {"0.5", "o.medium"}, {"0.2", "o.high"}}, 0, 1, true},
-        {"sec.graphics", "INKSPLASH_FPS", "s.fps", "s.fps_h", K_CHOICE, "0", {{"0", "o.fps_game"}, {"60", "60"}, {"90", "90"}, {"120", "120"}}, 0, 1, true},
         // display
         {"sec.display", "INKSPLASH_FULLSCREEN", "s.fullscreen", "", K_TOGGLE, "1"},
         {"sec.display", "INKSPLASH_FPS_OVERLAY", "s.fps_overlay", "", K_TOGGLE, "0"},
-        {"sec.display", "INKSPLASH_SKIP_OPENING", "s.skip_opening", "", K_TOGGLE, "0"},
         // language ("": the launcher's, i18n.cpp)
         {"sec.language", "INKSPLASH_LANG", "s.game_lang", "s.game_lang_h", K_CHOICE, "",
          {{"", "o.lang_auto"}, {"ja", "日本語"}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "Français"}, {"fr-CA", "Français (Canada)"},
@@ -272,15 +269,24 @@ void page_home() {
 
     // update banner
     if (g_upd == 3) {
+        // (the button on the right, both vertically centred in the banner)
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(COL_PURPLE.x * 0.35f, COL_PURPLE.y * 0.35f, COL_PURPLE.z * 0.35f, 1));
-        ImGui::BeginChild("upd", ImVec2(0, 70 * g_scale), true);
-        ImGui::AlignTextToFramePadding();
+        float bh = ImGui::GetFrameHeight() + 8 * g_scale, pad = 14 * g_scale;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad * 1.4f, pad));
+        ImGui::BeginChild("upd", ImVec2(0, bh + pad * 2), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PushFont(F_h2);
+        float bw = ImGui::CalcTextSize(T("home.update")).x + 60 * g_scale;
+        ImGui::PopFont();
+        float top = ImGui::GetCursorPosY(), right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorPosY(top + (bh - ImGui::GetTextLineHeight()) / 2);
         ImGui::TextUnformatted(T("home.update_ready"));
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 200 * g_scale);
+        ImGui::SameLine(right - bw);
+        ImGui::SetCursorPosY(top);
         ImGui::BeginDisabled(G.running || G.starting);
-        if (big_button(T("home.update"), COL_PURPLE, ImVec2(220 * g_scale, 0))) start_rebuild(true);
+        if (big_button(T("home.update"), COL_PURPLE, ImVec2(bw, bh))) start_rebuild(true);
         ImGui::EndDisabled();
         ImGui::EndChild();
+        ImGui::PopStyleVar();
         ImGui::PopStyleColor();
     }
 
@@ -454,18 +460,20 @@ bool nav_button(const char* label, Tab t) {
 }
 }  // namespace
 
+// every setting as the launcher shows it (the default too: the runtime's own default can differ, e.g. the frame rate
+// counter is on in fullscreen when INKSPLASH_FPS_OVERLAY is unset); an empty value is left out
 void settings_env(Env& env) {
     for (auto& s : settings()) {
         if (!s.env || s.gfx || !strcmp(s.key, "INKSPLASH_LANG")) continue;
-        auto it = C.kv.find(s.key);
-        if (it == C.kv.end()) continue;
+        string v = sval(s);
+        if (v.empty()) continue;
         bool found = false;
         for (auto& kv : env)
             if (kv.first == s.key) {
-                kv.second = it->second;
+                kv.second = v;
                 found = true;
             }
-        if (!found) env.push_back({s.key, it->second});
+        if (!found) env.push_back({s.key, v});
     }
 }
 

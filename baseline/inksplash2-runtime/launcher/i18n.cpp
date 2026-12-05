@@ -6,6 +6,7 @@
 #include "embed.h"
 
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -114,17 +115,28 @@ string system_lang() {
     return out.empty() ? "en-US" : out;
 }
 
+// INKSPLASH_UI_LANG: the interface's language for the programs the launcher runs (setup.py, update.py, the extraction tool)
+static void export_lang() {
+#ifdef _WIN32
+    _putenv_s("INKSPLASH_UI_LANG", g_lang.c_str());
+#else
+    setenv("INKSPLASH_UI_LANG", g_lang.c_str(), 1);
+#endif
+}
+
 void i18n_init() {
     string l = C.get("ui_lang");
     bool known = false;
     for (auto& x : ui_langs()) known = known || l == x.code;
     g_lang = known ? l : system_lang();
+    export_lang();
     lg("language %s%s", g_lang.c_str(), known ? "" : " (system)");
 }
 
 void set_ui_lang(const string& code) {
     if (code == g_lang) return;
     g_lang = code;
+    export_lang();
     C.set("ui_lang", code);
     C.save();
     lg("language %s", code.c_str());

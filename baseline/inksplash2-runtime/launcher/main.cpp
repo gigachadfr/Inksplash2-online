@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
     }
     C.load(state("launcher.ini"));   // (ui_lang, and the launcher's settings)
     i18n_init();
-    if (!setenv_lang.empty()) g_lang = setenv_lang;
+    if (!setenv_lang.empty()) g_lang = setenv_lang;   // (tests only: not exported, not saved)
     for (int i = 1; i < argc; i++)
         if (string(argv[i]) == "--install") return wizard_headless(vector<string>(argv + 1, argv + argc));
     if (dir.empty()) dir = plat::exe_dir();

@@ -174,13 +174,7 @@ sec.advanced | Avancé | Advanced | Erweitert | Avanzate | Avanzado | Geavanceer
 s.res | Résolution de rendu | Render resolution | Renderauflösung | Risoluzione di rendering | Resolución de renderizado | Renderresolutie | Разрешение рендера | 描画解像度
 s.res_h | Au-delà de 100 % : plus net, plus lourd pour la carte graphique. | Above 100 %: sharper, heavier for the graphics card. | Über 100 %: schärfer, aber anspruchsvoller für die Grafikkarte. | Oltre il 100 %: più nitido, più pesante per la scheda grafica. | Por encima del 100 %: más nítido, más exigente para la tarjeta gráfica. | Boven 100 %: scherper, zwaarder voor de videokaart. | Выше 100 %: чётче, но тяжелее для видеокарты. | 100 %超：より鮮明ですが、GPUの負荷が増えます。
 o.native | 100 % (native) | 100 % (native) | 100 % (nativ) | 100 % (nativa) | 100 % (nativa) | 100 % (native) | 100 % (родное) | 100 %（ネイティブ）
-s.dynres | Résolution dynamique | Dynamic resolution | Dynamische Auflösung | Risoluzione dinamica | Resolución dinámica | Dynamische resolutie | Динамическое разрешение | 動的解像度
-s.dynres_h | Baisse la résolution quand il le faut pour garder la fluidité. | Lowers the resolution when needed to stay smooth. | Senkt bei Bedarf die Auflösung, damit es flüssig bleibt. | Abbassa la risoluzione quando serve per restare fluido. | Baja la resolución cuando hace falta para mantener la fluidez. | Verlaagt de resolutie wanneer nodig om soepel te blijven. | Снижает разрешение, когда нужно, чтобы сохранить плавность. | 必要に応じて解像度を下げ、滑らかさを保ちます。
 o.off | Désactivée | Off | Aus | Disattivata | Desactivada | Uit | Выкл. | オフ
-o.on | Activée | On | An | Attivata | Activada | Aan | Вкл. | オン
-s.ssaa | Mise à l'échelle 3D | 3D scaling | 3D-Skalierung | Ridimensionamento 3D | Escalado 3D | 3D-schaling | Масштабирование 3D | 3Dスケーリング
-o.bicubic | Bicubique | Bicubic | Bikubisch | Bicubico | Bicúbico | Bicubisch | Бикубическое | バイキュービック
-o.fsr_game | FSR 1 (celle du jeu) | FSR 1 (the game's) | FSR 1 (die des Spiels) | FSR 1 (quella del gioco) | FSR 1 (la del juego) | FSR 1 (die van de game) | FSR 1 (как в игре) | FSR 1（ゲーム本来）
 s.upscale | Mise à l'échelle de la fenêtre | Window scaling | Fensterskalierung | Ridimensionamento della finestra | Escalado de la ventana | Vensterschaling | Масштабирование окна | ウィンドウのスケーリング
 s.upscale_h | FSR 1 : pour les écrans au-delà de 1080p. | FSR 1: for screens above 1080p. | FSR 1: für Bildschirme über 1080p. | FSR 1: per schermi oltre 1080p. | FSR 1: para pantallas de más de 1080p. | FSR 1: voor schermen boven 1080p. | FSR 1: для экранов выше 1080p. | FSR 1：1080pを超える画面向け。
 o.bilinear | Bilinéaire | Bilinear | Bilinear | Bilineare | Bilineal | Bilineair | Билинейное | バイリニア
@@ -188,12 +182,8 @@ s.sharpen | Netteté | Sharpness | Schärfe | Nitidezza | Nitidez | Scherpte | �
 o.low | Faible | Low | Niedrig | Bassa | Baja | Laag | Низкая | 弱
 o.medium | Moyenne | Medium | Mittel | Media | Media | Gemiddeld | Средняя | 中
 o.high | Forte | High | Hoch | Alta | Alta | Hoog | Высокая | 強
-s.fps | Images par seconde | Frames per second | Bilder pro Sekunde | Fotogrammi al secondo | Fotogramas por segundo | Beelden per seconde | Кадров в секунду | フレームレート
-s.fps_h | 30 : le rythme du jeu. Au-delà : plus fluide, plus lourd. | 30: the game's own rate. Above: smoother, heavier. | 30: die Rate des Spiels. Darüber: flüssiger, aber anspruchsvoller. | 30: la frequenza del gioco. Oltre: più fluido, più pesante. | 30: la frecuencia del juego. Por encima: más fluido, más exigente. | 30: het tempo van de game. Hoger: soepeler, zwaarder. | 30: родная частота игры. Выше: плавнее, но тяжелее. | 30：ゲーム本来のフレームレート。それ以上は滑らかですが負荷が増えます。
-o.fps_game | 30 (celui du jeu) | 30 (the game's) | 30 (die des Spiels) | 30 (quella del gioco) | 30 (la del juego) | 30 (die van de game) | 30 (как в игре) | 30（ゲーム本来）
 s.fullscreen | Plein écran | Fullscreen | Vollbild | Schermo intero | Pantalla completa | Volledig scherm | Полный экран | フルスクリーン
 s.fps_overlay | Compteur d'images par seconde | Frame rate counter | Bildratenanzeige | Contatore dei fotogrammi | Contador de fotogramas | Framerateteller | Счётчик кадров | フレームレート表示
-s.skip_opening | Passer la vidéo d'introduction | Skip the intro video | Intro-Video überspringen | Salta il video introduttivo | Saltar el vídeo de introducción | Introvideo overslaan | Пропускать вступительное видео | オープニングムービーをスキップ
 s.game_lang | Langue du jeu | Game language | Spielsprache | Lingua del gioco | Idioma del juego | Taal van de game | Язык игры | ゲームの言語
 s.game_lang_h | Textes et voix du jeu. | The game's texts and voices. | Texte und Stimmen des Spiels. | Testi e voci del gioco. | Textos y voces del juego. | Teksten en stemmen van de game. | Тексты и голоса игры. | ゲームのテキストと音声。
 o.lang_auto | Comme le lanceur | Same as the launcher | Wie der Launcher | Come il launcher | Igual que el lanzador | Zoals de launcher | Как в лаунчере | ランチャーと同じ

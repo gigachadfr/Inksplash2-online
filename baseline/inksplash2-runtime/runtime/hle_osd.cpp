@@ -227,14 +227,13 @@ extern "C" const uint32_t* osd_fps(const char* text, int target_h, int* w, int* 
 struct MenuOpt { const char* val; const char* name; };   // val "" = variable unset
 struct MenuItem { const char* key; const char* label; const char* def; std::vector<MenuOpt> opts; };
 static const std::vector<MenuItem>& menu_items() {
+    // (Splatoon 2: no Dynamic resolution, 3D upscaler or Frame rate rows, TotK's: its FSR pass, its 30-fps frame-delta fix
+    // and resolution scaler; Splatoon 2 runs at 60 with frame-locked logic. The variables still work for TotK tests.)
     static const std::vector<MenuItem> v = {
         {"INKSPLASH_RES_SCALE", "Render resolution", "1",
          {{"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "100 % (native)"}, {"1.5", "150 %"}, {"2", "200 %"}}},
-        {"INKSPLASH_DYNRES", "Dynamic resolution", "0", {{"0", "Off"}, {"1", "On (holds the frame rate)"}}},
-        {"INKSPLASH_SSAA", "3D upscaler", "", {{"", "Bicubic (recomp)"}, {"fetch", "FSR 1 (the game's)"}}},
         {"INKSPLASH_UPSCALE", "Window upscaler", "", {{"", "Bilinear"}, {"fsr", "FSR 1 (window above 1080p)"}}},
         {"INKSPLASH_SHARPEN", "Sharpening", "", {{"", "Off"}, {"1", "FSR 1 RCAS low"}, {"0.5", "FSR 1 RCAS medium"}, {"0.2", "FSR 1 RCAS high"}}},
-        {"INKSPLASH_FPS", "Frame rate", "0", {{"0", "30 (the game's own)"}, {"60", "60"}, {"90", "90"}, {"120", "120"}}},
     };
     return v;
 }

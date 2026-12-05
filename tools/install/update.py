@@ -11,6 +11,29 @@ import io, json, os, shutil, sys, urllib.request, zipfile
 
 BRANCH = 'main'
 
+# messages in the launcher's language (INKSPLASH_UI_LANG; this file runs alone, from the launcher's copy: the table is here)
+_COLS = ('fr', 'en', 'de', 'it', 'es', 'nl', 'ru', 'ja')
+_MSG = {
+    'download': ('Téléchargement de la version {v}...', 'Downloading version {v}...', 'Version {v} wird heruntergeladen...',
+                 'Download della versione {v}...', 'Descargando la versión {v}...', 'Versie {v} downloaden...',
+                 'Загрузка версии {v}...', 'バージョン {v} をダウンロード中...'),
+    'updated': ('Source mise à jour vers {v} ({n} fichiers).', 'Source updated to {v} ({n} files).',
+                'Quellen auf {v} aktualisiert ({n} Dateien).', 'Sorgenti aggiornate a {v} ({n} file).',
+                'Fuentes actualizadas a {v} ({n} archivos).', 'Bronnen bijgewerkt naar {v} ({n} bestanden).',
+                'Исходники обновлены до {v} (файлов: {n}).', 'ソースを {v} に更新しました（{n} ファイル）。'),
+    'up_to_date': ('Déjà à jour (version {v}).', 'Already up to date (version {v}).', 'Bereits aktuell (Version {v}).',
+                   'Già aggiornato (versione {v}).', 'Ya está actualizado (versión {v}).', 'Al bijgewerkt (versie {v}).',
+                   'Уже обновлено (версия {v}).', 'すでに最新です（バージョン {v}）。'),
+    'failed': ('Mise à jour impossible : {e}', 'Update failed: {e}', 'Update fehlgeschlagen: {e}',
+               'Aggiornamento non riuscito: {e}', 'No se pudo actualizar: {e}', 'Bijwerken mislukt: {e}',
+               'Не удалось обновить: {e}', 'アップデートに失敗しました：{e}'),
+}
+_UI = (os.environ.get('INKSPLASH_UI_LANG') or 'fr').split('-')[0].lower()
+
+
+def T(key, **kw):
+    return _MSG[key][_COLS.index(_UI) if _UI in _COLS else 1].format(**kw)
+
 
 def get(url, accept=None, timeout=120):
     h = {'User-Agent': 'Inksplash2-update'}
@@ -36,7 +59,7 @@ def latest(repo, timeout):
 
 def install(repo, sha, src):
     """The repository at commit sha into src (via src.new, then swapped)."""
-    print(f'Téléchargement de la version {sha[:7]}...', flush=True)
+    print(T('download', v=sha[:7]), flush=True)
     z = zipfile.ZipFile(io.BytesIO(get(f'https://codeload.github.com/{repo}/zip/{sha}', timeout=600)))
     new = src + '.new'
     shutil.rmtree(new, ignore_errors=True)
@@ -64,7 +87,7 @@ def install(repo, sha, src):
         os.replace(src, old)
     os.replace(new, src)
     shutil.rmtree(old, ignore_errors=True)
-    print(f'Source mise à jour vers {sha[:7]} ({n} fichiers).', flush=True)
+    print(T('updated', v=sha[:7], n=n), flush=True)
 
 
 def main(argv):
@@ -90,12 +113,12 @@ def main(argv):
     try:
         sha = latest(repo, 30)
         if sha == have and '--force' not in argv:
-            print(f'Déjà à jour (version {sha[:7]}).')
+            print(T('up_to_date', v=sha[:7]))
             return 0
         install(repo, sha, src)
     except Exception as e:   # (network, GitHub unreachable...)
-        print(f'@@error Mise à jour impossible : {e}', flush=True)
-        sys.exit(f'Mise à jour impossible : {e}')
+        print('@@error ' + T('failed', e=e), flush=True)
+        sys.exit(T('failed', e=e))
     return 0
 
 

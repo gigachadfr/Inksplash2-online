@@ -211,7 +211,8 @@ void Job::push(const string& l0) {
         char txt[512] = "";
         if (sscanf(l.c_str(), "@@step %d %d %511[^\n]", &s, &n, txt) >= 2) {
             step = s; steps = n; step_text = txt; prog_done = 0; prog_total = 0;
-            lines.push_back("— " + string(txt));
+            // (setup.py's five steps: their names in the interface's language, as on the progress bar)
+            lines.push_back("— " + string(n == 5 && s >= 1 && s <= 5 ? T(("setup.step" + std::to_string(s)).c_str()) : txt));
         } else if (sscanf(l.c_str(), "@@progress %lld %lld", &a, &b) == 2) {
             prog_done = a; prog_total = b;
         } else if (starts_with(l, "@@error ")) {

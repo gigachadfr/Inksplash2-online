@@ -34,6 +34,28 @@ using LibHac.Tools.Ncm;
 static class Extract {
     class Content { public Nca Nca; public string Source; public string Name; }
 
+    // messages in the launcher's language (INKSPLASH_UI_LANG, the game's language codes; without it French, as before):
+    // fr, en, de, it, es, nl, ru, ja
+    static readonly Dictionary<string, string[]> Msg = new() {
+        ["keys_dir"] = new[] { "erreur : prod.keys introuvable dans {0} (les clés de TA console)", "error: prod.keys not found in {0} (YOUR console's keys)", "Fehler: prod.keys nicht in {0} gefunden (die Schlüssel DEINER Konsole)", "errore: prod.keys non trovato in {0} (le chiavi della TUA console)", "error: no se encuentra prod.keys en {0} (las claves de TU consola)", "fout: prod.keys niet gevonden in {0} (de sleutels van JOUW console)", "ошибка: prod.keys не найден в {0} (ключи ТВОЕЙ консоли)", "エラー：{0} に prod.keys がありません（あなたの本体の鍵）" },
+        ["no_files"] = new[] { "erreur : aucun fichier .nsp ou .xci dans {0}", "error: no .nsp or .xci file in {0}", "Fehler: keine .nsp- oder .xci-Datei in {0}", "errore: nessun file .nsp o .xci in {0}", "error: ningún archivo .nsp o .xci en {0}", "fout: geen .nsp- of .xci-bestand in {0}", "ошибка: нет файлов .nsp или .xci в {0}", "エラー：{0} に .nsp / .xci ファイルがありません" },
+        ["keys_file"] = new[] { "fichier de clés introuvable : {0}", "keys file not found: {0}", "Schlüsseldatei nicht gefunden: {0}", "file delle chiavi non trovato: {0}", "archivo de claves no encontrado: {0}", "sleutelbestand niet gevonden: {0}", "файл ключей не найден: {0}", "鍵ファイルが見つかりません：{0}" },
+        ["error"] = new[] { "erreur : {0}", "error: {0}", "Fehler: {0}", "errore: {0}", "error: {0}", "fout: {0}", "ошибка: {0}", "エラー：{0}" },
+        ["no_content"] = new[] { "aucun contenu reconnu dans ce fichier", "no known content in this file", "kein bekannter Inhalt in dieser Datei", "nessun contenuto riconosciuto in questo file", "ningún contenido reconocido en este archivo", "geen bekende inhoud in dit bestand", "в этом файле нет известного содержимого", "このファイルに認識できる内容がありません" },
+        ["bad_keys"] = new[] { "clés manquantes ou incorrectes (prod.keys de ta console ?) : {0}", "missing or wrong keys (your console's prod.keys?): {0}", "fehlende oder falsche Schlüssel (prod.keys deiner Konsole?): {0}", "chiavi mancanti o errate (prod.keys della tua console?): {0}", "claves que faltan o incorrectas (¿prod.keys de tu consola?): {0}", "ontbrekende of verkeerde sleutels (prod.keys van je console?): {0}", "ключей нет или они неверны (prod.keys твоей консоли?): {0}", "鍵がないか正しくありません（本体の prod.keys？）：{0}" },
+        ["no_base"] = new[] { "jeu de base introuvable (NSP ou XCI du jeu Splatoon 2)", "base game not found (NSP or XCI of Splatoon 2)", "Basisspiel nicht gefunden (NSP oder XCI von Splatoon 2)", "gioco base non trovato (NSP o XCI di Splatoon 2)", "juego base no encontrado (NSP o XCI de Splatoon 2)", "basisgame niet gevonden (NSP of XCI van Splatoon 2)", "основная игра не найдена (NSP или XCI Splatoon 2)", "本体ゲームが見つかりません（Splatoon 2 の NSP / XCI）" },
+        ["base"] = new[] { "jeu de base : {0} ({1})", "base game: {0} ({1})", "Basisspiel: {0} ({1})", "gioco base: {0} ({1})", "juego base: {0} ({1})", "basisgame: {0} ({1})", "основная игра: {0} ({1})", "本体ゲーム：{0}（{1}）" },
+        ["update"] = new[] { "mise à jour : {0} ({1})", "update: {0} ({1})", "Update: {0} ({1})", "aggiornamento: {0} ({1})", "actualización: {0} ({1})", "update: {0} ({1})", "обновление: {0} ({1})", "更新データ：{0}（{1}）" },
+        ["no_update"] = new[] { "attention : pas de mise à jour trouvée (la version 5.5.2 est nécessaire pour jouer en ligne)", "warning: no update found (version 5.5.2 is needed to play online)", "Achtung: kein Update gefunden (Version 5.5.2 wird zum Online-Spielen benötigt)", "attenzione: nessun aggiornamento trovato (serve la versione 5.5.2 per giocare online)", "atención: no se encontró ninguna actualización (hace falta la versión 5.5.2 para jugar en línea)", "let op: geen update gevonden (versie 5.5.2 is nodig om online te spelen)", "внимание: обновление не найдено (для игры онлайн нужна версия 5.5.2)", "注意：更新データが見つかりません（オンラインで遊ぶにはバージョン5.5.2が必要です）" },
+        ["done"] = new[] { "extraction terminée", "extraction done", "Entpacken abgeschlossen", "estrazione completata", "extracción terminada", "uitpakken klaar", "извлечение завершено", "展開が完了しました" },
+        ["dumped"] = new[] { "{0} : {1} fichiers, {2} Mo", "{0}: {1} files, {2} MB", "{0}: {1} Dateien, {2} MB", "{0}: {1} file, {2} MB", "{0}: {1} archivos, {2} MB", "{0}: {1} bestanden, {2} MB", "{0}: файлов: {1}, {2} МБ", "{0}：{1} ファイル、{2} MB" },
+        ["xci"] = new[] { "XCI sans partition sécurisée", "XCI without a secure partition", "XCI ohne sichere Partition", "XCI senza partizione sicura", "XCI sin partición segura", "XCI zonder beveiligde partitie", "XCI без защищённого раздела", "セキュア領域のない XCI" },
+        ["short_read"] = new[] { "lecture incomplète : {0}", "incomplete read: {0}", "unvollständiges Lesen: {0}", "lettura incompleta: {0}", "lectura incompleta: {0}", "onvolledig gelezen: {0}", "неполное чтение: {0}", "読み込みが不完全です：{0}" },
+    };
+    static readonly int Col = Array.IndexOf(new[] { "fr", "en", "de", "it", "es", "nl", "ru", "ja" },
+        (Environment.GetEnvironmentVariable("INKSPLASH_UI_LANG") is string l && l.Length > 0 ? l : "fr").Split('-')[0].ToLowerInvariant()) is int c && c >= 0 ? c : 1;
+    static string M(string key, params object[] args) => string.Format(Msg[key][Col], args);
+
     static int Main(string[] a) {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string keys = null, titleKeys = null, outDir = null;
@@ -47,8 +69,8 @@ static class Extract {
                 files = Directory.GetFiles(dir).Where(f => f.EndsWith(".nsp", StringComparison.OrdinalIgnoreCase) ||
                                                           f.EndsWith(".xci", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f).ToList();
             outDir = a[1];
-            if (!File.Exists(keys)) { Console.Error.WriteLine($"erreur : prod.keys introuvable dans {dir} (les clés de TA console)"); return 1; }
-            if (files.Count == 0) { Console.Error.WriteLine($"erreur : aucun fichier .nsp ou .xci dans {dir}"); return 1; }
+            if (!File.Exists(keys)) { Console.Error.WriteLine(M("keys_dir", dir)); return 1; }
+            if (files.Count == 0) { Console.Error.WriteLine(M("no_files", dir)); return 1; }
         } else {
             for (int i = 0; i < a.Length; i++) {
                 switch (a[i]) {
@@ -65,11 +87,11 @@ static class Extract {
             }
         }
         try {
-            if (!File.Exists(keys)) throw new Exception($"fichier de clés introuvable : {keys}");
+            if (!File.Exists(keys)) throw new Exception(M("keys_file", keys));
             KeySet ks = ExternalKeyReader.ReadKeyFile(keys, titleKeys != null && File.Exists(titleKeys) ? titleKeys : null);
             return check ? Check(ks, files) : Run(ks, files, outDir);
         } catch (Exception e) {
-            Console.Error.WriteLine("erreur : " + e.Message);
+            Console.Error.WriteLine(M("error", e.Message));
             return 1;
         }
     }
@@ -81,7 +103,7 @@ static class Extract {
         if (path.EndsWith(".xci", StringComparison.OrdinalIgnoreCase)) {
             var xci = new Xci(ks, local);
             keep.Add(xci);
-            if (!xci.HasPartition(XciPartitionType.Secure)) throw new Exception("XCI sans partition sécurisée");
+            if (!xci.HasPartition(XciPartitionType.Secure)) throw new Exception(M("xci"));
             XciPartition sec = xci.OpenPartition(XciPartitionType.Secure);
             keep.Add(sec);
             return sec;
@@ -138,10 +160,10 @@ static class Extract {
                         n++;
                     }
                 }
-                if (n == 0) Console.WriteLine($"@@file\t{path}\terror\t\t\taucun contenu reconnu dans ce fichier");
+                if (n == 0) Console.WriteLine($"@@file\t{path}\terror\t\t\t{M("no_content")}");
             } catch (Exception e) {
                 string msg = e.Message.Replace('\t', ' ').Replace('\n', ' ');
-                if (msg.Contains("key", StringComparison.OrdinalIgnoreCase)) msg = "clés manquantes ou incorrectes (prod.keys de ta console ?) : " + msg;
+                if (msg.Contains("key", StringComparison.OrdinalIgnoreCase)) msg = M("bad_keys", msg);
                 Console.WriteLine($"@@file\t{path}\terror\t\t\t{msg}");
             }
             GC.KeepAlive(keep);
@@ -175,11 +197,11 @@ static class Extract {
         var programs = contents.Where(c => c.Nca.Header.ContentType == NcaContentType.Program).ToList();
         Content basePrg = programs.FirstOrDefault(c => !IsPatch(c.Nca));
         Content patchPrg = programs.Where(c => IsPatch(c.Nca)).OrderByDescending(c => c.Nca.Header.TitleId).FirstOrDefault();
-        if (basePrg == null) throw new Exception("jeu de base introuvable (NSP ou XCI du jeu Splatoon 2)");
+        if (basePrg == null) throw new Exception(M("no_base"));
         ulong baseId = basePrg.Nca.Header.TitleId;
-        Console.WriteLine($"jeu de base : {baseId:X16} ({basePrg.Source})");
-        if (patchPrg != null) Console.WriteLine($"mise à jour : {patchPrg.Nca.Header.TitleId:X16} ({patchPrg.Source})");
-        else Console.WriteLine("attention : pas de mise à jour trouvée (la version 5.5.2 est nécessaire pour jouer en ligne)");
+        Console.WriteLine(M("base", $"{baseId:X16}", basePrg.Source));
+        if (patchPrg != null) Console.WriteLine(M("update", $"{patchPrg.Nca.Header.TitleId:X16}", patchPrg.Source));
+        else Console.WriteLine(M("no_update"));
 
         Directory.CreateDirectory(outDir);
         // what will be written (for the progress lines)
@@ -208,7 +230,7 @@ static class Extract {
         info.Add("main_build_id=" + Convert.ToHexString(main, 0x40, 0x20).ToLowerInvariant());
         File.WriteAllLines(Path.Combine(outDir, "info.txt"), info);
         Console.WriteLine($"@@progress {g_total} {g_total}");
-        Console.WriteLine("extraction terminée");
+        Console.WriteLine(M("done"));
         GC.KeepAlive(keep);
         return 0;
     }
@@ -240,7 +262,7 @@ static class Extract {
             for (long off = 0; off < size;) {
                 int want = (int)Math.Min(buf.Length, size - off);
                 f.Get.Read(out long got, off, buf.AsSpan(0, want), ReadOption.None).ThrowIfFailure();
-                if (got == 0) throw new Exception("lecture incomplète : " + e.FullPath);
+                if (got == 0) throw new Exception(M("short_read", e.FullPath));
                 o.Write(buf, 0, (int)got); off += got; bytes += got; g_done += got;
                 if (Environment.TickCount64 - g_lastTick > 500) {
                     g_lastTick = Environment.TickCount64;
@@ -249,6 +271,6 @@ static class Extract {
             }
             n++;
         }
-        Console.WriteLine($"{what} : {n} fichiers, {bytes / 1048576} Mo");
+        Console.WriteLine(M("dumped", what, n, bytes / 1048576));
     }
 }

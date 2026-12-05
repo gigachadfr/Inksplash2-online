@@ -40,6 +40,23 @@ LEGACY = False
 PROGRESS = False
 LOG = None
 
+# messages (messages.txt): the launcher's language (INKSPLASH_UI_LANG, the game's language codes), else French
+_COLS = ('fr', 'en', 'de', 'it', 'es', 'nl', 'ru', 'ja')
+_MSG = {}
+for _l in open(os.path.join(HERE, 'messages.txt'), encoding='utf-8'):
+    _f = _l.rstrip('\n').split(' | ')
+    if len(_f) == 1 + len(_COLS) and not _l.startswith('#'):
+        _MSG[_f[0].strip()] = [x.strip() for x in _f[1:]]
+_UI = (os.environ.get('INKSPLASH_UI_LANG') or 'fr').split('-')[0].lower()
+_COL = _COLS.index(_UI) if _UI in _COLS else 1
+
+
+def T(key, **kw):
+    m = _MSG.get(key)
+    if not m:
+        return key
+    return (m[_COL] or m[1]).format(**kw)
+
 
 def say(*a):
     msg = ' '.join(str(x) for x in a)
@@ -54,7 +71,7 @@ def emit(line):
 
 
 def die(msg):
-    say('\nERREUR : ' + msg)
+    say('\n' + T('error', msg=msg))
     emit('error ' + msg)
     sys.exit(1)
 
@@ -145,13 +162,13 @@ def fetch(key):
     dev = os.environ.get('INKSPLASH_DEV_RELEASE')   # (tests before a release is published: local copies of its files)
     local = os.path.join(dev, os.path.basename(dst).replace('%2B', '+')) if dev else None
     if local and os.path.isfile(local):
-        say(f'  (copie locale : {local})')
+        say('  ' + T('local', path=local))
         shutil.copy2(local, dst + '.part')
         if want and sha256(dst + '.part') != want:
-            die(f'{local} : empreinte SHA-256 incorrecte')
+            die(T('bad_sha_local', path=local))
         os.replace(dst + '.part', dst)
         return dst
-    say(f'  téléchargement : {url}')
+    say('  ' + T('download', url=url))
     tmp = dst + '.part'
     req = urllib.request.Request(url, headers={'User-Agent': 'Inksplash2-setup'})
     with urllib.request.urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
@@ -166,14 +183,14 @@ def fetch(key):
                 if PROGRESS:
                     emit(f'progress {got} {total}')
                 else:
-                    print(f'\r    {got >> 20} / {total >> 20} Mo', end='', flush=True)
+                    print('\r    ' + T('mb', got=got >> 20, total=total >> 20), end='', flush=True)
     if not PROGRESS:
         print()
     if want and sha256(tmp) != want:
         os.remove(tmp)
-        die(f'{os.path.basename(dst)} : empreinte SHA-256 incorrecte (téléchargement corrompu ou modifié)')
+        die(T('bad_sha', name=os.path.basename(dst)))
     if not want:
-        say(f'  (pas d\'empreinte connue pour {os.path.basename(dst)} : non vérifié)')
+        say('  ' + T('no_sha', name=os.path.basename(dst)))
     os.replace(tmp, dst)
     return dst
 
@@ -188,7 +205,7 @@ def unpack(archive, dst):
         with zipfile.ZipFile(archive) as z:
             for n in z.namelist():
                 if n.startswith('/') or '..' in n.replace('\\', '/').split('/'):
-                    die(f'{os.path.basename(archive)} : chemin refusé dans l\'archive ({n})')
+                    die(T('bad_path', name=os.path.basename(archive), entry=n))
             z.extractall(tmp)
             if not WIN:   # (zipfile drops the permissions: keep the executable bits)
                 for i in z.infolist():
@@ -209,7 +226,7 @@ def make_exec(p):
 
 
 def tools():
-    step(1, 'outils')
+    step(1, T('step1'))
     t = {}
     ninja_dir = unpack(fetch('ninja'), os.path.join(CACHE, 'ninja'))
     t['ninja'] = make_exec(os.path.join(ninja_dir, 'ninja' + EXE))
@@ -256,7 +273,7 @@ def run(cmd, log_name, env=None, cwd=None, on_line=None):
     if p.returncode != 0:
         tail = open(log_path, encoding='utf-8', errors='replace').read()[-3000:]
         say(tail)
-        die(f'{os.path.basename(cmd[0])} a échoué (journal : {log_path})')
+        die(T('failed', tool=os.path.basename(cmd[0]), log=log_path))
 
 
 def py_env(t):
@@ -268,25 +285,24 @@ def py_env(t):
 
 # ---------------------------------------------------------------- steps
 def extract(t):
-    step(2, 'extraction du jeu')
+    step(2, T('step2'))
     data = os.path.join(WORK, 'data')
     if not done('extract'):
         if INPUTS.get('base'):
             keys = INPUTS.get('keys')
             if not keys or not os.path.isfile(keys):
-                die('prod.keys introuvable (les clés de TA Switch)')
+                die(T('no_keys'))
             files = [INPUTS['base']] + ([INPUTS['update']] if INPUTS.get('update') else []) + INPUTS.get('dlc', [])
             for f in files:
                 if not os.path.isfile(f):
-                    die(f'fichier introuvable : {f}')
+                    die(T('missing', path=f))
             cmd = [t['extract'], '--keys', keys] + (['--title-keys', INPUTS['title_keys']] if INPUTS.get('title_keys') else []) + \
                   ['--out', data] + files
         else:
             if not GAME_DIR or not os.path.isfile(os.path.join(GAME_DIR, 'prod.keys')):
-                die(f'mets prod.keys (les clés de TA Switch) dans {GAME_DIR}' if GAME_DIR else
-                    'le jeu n\'est pas encore extrait : il faut les fichiers du jeu (--base, --update, --keys)')
+                die(T('put_keys', dir=GAME_DIR) if GAME_DIR else T('not_extracted'))
             if not any(f.lower().endswith(('.nsp', '.xci')) for f in os.listdir(GAME_DIR)):
-                die(f'mets les fichiers .nsp de Splatoon 2 (jeu, mise à jour 5.5.2, DLC) dans {GAME_DIR}')
+                die(T('put_nsp', dir=GAME_DIR))
             cmd = [t['extract'], GAME_DIR, data]
         shutil.rmtree(data, ignore_errors=True)
 
@@ -300,12 +316,12 @@ def extract(t):
     info = dict(l.strip().split('=', 1) for l in open(os.path.join(data, 'info.txt')) if '=' in l)
     bid = info.get('main_build_id', '')
     if bid not in MANIFEST['main_build_ids']:
-        say(f'ATTENTION : version du jeu non testée (build id {bid[:16]}…) : seule la 5.5.2 (Europe) a été testée.')
+        say(T('untested', bid=bid[:16]))
     return data
 
 
 def lift(t, data):
-    step(3, 'recompilation du code du jeu (quelques minutes)')
+    step(3, T('step3'))
     py = sys.executable
     env = py_env(t)
     img = os.path.join(WORK, 'img')
@@ -349,17 +365,17 @@ def lift(t, data):
 
 
 def build(t, gen):
-    step(4, 'compilation (le plus long : de 15 min à 1 h)')
+    step(4, T('step4'))
     avx2 = has_avx2()
     march = 'x86-64-v3' if avx2 else 'x86-64-v2'
     if not avx2:
-        say('  (processeur sans AVX2 : version plus lente x86-64-v2)')
+        say('  ' + T('no_avx2'))
     ram = ram_gb()
     cores = os.cpu_count() or 4
     pool = max(1, min(cores // 2, int((ram - 4) // 2)))
-    say(f'  {ram:.0f} Go de RAM, {cores} coeurs : {pool} fichier(s) compilé(s) à la fois')
+    say('  ' + T('jobs', ram=f'{ram:.0f}', cores=cores, pool=pool))
     if ram < 12:
-        say('  ATTENTION : moins de 12 Go de RAM, la compilation risque d\'échouer (ferme les autres programmes)')
+        say('  ' + T('low_ram'))
     bdir, obj = os.path.join(WORK, 'build'), os.path.join(WORK, 'obj')
     env = dict(os.environ)
     if WIN:
@@ -381,7 +397,7 @@ def build(t, gen):
              '--gen', os.path.join(gen, 'main'), '--out', bdir, '--obj', obj, '--deps', os.path.join(kit, 'deps'),
              '--syslib', os.path.join(kit, 'syslib', 'lib'), '--sysinc', os.path.join(kit, 'syslib', 'include'),
              '--march', march, '--gen-pool', str(pool)], 'mkninja.log', env=env)
-    say(f'  compilation en cours… (journal : {os.path.join(CACHE, "ninja.log")})')
+    say('  ' + T('building', log=os.path.join(CACHE, 'ninja.log')))
     with open(os.path.join(CACHE, 'ninja.log'), 'w', encoding='utf-8', errors='replace') as lf:
         p = subprocess.Popen([t['ninja'], '-C', bdir, '-j', str(max(pool, min(cores, 8)))], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env, text=True, errors='replace')
@@ -402,7 +418,7 @@ def build(t, gen):
         print()
     if p.returncode != 0:
         say(open(os.path.join(CACHE, 'ninja.log'), encoding='utf-8', errors='replace').read()[-3000:])
-        die(f'la compilation a échoué (journal : {os.path.join(CACHE, "ninja.log")})')
+        die(T('build_failed', log=os.path.join(CACHE, 'ninja.log')))
     return os.path.join(bdir, 'inksplash2' + EXE)
 
 
@@ -424,16 +440,16 @@ def install_launcher(t):
         try:
             os.replace(dst, old)
         except OSError:
-            say('  (lanceur en cours d\'utilisation : il sera mis à jour la prochaine fois)')
+            say('  ' + T('launcher_busy'))
             return dst
     shutil.copy2(t['launcher'], dst)
     make_exec(dst)
-    say('  lanceur installé : ' + dst)
+    say('  ' + T('launcher_installed', path=dst))
     return dst
 
 
 def assemble(t, data, img, exe):
-    step(5, 'dossier du jeu')
+    step(5, T('step5'))
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
     for f in (exe, os.path.join(ROOT, 'tools', 'logsum.py')):
         shutil.copy2(f, OUT)
@@ -459,7 +475,7 @@ def assemble(t, data, img, exe):
         for old in ('Jouer.bat', 'totk.exe', 'totk.exe.map'):   # (old names: the exe was totk.exe before the rename)
             if os.path.exists(os.path.join(OUT, old)):
                 os.remove(os.path.join(OUT, old))
-        say(f'  jeu prêt : {OUT}\\Play.bat')
+        say('  ' + T('ready', path=OUT + '\\Play.bat'))
         return
     launcher = install_launcher(t)
     # install.json: what the launcher needs to start the game (paths relative to the install folder when inside it)
@@ -493,9 +509,9 @@ def assemble(t, data, img, exe):
     tmp = os.path.join(INSTALL, 'install.json.tmp')
     json.dump(info, open(tmp, 'w', encoding='utf-8'), indent=1)
     os.replace(tmp, os.path.join(INSTALL, 'install.json'))
-    say(f'  jeu prêt : {OUT}')
+    say('  ' + T('ready', path=OUT))
     if launcher:
-        say(f'  lanceur : {launcher}')
+        say('  ' + T('launcher', path=launcher))
 
 
 def parse_args(argv):
@@ -505,7 +521,7 @@ def parse_args(argv):
 
     def take(i):
         if i + 1 >= len(a):
-            die(f'{a[i]} : valeur manquante')
+            die(T('arg_missing', opt=a[i]))
         return a[i + 1]
     i = 0
     while i < len(a):
@@ -521,7 +537,7 @@ def parse_args(argv):
         elif k == '--progress':
             PROGRESS = True; i += 1
         else:
-            die(f'option inconnue : {k}')
+            die(T('arg_unknown', opt=k))
     if dlc:
         INPUTS['dlc'] = dlc
     if not INSTALL:
@@ -542,10 +558,10 @@ def main(argv=None):
     parse_args(sys.argv[1:] if argv is None else argv)
     os.makedirs(CACHE, exist_ok=True); os.makedirs(WORK, exist_ok=True)
     LOG = open(os.path.join(CACHE, 'setup.log'), 'a', encoding='utf-8')
-    say(f'Inksplash2 - installation de Splatoon 2 ({"Windows" if WIN else "Linux"}) dans {INSTALL}')
+    say(T('title', os='Windows' if WIN else 'Linux', dir=INSTALL))
     free = shutil.disk_usage(INSTALL).free / 2**30
     if free < 25 and not done('extract'):
-        die(f'il faut environ 25 Go libres sur ce disque (il en reste {free:.0f})')
+        die(T('space', free=T('gb', n=f'{free:.0f}')))
     t = tools()
     data = extract(t)
     img, gen = lift(t, data)
