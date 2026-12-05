@@ -2,22 +2,16 @@ package main
 
 // The updates channel (BOT_UPDATES_CHANNEL):
 //   - announcements on request: "inksplash2-bot -env FILE announce -title T -file message.md [-ping] [-color hex]",
-//     or /annonce (admin role);
-//   - every 5 minutes: tools/install/manifest.json on the repo's main branch. When it changes (a new client build for
-//     the launcher and update.bat), a "new version" message with the commit titles since the last one announced;
+//     or /announce (admin role); the game's releases are announced this way, by hand (no automatic "new version" post);
 //   - Splatfest steps from the schedules (announced, started, results); "announced" (the vote opens) mentions
 //     BOT_FEST_ROLE. Discord server events for the festivals: festevents.go.
-// The state (manifest hash, last commit, last Splatfest step) is in the state file; the first run only records it.
+// The state (last Splatfest step, festival events) is in the state file; the first run only records it.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -25,112 +19,6 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 )
-
-func httpGet(url string, limit int64) ([]byte, error) {
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("User-Agent", "inksplash2-bot")
-	if strings.Contains(url, "api.github.com") {
-		req.Header.Set("Accept", "application/vnd.github+json")
-	}
-	cl := &http.Client{Timeout: 15 * time.Second}
-	resp, err := cl.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
-}
-
-type commit struct {
-	SHA    string `json:"sha"`
-	URL    string `json:"html_url"`
-	Commit struct {
-		Message string `json:"message"`
-	} `json:"commit"`
-}
-
-// commitsSince: commits on main newer than last (newest first, at most 15 kept for the message).
-func (b *bot) commitsSince(last string) ([]commit, string, error) {
-	raw, err := httpGet("https://api.github.com/repos/"+b.cfg.repo+"/commits?sha=main&per_page=40", 4<<20)
-	if err != nil {
-		return nil, "", err
-	}
-	var all []commit
-	if err := json.Unmarshal(raw, &all); err != nil || len(all) == 0 {
-		return nil, "", fmt.Errorf("commits: %v", err)
-	}
-	var out []commit
-	for _, c := range all {
-		if c.SHA == last {
-			break
-		}
-		out = append(out, c)
-	}
-	return out, all[0].SHA, nil
-}
-
-func (b *bot) checkManifest() {
-	// tools/install/manifest.json (launcher installs and windows/setup.py); windows/manifest.json before the launcher
-	raw, err := httpGet("https://raw.githubusercontent.com/"+b.cfg.repo+"/main/tools/install/manifest.json", 1<<20)
-	if err != nil {
-		raw, err = httpGet("https://raw.githubusercontent.com/"+b.cfg.repo+"/main/windows/manifest.json", 1<<20)
-	}
-	if err != nil {
-		log.Printf("[updates] manifest: %v", err)
-		return
-	}
-	sum := sha256.Sum256(raw)
-	h := hex.EncodeToString(sum[:])
-	b.mu.Lock()
-	prev, last := b.state.ManifestHash, b.state.LastCommit
-	b.mu.Unlock()
-	if h == prev {
-		return
-	}
-	commits, head, err := b.commitsSince(last)
-	if err != nil {
-		log.Printf("[updates] %v", err)
-		return
-	}
-	if prev != "" {
-		var lines []string
-		for i, c := range commits {
-			if i == 15 {
-				lines = append(lines, fmt.Sprintf("… and %d more", len(commits)-15))
-				break
-			}
-			title, _, _ := strings.Cut(c.Commit.Message, "\n")
-			if len(title) > 110 {
-				title = title[:107] + "…"
-			}
-			lines = append(lines, fmt.Sprintf("• [`%s`](%s) %s", c.SHA[:7], c.URL, title))
-		}
-		desc := "A new version of the game is available.\n**Launcher:** click **Update** on its home page (or Tools → Update). " +
-			"**Older Windows install** (`Play.bat`): run `update.bat`.\n"
-		if len(lines) > 0 {
-			desc += "\n**Changes**\n" + strings.Join(lines, "\n")
-		}
-		if len(desc) > 4000 {
-			desc = desc[:3990] + "…"
-		}
-		e := &discordgo.MessageEmbed{Title: "🆕 New client version", Description: desc, Color: 0xc6f432,
-			URL: "https://github.com/" + b.cfg.repo, Timestamp: time.Now().Format(time.RFC3339)}
-		if _, err := b.dg.ChannelMessageSendEmbed(b.cfg.updatesCh, e); err != nil {
-			log.Printf("[updates] post: %v", err)
-			return
-		}
-		log.Printf("[updates] new client version announced (%d commits)", len(commits))
-	} else {
-		log.Printf("[updates] manifest recorded (first run, no announcement)")
-	}
-	b.mu.Lock()
-	b.state.ManifestHash, b.state.LastCommit = h, head
-	b.mu.Unlock()
-	b.saveState()
-}
 
 func hexColor(s string) int {
 	v, _ := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
@@ -196,7 +84,6 @@ func (b *bot) updatesLoop() {
 		return
 	}
 	for {
-		b.checkManifest()
 		b.checkFestival()
 		b.checkFestEvents()
 		time.Sleep(5 * time.Minute)

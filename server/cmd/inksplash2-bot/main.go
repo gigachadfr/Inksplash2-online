@@ -37,8 +37,6 @@ type config struct {
 
 type botState struct {
 	StatusMsg    string                `json:"status_message"`
-	ManifestHash string                `json:"manifest_sha256"`
-	LastCommit   string                `json:"last_announced_commit"`
 	FestKey      string                `json:"festival_step"`             // "<id>:<state>" last announced
 	FestEvents   map[string]*festEvent `json:"festival_events,omitempty"` // festival id -> Discord event (festevents.go)
 }
