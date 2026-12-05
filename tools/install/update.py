@@ -82,8 +82,20 @@ def install(repo, sha, src):
             continue
         dst = os.path.join(new, *parts)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
+        data = z.read(info)
+        # an unchanged file keeps its date: the build (ninja) compiles again what is newer than its output, and every
+        # file of the game's code includes the runtime's headers (a new date on all of them = everything again)
+        cur = os.path.join(src, *parts)
+        try:
+            same = os.path.getsize(cur) == len(data) and open(cur, 'rb').read() == data
+        except OSError:
+            same = False
+        if same:
+            shutil.copy2(cur, dst)
+            n += 1
+            continue
         with open(dst, 'wb') as f:
-            f.write(z.read(info))
+            f.write(data)
         mode = (info.external_attr >> 16) & 0o777
         if mode and os.name != 'nt':
             os.chmod(dst, mode)
