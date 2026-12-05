@@ -18,6 +18,9 @@ func TestSiteTemplates(t *testing.T) {
 	sched := Schedule{Turf: []TurfPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Mode: "Guerre de territoire", Stage: []Stage{{ID: 1, Name: "A"}, {ID: 2, Name: "B"}}}},
 		Coop: []CoopPhase{{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Stage: Stage{ID: 5000, Name: "C"}, Weapons: []CoopWeapon{{-1, "?"}, {0, "X"}}},
 			{Start: now.Add(time.Hour), End: now.Add(3 * time.Hour), Stage: Stage{ID: 5001, Name: "D"}}}, Fest: fest}
+	ranked := []TurfPhase{{Start: now, End: now.Add(2 * time.Hour), Rule: "cVar", Mode: "Splat Zones", Stage: []Stage{{ID: 1, Name: "A"}, {ID: 2, Name: "B"}}}}
+	sched2 := sched
+	sched2.Ranked, sched2.League, sched2.RankedKnown = ranked, ranked, true
 	me := PlayerView{Name: "Moi", PID: 1, Status: "online", Activity: "En ligne", FriendCode: "SW-1234-5678-9012", Created: now}
 	friend := PlayerView{Name: "Ami", PID: 2, Status: "offline", Activity: "Hors ligne", LastSeen: now.Add(-time.Hour)}
 	var battles []vsView
@@ -26,11 +29,13 @@ func TestSiteTemplates(t *testing.T) {
 			Team: []vsPlayerView{{Name: "a", Me: true}}, Opponents: []vsPlayerView{{Name: "b"}}})
 	}
 	pages := map[string]any{
-		"home":      homeData{Sched: sched, Online: []PlayerView{me}, Now: now},
-		"rotations": sched,
-		"festival":  fest,
-		"statut":    statusData{MemTotal: 8, MemUsed: 4, MemPct: 50, CheckedNow: now},
-		"amis":      friendsView{Me: me, Friends: []PlayerView{friend}, Incoming: []PlayerView{friend}, Outgoing: []PlayerView{friend}},
+		"home":       homeData{Sched: sched, Online: []PlayerView{me}, Now: now},
+		"home2":      homeData{Sched: sched2, Now: now},
+		"rotations":  sched,
+		"rotations2": sched2,
+		"festival":   fest,
+		"statut":     statusData{MemTotal: 8, MemUsed: 4, MemPct: 50, CheckedNow: now},
+		"amis":       friendsView{Me: me, Friends: []PlayerView{friend}, Incoming: []PlayerView{friend}, Outgoing: []PlayerView{friend}},
 		"profil": profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
 				Kills: []coopKill{{"Dorax", 2}}}}, CoopMore: []coopView{{PlayedAt: now, Stage: "S"}},
@@ -44,7 +49,7 @@ func TestSiteTemplates(t *testing.T) {
 			for name, data := range pages {
 				var buf bytes.Buffer
 				p := sitePage{Title: name, Nav: name, Me: &me, CSRF: "x", Data: data, Lang: l.Code, Path: "/amis?x=1"}
-				if err := siteTemplates[l.Code][name].Execute(&buf, p); err != nil {
+				if err := siteTemplates[l.Code][strings.TrimSuffix(name, "2")].Execute(&buf, p); err != nil {
 					t.Fatalf("%s %s (festival %s): %v", l.Code, name, state, err)
 				}
 				if strings.Contains(buf.String(), "%!") {

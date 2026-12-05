@@ -99,6 +99,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)
 	mux.HandleFunc("POST /api/presence", w.presenceUpdate)
+	mux.HandleFunc("POST /api/schedule/report", w.scheduleReport) // (ranked.go: Ranked / League as the game drew them)
 	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)

@@ -459,7 +459,25 @@ func (b *bot) turfEmbed(sc schedule) *discordgo.MessageEmbed {
 	if f := sc.Fest; f != nil && f.State == "running" {
 		e.Fields = append([]*discordgo.MessageEmbedField{{Name: "🎆 Splatfest running", Value: f.Teams[0].Name + " vs " + f.Teams[1].Name}}, e.Fields...)
 	}
-	e.Footer = &discordgo.MessageEmbedFooter{Text: "Ranked and League stages: drawn by the game, shown here soon"}
+	// Ranked and League: the current phase of each (as the players' games drew them: server ranked.go)
+	for _, k := range []struct {
+		name string
+		ph   []phaseView
+	}{{"🏆 Ranked", sc.Ranked}, {"🤝 League", sc.League}} {
+		if len(k.ph) == 0 {
+			continue
+		}
+		p := k.ph[0]
+		var st []string
+		for _, s := range p.Stages {
+			st = append(st, s.Name)
+		}
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: k.name + " · " + p.Mode,
+			Value: "**" + strings.Join(st, "** and **") + "**\n" + span(p.Start, p.End)})
+	}
+	if len(sc.Ranked) == 0 {
+		e.Footer = &discordgo.MessageEmbedFooter{Text: "Ranked and League: shown as soon as a player has played online with the latest version"}
+	}
 	return e
 }
 

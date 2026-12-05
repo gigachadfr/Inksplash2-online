@@ -393,3 +393,8 @@ input[type="file"] { width: 100%; }
 .teams caption { text-align: left; font-weight: 700; padding: .4rem 0 .2rem; }
 .teams td { padding: .2rem .3rem; border-top: 1px solid var(--line); }
 .teams tr.me td { color: var(--lime); font-weight: 700; }
+
+/* ---- Ranked / League (rotations, home) */
+.rule { font-weight: 700; color: var(--ink); }
+.ranked-now { list-style: none; padding: 0; margin: .9rem 0 .4rem; display: grid; gap: .5rem; }
+.ranked-now li { background: rgba(0,0,0,.2); border-radius: 12px; padding: .5rem .8rem; font-size: .92rem; }

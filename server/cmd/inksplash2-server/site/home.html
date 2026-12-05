@@ -32,7 +32,12 @@
       </div>
       {{if not .End.IsZero}}<p class="muted">{{tpre "turf.until"}}<time datetime="{{iso .End}}" data-fmt="date">{{when .End}}</time>{{tsuf "turf.until"}}</p>{{end}}
     {{end}}{{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
-    <p class="note">{{t "turf.note"}}</p>
+    {{if .Sched.RankedKnown}}
+    <ul class="ranked-now">
+      {{with index .Sched.Ranked 0}}<li><b>{{t "mode.ranked"}}</b> · <span class="rule">{{.Mode}}</span><br><span class="muted">{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</span></li>{{end}}
+      {{with index .Sched.League 0}}<li><b>{{t "mode.league"}}</b> · <span class="rule">{{.Mode}}</span><br><span class="muted">{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</span></li>{{end}}
+    </ul>
+    {{else}}<p class="note">{{t "rot.ranked_wait"}}</p>{{end}}
     <a class="more" href="/rotations">{{t "turf.more"}}</a>
   </section>
 

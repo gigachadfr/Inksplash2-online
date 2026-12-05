@@ -60,6 +60,62 @@ void fr_fetch(const std::string& tok) {
     last_n = v.size(); last_online = online;
     g_friends.swap(v);
 }
+// ---- Ranked / League schedules: the game draws them itself from VSSetting's seeds (they are not in the BCAT files),
+// for the current and the next month, into its VSSetting manager (main 5.5.2: *(*(*0x7102cfd5e8) + 0x30), 0x33358
+// bytes; filled by 0x32e248 -> 0x32ee28). Each month object: u32 capacity, u64 phases (+8), u32 phase count (+0x10);
+// a phase (0x78 bytes): u64 start, u64 end (+8), u32 hours (+0x10), then one 0x18-byte entry per kind {u32 rule,
+// u32 stage count, u32 stage[2], ...}: +0x14 Regular, +0x2c Ranked (Gachi), +0x5c League, +0x44 Splatfest. They are
+// sent to the server when they change (POST /api/schedule/report); the server checks them against the Turf War
+// phases it knows from the BCAT files before keeping them (schedule.go). INKSPLASH_NO_ROT_REPORT=1: off.
+extern "C" u64 g_rt_heap_base;
+extern "C" u64 kernel_heap_size(void);
+static bool rot_ptr_ok(u64 p, u64 len) {
+    const u64 img = 0x7100000000ull, img_end = img + 0x3000000ull;
+    const u64 hb = g_rt_heap_base, he = hb + kernel_heap_size();
+    return p && !(p & 3) && ((p >= img && p + len <= img_end) || (hb && p >= hb && p + len <= he));
+}
+static std::string rot_snapshot() {
+    u64 slot = *(const u64*)0x7102cfd5e8ull;   // (a GOT-like pointer to the singleton holder)
+    if (!rot_ptr_ok(slot, 8)) return "";
+    u64 holder = *(const u64*)slot;
+    if (!rot_ptr_ok(holder + 0x30, 8)) return "";
+    u64 mgr = *(const u64*)(holder + 0x30);
+    if (!rot_ptr_ok(mgr, 0x33358)) return "";
+    std::string out;
+    for (u64 off : {0x32158ull, 0x32160ull}) {
+        u64 m = *(const u64*)(mgr + off);
+        if (!rot_ptr_ok(m, 0x18)) return "";
+        u32 cap = *(const u32*)m, n = *(const u32*)(m + 0x10);
+        u64 ph = *(const u64*)(m + 8);
+        if (n == 0 || n > cap || n > 800 || !rot_ptr_ok(ph, (u64)n * 0x78)) return "";
+        for (u32 i = 0; i < n; i++) {
+            const u8* p = (const u8*)(ph + (u64)i * 0x78);
+            char line[256];
+            int k = snprintf(line, sizeof line, "P %llu %llu %u", (unsigned long long)*(const u64*)p,
+                             (unsigned long long)*(const u64*)(p + 8), *(const u32*)(p + 0x10));
+            for (u32 e : {0x14u, 0x2cu, 0x5cu, 0x44u}) {
+                const u32* w = (const u32*)(p + e);
+                k += snprintf(line + k, sizeof line - k, " %u %u %d %d", w[0], w[1], (int)w[2], (int)w[3]);
+            }
+            out += line;
+            out += "\n";
+        }
+    }
+    return out;
+}
+static void rot_report(const std::string& tok) {
+    static const bool off = getenv("INKSPLASH_NO_ROT_REPORT") && *getenv("INKSPLASH_NO_ROT_REPORT") == '1';
+    static std::string last;
+    static int tries;
+    if (off || tries > 20) return;
+    std::string snap = rot_snapshot();
+    if (snap.empty() || snap == last) return;
+    if (rot_snapshot() != snap) return;   // (being regenerated: next time)
+    int st = inks_api("POST", "/api/schedule/report", tok, snap, nullptr);
+    if (st == 204) { last = snap; printf("[sched] Ranked / League schedules sent (%zu bytes)\n", snap.size()); }
+    else { tries++; printf("[sched] schedule report: HTTP %d\n", st); }
+}
+
 void fr_thread() {
     std::string tok = inks_account_token();
     for (;;) {
@@ -75,6 +131,7 @@ void fr_thread() {
         }
         if (!push.empty()) { int st = inks_api("POST", "/api/presence", tok, push, nullptr); if (st != 204) printf("[friends] presence: HTTP %d\n", st); }
         fr_fetch(tok);
+        rot_report(tok);
     }
 }
 bool fr_start() {   // (online only: a server and an account token)

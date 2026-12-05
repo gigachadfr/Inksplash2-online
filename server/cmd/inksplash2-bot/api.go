@@ -106,14 +106,19 @@ type Stage struct {
 	Image string `json:"image"` // (site path, /stage/<id>.jpg)
 }
 
+// phaseView: a Turf War, Ranked or League period
+type phaseView struct {
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	Mode   string    `json:"mode"`
+	Stages []Stage   `json:"stages"`
+}
+
 type schedule struct {
-	Turf []struct {
-		Start  time.Time `json:"start"`
-		End    time.Time `json:"end"`
-		Mode   string    `json:"mode"`
-		Stages []Stage   `json:"stages"`
-	} `json:"turf"`
-	Coop []struct {
+	Turf   []phaseView `json:"turf"`
+	Ranked []phaseView `json:"ranked"`
+	League []phaseView `json:"league"`
+	Coop   []struct {
 		Start   time.Time `json:"start"`
 		End     time.Time `json:"end"`
 		Stage   Stage     `json:"stage"`

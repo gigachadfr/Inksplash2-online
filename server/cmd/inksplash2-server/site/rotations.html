@@ -21,10 +21,15 @@
   {{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
 </section>
 
+{{if .RankedKnown}}
+{{template "ranked" dict "Title" (t "mode.ranked") "Class" "purple" "Phases" .Ranked}}
+{{template "ranked" dict "Title" (t "mode.league") "Class" "pink" "Phases" .League}}
+{{else}}
 <section class="card">
-  <h2 class="sticker purple">{{t "rot.ranked_title"}}</h2>
-  <p class="muted">{{t "rot.ranked_note"}}</p>
+  <h2 class="sticker purple">{{t "mode.ranked"}} · {{t "mode.league"}}</h2>
+  <p class="muted">{{t "rot.ranked_wait"}}</p>
 </section>
+{{end}}
 
 <section class="card salmon" id="salmon">
   <h2 class="sticker orange">Salmon Run</h2>
@@ -43,3 +48,17 @@
   {{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
 </section>
 {{end}}{{end}}
+
+{{define "ranked"}}
+<section class="card ranked">
+  <h2 class="sticker {{.Class}}">{{.Title}}</h2>
+  {{range $i, $p := .Phases}}
+  <div class="period">
+    <p class="when">{{if eq $i 0}}<b>{{t "rot.now"}}</b>{{else}}<b>{{t "rot.next"}}</b>{{end}}
+      · <span class="rule">{{$p.Mode}}</span>
+      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> → <time datetime="{{iso $p.End}}">{{when $p.End}}</time></p>
+    <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}</div>
+  </div>
+  {{end}}
+</section>
+{{end}}

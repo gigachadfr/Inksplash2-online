@@ -95,8 +95,11 @@ type Schedule struct {
 	Turf []TurfPhase `json:"turf"` // current and later periods
 	Coop []CoopPhase `json:"coop"` // current and next shifts
 	Fest *Festival   `json:"festival,omitempty"`
-	// Ranked and League: drawn by the game from seeds, not in the files (later: the game's own draw)
-	RankedKnown bool `json:"ranked_known"`
+	// Ranked and League: drawn by the game from seeds, not in the files; the game's own draw, reported by the
+	// players' games (ranked.go). Current and next 2.
+	Ranked      []TurfPhase `json:"ranked"`
+	League      []TurfPhase `json:"league"`
+	RankedKnown bool        `json:"ranked_known"`
 }
 
 type scheduler struct {
@@ -106,6 +109,7 @@ type scheduler struct {
 	sum             [32]byte
 	names           nameTable
 	langs           map[string]nameTable // (by region code)
+	ranked          []rankedPhase        // (ranked.go: Ranked / League phases reported by the game)
 	turf            []TurfPhase
 	coop            []CoopPhase
 	fest            *Festival
@@ -115,6 +119,7 @@ type scheduler struct {
 func newScheduler(bcatDir, dataDir string) *scheduler {
 	s := &scheduler{bcat: bcatDir, namesPath: filepath.Join(dataDir, "names.json")}
 	s.fesDir = func() string { return filepath.Join(s.bcat, "fesdata") }
+	s.loadRanked()
 	return s
 }
 
@@ -340,6 +345,9 @@ func (s *scheduler) GetLang(now time.Time, lang string) Schedule {
 			out.Coop = append(out.Coop, p)
 		}
 	}
+	out.Ranked = s.rankedPhases(now, n, false, 3)
+	out.League = s.rankedPhases(now, n, true, 3)
+	out.RankedKnown = len(out.Ranked) > 0
 	if s.fest != nil {
 		f := *s.fest
 		f.State = festState(&f, now)
