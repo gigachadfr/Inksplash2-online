@@ -7,7 +7,7 @@ package main
 //   fesdata/Festival.byaml     FestivalId, Time {Announce, Start, End, Result}, Teams [{Name, ShortName, Color}], Rule,
 //                              SpecialStage (absent: no Splatfest)
 // Display names: <data>/names.json, made from the player's own game files by server/tools/names.py (never in git);
-// without it, "Stage 12".
+// without it, "Stage 12". Its "langs" table ({"USen": {...}}, names.py -all) gives the website's other languages.
 
 import (
 	"crypto/sha256"
@@ -71,9 +71,11 @@ type CoopPhase struct {
 }
 
 type FestTeam struct {
-	Name      string `json:"name"`
-	ShortName string `json:"short_name"`
-	Color     string `json:"color"` // #rrggbb
+	Name      string            `json:"name"`
+	ShortName string            `json:"short_name"`
+	Color     string            `json:"color"` // #rrggbb
+	names     map[string]string // (by region code, EUfr...: the website's languages)
+	shorts    map[string]string
 }
 
 type Festival struct {
@@ -83,6 +85,7 @@ type Festival struct {
 	End      time.Time  `json:"end"`
 	Result   time.Time  `json:"result"`
 	Teams    []FestTeam `json:"teams"` // (two teams; the file's third entry is the neutral colour)
+	Rule     string     `json:"rule"`
 	Mode     string     `json:"mode"`
 	Stage    *Stage     `json:"special_stage,omitempty"`
 	State    string     `json:"state"` // "announced", "running", "counting", "results", "past", "upcoming"
@@ -102,6 +105,7 @@ type scheduler struct {
 	mu              sync.Mutex
 	sum             [32]byte
 	names           nameTable
+	langs           map[string]nameTable // (by region code)
 	turf            []TurfPhase
 	coop            []CoopPhase
 	fest            *Festival
@@ -121,21 +125,36 @@ func (s *scheduler) name(m map[string]string, id int64, kind string) string {
 	return fmt.Sprintf("%s %d", kind, id)
 }
 
-func (s *scheduler) weaponName(id int64) string {
+func (s *scheduler) weaponName(n nameTable, lang string, id int64) string {
 	switch id {
 	case -1:
-		return "Arme aléatoire"
+		return tr(lang, "weapon.random")
 	case -2:
-		return "Arme aléatoire (dorée)"
+		return tr(lang, "weapon.random_gold")
 	}
-	return s.name(s.names.Weapons, id, "Arme")
+	return s.name(n.Weapons, id, "Arme")
 }
 
-func (s *scheduler) ruleName(r string) string {
-	if n, ok := s.names.Rules[r]; ok {
-		return n
+func (s *scheduler) ruleName(n nameTable, r string) string {
+	if v, ok := n.Rules[r]; ok {
+		return v
 	}
 	return r
+}
+
+// namesFor: the table of a website language (the default one when names.json has no "langs" or not this one)
+func (s *scheduler) namesFor(lang string) nameTable {
+	if t, ok := s.langs[langInfo(lang).Region]; ok {
+		return t
+	}
+	return s.names
+}
+
+func (s *scheduler) NamesFor(lang string) nameTable {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reload()
+	return s.namesFor(lang)
 }
 
 // reload: re-read the files when any changed (hash of all of them, cheap: a few hundred KB)
@@ -161,6 +180,11 @@ func (s *scheduler) reload() {
 	s.sum = sum
 	s.names = nameTable{}
 	json.Unmarshal(data[3], &s.names)
+	var all struct {
+		Langs map[string]nameTable `json:"langs"`
+	}
+	json.Unmarshal(data[3], &all)
+	s.langs = all.Langs
 	s.turf, s.coop, s.fest = nil, nil, nil
 	if root, err := byaml.Parse(data[0]); err == nil && len(data[0]) > 0 {
 		for _, p := range byaml.List(byaml.Map(root)["Phases"]) {
@@ -176,7 +200,7 @@ func (s *scheduler) reload() {
 					ph.Stage = append(ph.Stage, Stage{ID: id, Name: s.name(s.names.Stages, id, "Stage")})
 				}
 			}
-			ph.Mode = s.ruleName(ph.Rule)
+			ph.Mode = s.ruleName(s.names, ph.Rule)
 			s.turf = append(s.turf, ph)
 		}
 		sort.Slice(s.turf, func(i, j int) bool { return s.turf[i].Start.Before(s.turf[j].Start) })
@@ -194,7 +218,7 @@ func (s *scheduler) reload() {
 				Stage: Stage{ID: id, Name: s.name(s.names.CoopStages, id, "Stage")}}
 			for _, w := range byaml.List(pm["WeaponSets"]) {
 				wid := byaml.Int(w)
-				ph.Weapons = append(ph.Weapons, CoopWeapon{wid, s.weaponName(wid)})
+				ph.Weapons = append(ph.Weapons, CoopWeapon{wid, s.weaponName(s.names, defaultLang, wid)})
 			}
 			s.coop = append(s.coop, ph)
 		}
@@ -210,26 +234,27 @@ func (s *scheduler) reload() {
 			if rule == "" || rule == "cPnt" {
 				rule = "cFes"
 			}
-			f.Mode = s.ruleName(rule)
+			f.Rule, f.Mode = rule, s.ruleName(s.names, rule)
 			if v, ok := fm["SpecialStage"]; ok {
 				id := byaml.Int(v)
 				f.Stage = &Stage{ID: id, Name: s.name(s.names.Stages, id, "Stage")}
 			}
-			lang := func(v any) string {
-				m := byaml.Map(v)
-				for _, k := range []string{"EUfr", "USfr", "EUen", "USen", "JPja"} {
-					if t := byaml.Str(m[k]); t != "" {
-						return t
+			texts := func(v any) map[string]string {
+				out := map[string]string{}
+				for k, t := range byaml.Map(v) {
+					if str := byaml.Str(t); str != "" {
+						out[k] = str
 					}
 				}
-				return ""
+				return out
 			}
 			for i, t := range byaml.List(fm["Teams"]) {
 				if i >= 2 {
 					break
 				}
 				tm := byaml.Map(t)
-				ft := FestTeam{Name: lang(tm["Name"]), ShortName: lang(tm["ShortName"]), Color: "#888888"}
+				ft := FestTeam{names: texts(tm["Name"]), shorts: texts(tm["ShortName"]), Color: "#888888"}
+				ft.Name, ft.ShortName = festText(ft.names, "EUfr"), festText(ft.shorts, "EUfr")
 				if c := byaml.List(tm["Color"]); len(c) >= 3 {
 					ch := func(v any) int { return min(255, max(0, int(byaml.Float(v)*255+0.5))) }
 					ft.Color = fmt.Sprintf("#%02x%02x%02x", ch(c[0]), ch(c[1]), ch(c[2]))
@@ -241,6 +266,29 @@ func (s *scheduler) reload() {
 			}
 		}
 	}
+}
+
+// festText: a Splatfest text in a region's language, else the same language of the other region, else English, else any
+func festText(m map[string]string, region string) string {
+	same := map[string]string{"EUfr": "USfr", "USfr": "EUfr", "EUen": "USen", "USen": "EUen", "EUes": "USes", "USes": "EUes"}
+	for _, k := range []string{region, same[region], "USen", "EUen", "EUfr", "JPja"} {
+		if t := m[k]; t != "" {
+			return t
+		}
+	}
+	for _, k := range sortedKeys(m) {
+		return m[k]
+	}
+	return ""
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func festState(f *Festival, now time.Time) string {
@@ -259,30 +307,55 @@ func festState(f *Festival, now time.Time) string {
 	return "past"
 }
 
-// Get: the current and next turf periods (3), Salmon Run shifts (current + 3), the festival (with its state).
-func (s *scheduler) Get(now time.Time) Schedule {
+// Get: the current and next turf periods (3), Salmon Run shifts (current + 3), the festival (with its state), in the
+// default language (the bot).
+func (s *scheduler) Get(now time.Time) Schedule { return s.GetLang(now, defaultLang) }
+
+// GetLang: the same with the names in a website language.
+func (s *scheduler) GetLang(now time.Time, lang string) Schedule {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reload()
+	n := s.namesFor(lang)
 	var out Schedule
 	for _, p := range s.turf {
 		if (p.End.IsZero() || p.End.After(now)) && len(out.Turf) < 3 {
 			p.Stage = append([]Stage(nil), p.Stage...)
 			for i := range p.Stage {
+				p.Stage[i].Name = s.name(n.Stages, p.Stage[i].ID, "Stage")
 				p.Stage[i] = withImage(p.Stage[i])
 			}
+			p.Mode = s.ruleName(n, p.Rule)
 			out.Turf = append(out.Turf, p)
 		}
 	}
 	for _, p := range s.coop {
 		if p.End.After(now) && len(out.Coop) < 4 {
+			p.Stage.Name = s.name(n.CoopStages, p.Stage.ID, "Stage")
 			p.Stage = withImage(p.Stage)
+			p.Weapons = append([]CoopWeapon(nil), p.Weapons...)
+			for i := range p.Weapons {
+				p.Weapons[i].Name = s.weaponName(n, lang, p.Weapons[i].ID)
+			}
 			out.Coop = append(out.Coop, p)
 		}
 	}
 	if s.fest != nil {
 		f := *s.fest
 		f.State = festState(&f, now)
+		f.Mode = s.ruleName(n, f.Rule)
+		if f.Stage != nil {
+			st := Stage{ID: f.Stage.ID, Name: s.name(n.Stages, f.Stage.ID, "Stage")}
+			f.Stage = &st
+		}
+		f.Teams = append([]FestTeam(nil), f.Teams...)
+		region := langInfo(lang).Region
+		for i := range f.Teams {
+			if len(f.Teams[i].names) == 0 {
+				continue
+			}
+			f.Teams[i].Name, f.Teams[i].ShortName = festText(f.Teams[i].names, region), festText(f.Teams[i].shorts, region)
+		}
 		out.Fest = &f
 	}
 	return out

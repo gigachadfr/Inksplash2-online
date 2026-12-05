@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,17 +14,17 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/" aria-label="Inksplash2, accueil">
+  <a class="brand" href="/" aria-label="Inksplash2">
     <img src="/static/splat.png" alt="" width="40" height="40">
     <span>Ink<b>splash</b>2</span>
   </a>
   <nav class="nav" aria-label="Navigation">
-    <a href="/" {{if eq .Nav "home"}}aria-current="page"{{end}}>Accueil</a>
-    <a href="/rotations" {{if eq .Nav "rotations"}}aria-current="page"{{end}}>Rotations</a>
-    <a href="/festival" {{if eq .Nav "festival"}}aria-current="page"{{end}}>Festival</a>
-    <a href="/amis" {{if eq .Nav "amis"}}aria-current="page"{{end}}>Amis</a>
-    <a href="/plaza" {{if eq .Nav "plaza"}}aria-current="page"{{end}}>Plaza</a>
-    <a href="/statut" {{if eq .Nav "statut"}}aria-current="page"{{end}}>Statut</a>
+    <a href="/" {{if eq .Nav "home"}}aria-current="page"{{end}}>{{t "nav.home"}}</a>
+    <a href="/rotations" {{if eq .Nav "rotations"}}aria-current="page"{{end}}>{{t "nav.rotations"}}</a>
+    <a href="/festival" {{if eq .Nav "festival"}}aria-current="page"{{end}}>{{t "nav.festival"}}</a>
+    <a href="/amis" {{if eq .Nav "amis"}}aria-current="page"{{end}}>{{t "nav.friends"}}</a>
+    <a href="/plaza" {{if eq .Nav "plaza"}}aria-current="page"{{end}}>{{t "nav.plaza"}}</a>
+    <a href="/statut" {{if eq .Nav "statut"}}aria-current="page"{{end}}>{{t "nav.status"}}</a>
     {{if .Admin}}<a href="/admin/festivals" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Admin</a>{{end}}
   </nav>
   <div class="who">
@@ -33,10 +33,16 @@
         {{if .Me.AvatarURL}}<img src="{{.Me.AvatarURL}}" alt="" width="32" height="32">{{else}}<span class="av" style="--h:{{hue .Me.PID}}">{{initials .Me.Name}}</span>{{end}}
         <span>{{.Me.Name}}</span>
       </a>
-      <form method="post" action="/deconnexion"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" title="Se déconnecter">Déconnexion</button></form>
+      <form method="post" action="/deconnexion"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">{{t "nav.logout"}}</button></form>
     {{else}}
-      <a class="btn discord" href="/connexion">Connexion</a>
+      <a class="btn discord" href="/connexion">{{t "nav.login"}}</a>
     {{end}}
+    <details class="lang">
+      <summary title="{{t "nav.language"}}" aria-label="{{t "nav.language"}} : {{curLang.Name}}">{{flag curLang.Flag}}</summary>
+      <ul>{{range langs}}
+        <li><a href="/langue?l={{.Code}}&amp;r={{$.Path}}" lang="{{.Code}}" hreflang="{{.Code}}"{{if eq .Code $.Lang}} aria-current="true"{{end}}>{{flag .Flag}}<span>{{.Name}}</span></a></li>{{end}}
+      </ul>
+    </details>
   </div>
 </header>
 <main>
@@ -44,7 +50,7 @@
 {{template "content" .}}
 </main>
 <footer class="foot">
-  <p>Inksplash2 · serveur communautaire non officiel, sans lien avec Nintendo.</p>
+  <p>{{t "footer"}}</p>
 </footer>
 </body>
 </html>

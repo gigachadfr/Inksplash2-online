@@ -111,6 +111,7 @@ func main() {
 	web.sched = newScheduler(web.bcatDir, *data)
 	web.fests = newFestStore(*data, web.bcatDir)
 	web.sched.fesDir = func() string { return web.bcatSub("fesdata") }
+	siteNames = web.sched.NamesFor
 	stageImages.dir = filepath.Join(*data, "stage-images")
 	web.startInternal(*internalListen)
 	if *devLogin {

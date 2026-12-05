@@ -3,8 +3,8 @@ package main
 // The updates channel (BOT_UPDATES_CHANNEL):
 //   - announcements on request: "inksplash2-bot -env FILE announce -title T -file message.md [-ping] [-color hex]",
 //     or /annonce (admin role);
-//   - every 5 minutes: windows/manifest.json on the repo's main branch. When it changes (a new client build for
-//     update.bat), a "new version" message with the commit titles since the last one announced;
+//   - every 5 minutes: tools/install/manifest.json on the repo's main branch. When it changes (a new client build for
+//     the launcher and update.bat), a "new version" message with the commit titles since the last one announced;
 //   - Splatfest steps from the schedules (announced, started, results); "announced" (the vote opens) mentions
 //     BOT_FEST_ROLE. Discord server events for the festivals: festevents.go.
 // The state (manifest hash, last commit, last Splatfest step) is in the state file; the first run only records it.
@@ -73,7 +73,11 @@ func (b *bot) commitsSince(last string) ([]commit, string, error) {
 }
 
 func (b *bot) checkManifest() {
-	raw, err := httpGet("https://raw.githubusercontent.com/"+b.cfg.repo+"/main/windows/manifest.json", 1<<20)
+	// tools/install/manifest.json (launcher installs and windows/setup.py); windows/manifest.json before the launcher
+	raw, err := httpGet("https://raw.githubusercontent.com/"+b.cfg.repo+"/main/tools/install/manifest.json", 1<<20)
+	if err != nil {
+		raw, err = httpGet("https://raw.githubusercontent.com/"+b.cfg.repo+"/main/windows/manifest.json", 1<<20)
+	}
 	if err != nil {
 		log.Printf("[updates] manifest: %v", err)
 		return
@@ -104,7 +108,8 @@ func (b *bot) checkManifest() {
 			}
 			lines = append(lines, fmt.Sprintf("• [`%s`](%s) %s", c.SHA[:7], c.URL, title))
 		}
-		desc := "A new version of the game is available.\n**Windows:** run `update.bat`. **Linux:** `git pull`, then rebuild.\n"
+		desc := "A new version of the game is available.\n**Launcher:** click **Mettre à jour** on the home page (or Outils → Mettre à jour). " +
+			"**Older Windows install:** run `update.bat`.\n"
 		if len(lines) > 0 {
 			desc += "\n**Changes**\n" + strings.Join(lines, "\n")
 		}

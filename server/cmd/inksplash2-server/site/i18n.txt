@@ -1,0 +1,184 @@
+# Website texts: key | fr | en | de | it | es | nl | ru | ja   (i18n.go; %s / %d: values, filled in order)
+# The regional languages use their base column: en-US / en-GB -> en, fr / fr-CA -> fr, es / es-419 -> es.
+nav.home | Accueil | Home | Startseite | Home | Inicio | Home | Главная | ホーム
+nav.rotations | Rotations | Schedules | Zeitplan | Programma | Horarios | Schema | Расписание | スケジュール
+nav.festival | Festival | Splatfest | Splatfest | Splatfest | Festival | Splatfest | Сплатфест | フェス
+nav.friends | Amis | Friends | Freunde | Amici | Amigos | Vrienden | Друзья | フレンド
+nav.plaza | Plaza | Plaza | Plaza | Piazza | Plaza | Plaza | Площадь | 広場
+nav.status | Statut | Status | Status | Stato | Estado | Status | Статус | ステータス
+nav.profile | Profil | Profile | Profil | Profilo | Perfil | Profiel | Профиль | プロフィール
+nav.logout | Déconnexion | Sign out | Abmelden | Esci | Cerrar sesión | Afmelden | Выйти | ログアウト
+nav.login | Connexion | Sign in | Anmelden | Accedi | Iniciar sesión | Aanmelden | Войти | ログイン
+nav.language | Langue | Language | Sprache | Lingua | Idioma | Taal | Язык | 言語
+footer | Inksplash2 · serveur communautaire non officiel, sans lien avec Nintendo. | Inksplash2 · unofficial community server, not affiliated with Nintendo. | Inksplash2 · inoffizieller Community-Server, nicht mit Nintendo verbunden. | Inksplash2 · server comunitario non ufficiale, non affiliato a Nintendo. | Inksplash2 · servidor comunitario no oficial, sin relación con Nintendo. | Inksplash2 · onofficiële communityserver, niet verbonden aan Nintendo. | Inksplash2 · неофициальный сервер сообщества, не связан с Nintendo. | Inksplash2 · 非公式のコミュニティサーバーです。任天堂とは関係ありません。
+err.server | Erreur du serveur | Server error | Serverfehler | Errore del server | Error del servidor | Serverfout | Ошибка сервера | サーバーエラー
+err.form_expired | Formulaire expiré, recharge la page. | Form expired, please reload the page. | Formular abgelaufen, bitte lade die Seite neu. | Modulo scaduto, ricarica la pagina. | Formulario caducado, recarga la página. | Formulier verlopen, laad de pagina opnieuw. | Форма устарела, обнови страницу. | フォームの有効期限が切れました。ページを再読み込みしてください。
+# home
+home.title | Le serveur en ligne %s | The %s online server | Der %s-Onlineserver | Il server online %s | El servidor en línea %s | De %s-onlineserver | Онлайн-сервер %s | %s オンラインサーバー
+home.lead | Rotations, Salmon Run, Festival, amis et posts du plaza : tout ce qui se passe sur le serveur, au même endroit. | Schedules, Salmon Run, Splatfests, friends and plaza posts: everything happening on the server, in one place. | Zeitpläne, Salmon Run, Splatfests, Freunde und Plaza-Posts: alles, was auf dem Server passiert, an einem Ort. | Programmi, Salmon Run, Splatfest, amici e post della piazza: tutto ciò che succede sul server, in un unico posto. | Horarios, Salmon Run, Festivales, amigos y publicaciones de la plaza: todo lo que pasa en el servidor, en un solo lugar. | Schema's, Salmon Run, Splatfests, vrienden en pleinberichten: alles wat er op de server gebeurt, op één plek. | Расписание, Salmon Run, Сплатфесты, друзья и посты с площади: всё, что происходит на сервере, в одном месте. | スケジュール、サーモンラン、フェス、フレンド、広場の投稿：サーバーのすべてがここに。
+home.server_online | Serveur en ligne | Server online | Server online | Server online | Servidor en línea | Server online | Сервер работает | サーバー稼働中
+home.n_online | %s en ligne | %s online | %s online | %s online | %s en línea | %s online | %s в сети | %s人がオンライン
+home.n_playing | %s en partie | %s in a match | %s im Spiel | %s in partita | %s jugando | %s in een potje | %s в игре | %s人がプレイ中
+home.login_hint | pour tes amis, ton profil et le plaza | for your friends, your profile and the plaza | für deine Freunde, dein Profil und die Plaza | per i tuoi amici, il tuo profilo e la piazza | para tus amigos, tu perfil y la plaza | voor je vrienden, je profiel en het plein | для друзей, профиля и площади | フレンド、プロフィール、広場のために
+home.friends_online | Amis en ligne | Friends online | Freunde online | Amici online | Amigos en línea | Vrienden online | Друзья в сети | オンラインのフレンド
+home.no_friends_online | Aucun ami en ligne pour le moment. | No friends online right now. | Gerade sind keine Freunde online. | Nessun amico online al momento. | Ningún amigo en línea por ahora. | Er zijn nu geen vrienden online. | Сейчас никого из друзей нет в сети. | 今オンラインのフレンドはいません。
+home.manage_friends | Gérer mes amis | Manage my friends | Freunde verwalten | Gestisci i miei amici | Gestionar mis amigos | Mijn vrienden beheren | Управлять друзьями | フレンドを管理
+login.discord | Se connecter avec Discord | Sign in with Discord | Mit Discord anmelden | Accedi con Discord | Iniciar sesión con Discord | Aanmelden met Discord | Войти через Discord | Discordでログイン
+# Splatfest
+fest.versus | contre | vs. | gegen | contro | contra | tegen | против | VS
+fest.starts_in | Début dans %s | Starts in %s | Beginnt in %s | Inizia tra %s | Empieza en %s | Begint over %s | Начало через %s | 開始まで %s
+fest.running_ends | En cours · fin dans %s | Live · ends in %s | Läuft · endet in %s | In corso · termina tra %s | En curso · termina en %s | Bezig · eindigt over %s | Идёт · конец через %s | 開催中・終了まで %s
+fest.counting | Dépouillement en cours… | Counting the votes… | Auszählung läuft… | Conteggio in corso… | Recuento en curso… | De stemmen worden geteld… | Идёт подсчёт… | 集計中…
+fest.results_ready | Résultats disponibles | Results available | Ergebnisse verfügbar | Risultati disponibili | Resultados disponibles | Resultaten beschikbaar | Результаты готовы | 結果発表
+fest.running | Festival en cours | Splatfest live | Splatfest läuft | Splatfest in corso | Festival en curso | Splatfest bezig | Сплатфест идёт | フェス開催中
+fest.special_stage | Stage spécial | Special stage | Spezial-Arena | Scenario speciale | Escenario especial | Speciale arena | Особая арена | 特別ステージ
+fest.choose | Choisis ton camp en jeu ! | Pick your team in the game! | Wähle dein Team im Spiel! | Scegli la tua squadra nel gioco! | ¡Elige tu equipo en el juego! | Kies je team in de game! | Выбери команду в игре! | ゲームでチームを選ぼう！
+fest.results_at | Résultats %s | Results %s | Ergebnisse %s | Risultati %s | Resultados %s | Resultaten %s | Результаты %s | 結果発表 %s
+fest.results_ingame | Résultats disponibles en jeu | Results available in the game | Ergebnisse im Spiel verfügbar | Risultati disponibili nel gioco | Resultados disponibles en el juego | Resultaten beschikbaar in de game | Результаты доступны в игре | 結果はゲームで確認できます
+fest.start | Début | Start | Beginn | Inizio | Inicio | Begin | Начало | 開始
+fest.end | Fin | End | Ende | Fine | Fin | Einde | Конец | 終了
+fest.mode | Mode | Mode | Modus | Modalità | Modo | Modus | Режим | ルール
+fest.none_now | Aucun Festival en cours ni annoncé. | No Splatfest running or announced. | Kein Splatfest läuft oder ist angekündigt. | Nessuno Splatfest in corso o annunciato. | No hay ningún Festival en curso ni anunciado. | Geen Splatfest bezig of aangekondigd. | Сплатфест не идёт и не объявлен. | 開催中・予定のフェスはありません。
+fest.last | Dernier Festival : | Last Splatfest: | Letztes Splatfest: | Ultimo Splatfest: | Último Festival: | Laatste Splatfest: | Последний Сплатфест: | 前回のフェス：
+fest.ended_on | terminé le %s. | ended %s. | beendet am %s. | terminato il %s. | terminado el %s. | afgelopen op %s. | завершён %s. | %sに終了。
+fest.next_announce | Les prochains seront annoncés ici et sur le Discord. | The next ones will be announced here and on the Discord. | Die nächsten werden hier und auf dem Discord angekündigt. | I prossimi saranno annunciati qui e su Discord. | Los próximos se anunciarán aquí y en el Discord. | De volgende worden hier en op de Discord aangekondigd. | Следующие будут объявлены здесь и в Discord. | 次回はこことDiscordでお知らせします。
+fest.none | Aucun Festival pour le moment. | No Splatfest for now. | Derzeit kein Splatfest. | Nessuno Splatfest per ora. | No hay Festival por ahora. | Nog geen Splatfest. | Пока Сплатфестов нет. | 今はフェスはありません。
+# schedules
+turf.title | Guerre de territoire | Turf War | Revierkampf | Mischia mollusca | Territorial | Grondoorlog | Бой за район | ナワバリバトル
+turf.until | Jusqu'au %s | Until %s | Bis %s | Fino al %s | Hasta el %s | Tot %s | До %s | %sまで
+sched.unavailable | Rotations indisponibles. | Schedules unavailable. | Zeitplan nicht verfügbar. | Programma non disponibile. | Horarios no disponibles. | Schema niet beschikbaar. | Расписание недоступно. | スケジュールを取得できません。
+turf.note | Les matchs Pro et Ligue sont tirés par le jeu lui-même : bientôt affichés ici. | Ranked and League stages are drawn by the game itself: shown here soon. | Rang- und Ligakampf-Arenen lost das Spiel selbst aus: bald hier zu sehen. | Gli scenari delle partite pro e lega sono estratti dal gioco stesso: presto qui. | Los escenarios de los combates competitivos y de liga los sortea el propio juego: pronto aquí. | De arena's van rang- en competitiestrijd worden door de game zelf geloot: binnenkort hier. | Арены боёв рангов и лиги выбирает сама игра: скоро будут здесь. | ガチマッチとリーグマッチのステージはゲーム自体が決めています。近日表示予定。
+turf.more | Toutes les rotations → | All schedules → | Ganzer Zeitplan → | Tutto il programma → | Todos los horarios → | Volledig schema → | Всё расписание → | すべてのスケジュール →
+rot.now | Maintenant | Now | Jetzt | Ora | Ahora | Nu | Сейчас | 現在
+rot.next | Ensuite | Next | Danach | Dopo | Después | Daarna | Далее | 次
+rot.ranked_title | Match Pro et Match de Ligue | Ranked Battle and League Battle | Rangkampf und Ligakampf | Partita pro e Partita lega | Combate competitivo y Combate de liga | Rangstrijd en Competitiestrijd | Бой рангов и Бой лиги | ガチマッチ・リーグマッチ
+rot.ranked_note | Ces rotations ne sont pas écrites dans les fichiers du serveur : le jeu les tire lui-même. Elles seront affichées ici quand le site saura refaire ce tirage. | These schedules are not in the server's files: the game draws them itself. They will be shown here once the site can redo that draw. | Diese Zeitpläne stehen nicht in den Serverdateien: Das Spiel lost sie selbst aus. Sie erscheinen hier, sobald die Seite diese Auslosung nachbilden kann. | Questi programmi non sono nei file del server: li estrae il gioco stesso. Saranno mostrati qui quando il sito saprà rifare l'estrazione. | Estos horarios no están en los archivos del servidor: los sortea el propio juego. Se mostrarán aquí cuando el sitio sepa repetir ese sorteo. | Deze schema's staan niet in de bestanden van de server: de game loot ze zelf. Ze verschijnen hier zodra de site die loting kan nadoen. | Этого расписания нет в файлах сервера: игра составляет его сама. Оно появится здесь, когда сайт научится повторять этот выбор. | これらのスケジュールはサーバーのファイルにはなく、ゲーム自体が決めています。サイトで再現できるようになったら表示します。
+salmon.open_closes | Ouvert · ferme dans %s | Open · closes in %s | Geöffnet · schließt in %s | Aperto · chiude tra %s | Abierto · cierra en %s | Open · sluit over %s | Открыто · закроется через %s | 営業中・終了まで %s
+salmon.opens_in | Ouvre dans %s | Opens in %s | Öffnet in %s | Apre tra %s | Abre en %s | Opent over %s | Откроется через %s | 開始まで %s
+salmon.in | Dans %s | In %s | In %s | Tra %s | En %s | Over %s | Через %s | %s後
+salmon.none | Aucune session prévue. | No shifts scheduled. | Keine Schichten geplant. | Nessun turno in programma. | No hay turnos previstos. | Geen diensten gepland. | Смен не запланировано. | 予定されているバイトはありません。
+salmon.more | Prochaines sessions → | Upcoming shifts → | Nächste Schichten → | Prossimi turni → | Próximos turnos → | Volgende diensten → | Следующие смены → | 次のバイト →
+weapon.random | Arme aléatoire | Random weapon | Zufallswaffe | Arma casuale | Arma aleatoria | Willekeurig wapen | Случайное оружие | ランダム
+weapon.random_gold | Arme aléatoire (dorée) | Random weapon (golden) | Zufallswaffe (golden) | Arma casuale (dorata) | Arma aleatoria (dorada) | Willekeurig wapen (goud) | Случайное оружие (золотое) | ランダム（金）
+# friends
+friends.your_code | Ton code ami | Your friend code | Dein Freundescode | Il tuo codice amico | Tu código de amigo | Je vriendcode | Твой код друга | あなたのフレンドコード
+friends.copy | Copier | Copy | Kopieren | Copia | Copiar | Kopiëren | Копировать | コピー
+friends.copied | Copié ! | Copied! | Kopiert! | Copiato! | ¡Copiado! | Gekopieerd! | Скопировано! | コピーしました！
+friends.code_hint | Donne-le à quelqu'un pour qu'il t'ajoute. Sur Discord : %s | Give it to someone so they can add you. On Discord: %s | Gib ihn jemandem, damit er dich hinzufügen kann. Auf Discord: %s | Dallo a qualcuno perché ti aggiunga. Su Discord: %s | Dáselo a alguien para que te añada. En Discord: %s | Geef hem aan iemand zodat die je kan toevoegen. Op Discord: %s | Дай его другому игроку, чтобы он тебя добавил. В Discord: %s | 相手に教えると、フレンドに追加してもらえます。Discordでは：%s
+friends.add | Ajouter un ami | Add a friend | Freund hinzufügen | Aggiungi un amico | Añadir un amigo | Vriend toevoegen | Добавить друга | フレンドを追加
+friends.code_label | Code ami | Friend code | Freundescode | Codice amico | Código de amigo | Vriendcode | Код друга | フレンドコード
+friends.send | Envoyer | Send | Senden | Invia | Enviar | Versturen | Отправить | 送信
+friends.discord_hint | Ou sur Discord : %s | Or on Discord: %s | Oder auf Discord: %s | Oppure su Discord: %s | O en Discord: %s | Of op Discord: %s | Или в Discord: %s | Discordでは：%s
+friends.incoming | Demandes reçues (%d) | Requests received (%d) | Erhaltene Anfragen (%d) | Richieste ricevute (%d) | Solicitudes recibidas (%d) | Ontvangen verzoeken (%d) | Входящие заявки (%d) | 届いたリクエスト（%d）
+friends.accept | Accepter | Accept | Annehmen | Accetta | Aceptar | Accepteren | Принять | 承認
+friends.decline | Refuser | Decline | Ablehnen | Rifiuta | Rechazar | Weigeren | Отклонить | 拒否
+friends.mine | Mes amis (%d) | My friends (%d) | Meine Freunde (%d) | I miei amici (%d) | Mis amigos (%d) | Mijn vrienden (%d) | Мои друзья (%d) | フレンド（%d）
+friends.seen | vu %s | seen %s | gesehen %s | visto %s | visto %s | gezien %s | был(а) %s | %s
+friends.options | Options | Options | Optionen | Opzioni | Opciones | Opties | Действия | オプション
+friends.remove | Retirer de mes amis | Remove from my friends | Aus meinen Freunden entfernen | Rimuovi dai miei amici | Quitar de mis amigos | Verwijderen uit mijn vrienden | Удалить из друзей | フレンドから削除
+friends.none | Aucun ami pour l'instant. Ajoute-en avec un code ami ou sur Discord. | No friends yet. Add some with a friend code or on Discord. | Noch keine Freunde. Füge welche mit einem Freundescode oder auf Discord hinzu. | Ancora nessun amico. Aggiungine con un codice amico o su Discord. | Aún no tienes amigos. Añade alguno con un código de amigo o en Discord. | Nog geen vrienden. Voeg ze toe met een vriendcode of op Discord. | Друзей пока нет. Добавь их по коду друга или в Discord. | まだフレンドはいません。フレンドコードかDiscordで追加しよう。
+friends.outgoing | Demandes envoyées (%d) | Requests sent (%d) | Gesendete Anfragen (%d) | Richieste inviate (%d) | Solicitudes enviadas (%d) | Verzonden verzoeken (%d) | Отправленные заявки (%d) | 送ったリクエスト（%d）
+friends.sent | envoyée %s | sent %s | gesendet %s | inviata %s | enviada %s | verzonden %s | отправлена %s | %sに送信
+friends.cancel | Annuler | Cancel | Abbrechen | Annulla | Cancelar | Annuleren | Отменить | 取り消す
+flash.bad_code | ❌ Code ami invalide (format SW-1234-5678-9012). | ❌ Invalid friend code (format SW-1234-5678-9012). | ❌ Ungültiger Freundescode (Format SW-1234-5678-9012). | ❌ Codice amico non valido (formato SW-1234-5678-9012). | ❌ Código de amigo no válido (formato SW-1234-5678-9012). | ❌ Ongeldige vriendcode (formaat SW-1234-5678-9012). | ❌ Неверный код друга (формат SW-1234-5678-9012). | ❌ フレンドコードが正しくありません（形式 SW-1234-5678-9012）。
+flash.sent | 📨 Demande envoyée à %s. | 📨 Request sent to %s. | 📨 Anfrage an %s gesendet. | 📨 Richiesta inviata a %s. | 📨 Solicitud enviada a %s. | 📨 Verzoek verstuurd naar %s. | 📨 Заявка отправлена игроку %s. | 📨 %sにリクエストを送りました。
+flash.now_friends | 🤝 %s et toi êtes maintenant amis ! | 🤝 You and %s are now friends! | 🤝 Du und %s seid jetzt Freunde! | 🤝 Tu e %s ora siete amici! | 🤝 ¡%s y tú ya sois amigos! | 🤝 Jij en %s zijn nu vrienden! | 🤝 Теперь вы с %s друзья! | 🤝 %sとフレンドになりました！
+flash.declined | Demande supprimée. | Request removed. | Anfrage entfernt. | Richiesta rimossa. | Solicitud eliminada. | Verzoek verwijderd. | Заявка удалена. | リクエストを削除しました。
+flash.removed | %s a été retiré de tes amis. | %s was removed from your friends. | %s wurde aus deinen Freunden entfernt. | %s è stato rimosso dai tuoi amici. | %s se ha quitado de tus amigos. | %s is verwijderd uit je vrienden. | %s удалён(а) из друзей. | %sをフレンドから削除しました。
+ferr.unknown | joueur introuvable (il doit s'être connecté une fois au serveur) | player not found (they must have signed in to the server once) | Spieler nicht gefunden (er muss sich einmal am Server angemeldet haben) | giocatore non trovato (deve essersi connesso al server almeno una volta) | jugador no encontrado (debe haberse conectado al servidor una vez) | speler niet gevonden (die moet één keer op de server zijn aangemeld) | игрок не найден (он должен хотя бы раз войти на сервер) | プレイヤーが見つかりません（一度サーバーにログインしている必要があります）
+ferr.self | c'est toi | that's you | das bist du | sei tu | eres tú | dat ben jij | это ты | それはあなたです
+ferr.already | vous êtes déjà amis | you are already friends | ihr seid schon Freunde | siete già amici | ya sois amigos | jullie zijn al vrienden | вы уже друзья | すでにフレンドです
+ferr.pending | demande déjà envoyée | request already sent | Anfrage bereits gesendet | richiesta già inviata | solicitud ya enviada | verzoek al verstuurd | заявка уже отправлена | リクエストは送信済みです
+ferr.too_many | trop de demandes en attente | too many pending requests | zu viele offene Anfragen | troppe richieste in attesa | demasiadas solicitudes pendientes | te veel openstaande verzoeken | слишком много заявок в ожидании | 保留中のリクエストが多すぎます
+ferr.full | liste d'amis pleine | friend list full | Freundesliste voll | elenco amici pieno | lista de amigos llena | vriendenlijst vol | список друзей заполнен | フレンドリストがいっぱいです
+ferr.no_request | aucune demande de ce joueur | no request from this player | keine Anfrage von diesem Spieler | nessuna richiesta da questo giocatore | no hay solicitud de este jugador | geen verzoek van deze speler | от этого игрока нет заявки | このプレイヤーからのリクエストはありません
+ferr.not_friend | pas dans tes amis | not in your friends | nicht in deinen Freunden | non è tra i tuoi amici | no está en tus amigos | niet in je vrienden | нет в твоих друзьях | フレンドではありません
+# status words
+status.playing | En partie | In a match | Im Spiel | In partita | Jugando | In een potje | В игре | プレイ中
+status.online | En ligne | Online | Online | Online | En línea | Online | В сети | オンライン
+status.offline | Hors ligne | Offline | Offline | Offline | Desconectado | Offline | Не в сети | オフライン
+# sign in
+login.text | Connecte-toi avec le compte Discord que tu utilises pour jouer : tu retrouveras tes amis, ton profil et le plaza. | Sign in with the Discord account you play with: you will find your friends, your profile and the plaza. | Melde dich mit dem Discord-Konto an, mit dem du spielst: Dort findest du deine Freunde, dein Profil und die Plaza. | Accedi con l'account Discord con cui giochi: troverai i tuoi amici, il tuo profilo e la piazza. | Inicia sesión con la cuenta de Discord con la que juegas: encontrarás a tus amigos, tu perfil y la plaza. | Meld je aan met het Discord-account waarmee je speelt: daar vind je je vrienden, je profiel en het plein. | Войди через аккаунт Discord, с которым играешь: там твои друзья, профиль и площадь. | プレイに使っているDiscordアカウントでログインしてください。フレンド、プロフィール、広場が使えます。
+login.dev_name | Nom (test local) | Name (local test) | Name (lokaler Test) | Nome (test locale) | Nombre (prueba local) | Naam (lokale test) | Имя (локальный тест) | 名前（ローカルテスト）
+# plaza
+plaza.lead | Les dessins postés par les joueurs depuis le jeu. | Drawings posted by players from the game. | Zeichnungen, die Spieler im Spiel gepostet haben. | Disegni pubblicati dai giocatori dal gioco. | Dibujos publicados por los jugadores desde el juego. | Tekeningen die spelers vanuit de game hebben geplaatst. | Рисунки, которые игроки опубликовали в игре. | プレイヤーがゲームから投稿したイラスト。
+plaza.none | Aucun post pour le moment. | No posts yet. | Noch keine Posts. | Ancora nessun post. | Aún no hay publicaciones. | Nog geen berichten. | Постов пока нет. | まだ投稿はありません。
+plaza.hint | Poste un dessin depuis la boîte aux lettres du plaza en jeu ! | Post a drawing from the plaza mailbox in the game! | Poste eine Zeichnung über den Briefkasten der Plaza im Spiel! | Pubblica un disegno dalla cassetta postale della piazza nel gioco! | ¡Publica un dibujo desde el buzón de la plaza en el juego! | Plaats een tekening via de brievenbus op het plein in de game! | Опубликуй рисунок через почтовый ящик на площади в игре! | ゲームの広場のポストからイラストを投稿しよう！
+post.alt | Dessin de %s | Drawing by %s | Zeichnung von %s | Disegno di %s | Dibujo de %s | Tekening van %s | Рисунок от %s | %sのイラスト
+# profile
+profile.joined | Inscrit le | Joined | Dabei seit | Iscritto il | Registrado el | Lid sinds | Зарегистрирован | 登録日
+profile.posts | Posts | Posts | Posts | Post | Publicaciones | Berichten | Посты | 投稿
+profile.are_friends | 🤝 Vous êtes amis. | 🤝 You are friends. | 🤝 Ihr seid Freunde. | 🤝 Siete amici. | 🤝 Sois amigos. | 🤝 Jullie zijn vrienden. | 🤝 Вы друзья. | 🤝 フレンドです。
+profile.pending | Demande d'ami en attente. | Friend request pending. | Freundschaftsanfrage ausstehend. | Richiesta di amicizia in attesa. | Solicitud de amistad pendiente. | Vriendschapsverzoek in behandeling. | Заявка в друзья ожидает ответа. | フレンドリクエスト保留中。
+profile.see | Voir | View | Ansehen | Vedi | Ver | Bekijken | Посмотреть | 見る
+profile.request | Demander en ami | Send a friend request | Freundschaftsanfrage senden | Chiedi l'amicizia | Enviar solicitud de amistad | Vriendschapsverzoek sturen | Добавить в друзья | フレンド申請
+profile.gear | Équipement | Gear | Ausrüstung | Equipaggiamento | Equipo | Uitrusting | Снаряжение | ギア
+profile.gear_last | Au dernier match en ligne | At the last online match | Im letzten Online-Kampf | All'ultima partita online | En el último combate en línea | Bij het laatste onlinepotje | В последнем онлайн-бою | 最後のオンラインバトル
+profile.weapon | arme | weapon | Waffe | arma | arma | wapen | оружие | ブキ
+profile.recent | Matchs récents | Recent battles | Letzte Kämpfe | Partite recenti | Combates recientes | Recente potjes | Последние бои | 最近のバトル
+profile.see_more | Voir + (%d) | See more (%d) | Mehr anzeigen (%d) | Mostra altro (%d) | Ver más (%d) | Meer tonen (%d) | Показать ещё (%d) | もっと見る（%d）
+profile.see_less | Voir moins | See less | Weniger anzeigen | Mostra meno | Ver menos | Minder tonen | Скрыть | 閉じる
+vs.win | Victoire | Victory | Sieg | Vittoria | Victoria | Gewonnen | Победа | WIN
+vs.lose | Défaite | Defeat | Niederlage | Sconfitta | Derrota | Verloren | Поражение | LOSE
+vs.kills | Éliminations (dont assistances) | Splats (assists) | Erledigt (Assists) | Splat (assist) | Derribos (asistencias) | Splats (assists) | Уничтожения (помощь) | キル（アシスト）
+vs.deaths | Morts | Deaths | Erledigt worden | Splattato | Caídas | Gesplat | Смерти | デス
+vs.specials | Armes spéciales | Specials | Spezialwaffen | Armi speciali | Armas especiales | Speciale wapens | Суперприёмы | スペシャル
+vs.inked | Points d'encrage | Turf inked | Eingefärbte Fläche | Punti di colore | Puntos de entintado | Geverfde grond | Очки закраски | 塗りポイント
+vs.teams | Équipes | Teams | Teams | Squadre | Equipos | Teams | Команды | チーム
+vs.my_team | Son équipe | Their team | Eigenes Team | La sua squadra | Su equipo | Eigen team | Своя команда | 味方チーム
+vs.opponents | Adversaires | Opponents | Gegner | Avversari | Rivales | Tegenstanders | Соперники | 相手チーム
+vs.none | Aucun match enregistré pour l'instant (les matchs en ligne sont gardés depuis le 4 décembre). | No battles recorded yet (online battles are kept since December 4). | Noch keine Kämpfe gespeichert (Online-Kämpfe werden seit dem 4. Dezember gespeichert). | Nessuna partita registrata finora (le partite online sono salvate dal 4 dicembre). | Aún no hay combates registrados (los combates en línea se guardan desde el 4 de diciembre). | Nog geen potjes opgeslagen (onlinepotjes worden sinds 4 december bewaard). | Боёв пока нет (онлайн-бои сохраняются с 4 декабря). | まだバトルの記録はありません（オンラインバトルは12月4日から記録しています）。
+coop.recent | Salmon Run récents | Recent Salmon Run | Letzte Salmon Runs | Salmon Run recenti | Salmon Run recientes | Recente Salmon Run | Последние Salmon Run | 最近のサーモンラン
+coop.golden | Œufs d'or | Golden Eggs | Goldeier | Uova d'oro | Huevos dorados | Gouden eieren | Золотые икринки | 金イクラ
+coop.eggs | Œufs | Power Eggs | Kraft-Eier | Uova energetiche | Huevos de poder | Krachteieren | Икринки | イクラ
+coop.bosses_title | Boss éliminés | Bosses splatted | Erledigte Bosse | Boss eliminati | Jefes derrotados | Verslagen bazen | Уничтожено боссов | オオモノ討伐数
+coop.bosses | %d boss | %d bosses | %d Bosse | %d boss | %d jefes | %d bazen | %d боссов | オオモノ %d
+coop.special | spécial : %s | special: %s | Spezial: %s | speciale: %s | especial: %s | speciaal: %s | суперприём: %s | スペシャル：%s
+coop.with | avec %s | with %s | mit %s | con %s | con %s | met %s | с %s | %sと
+coop.none | Aucune session enregistrée pour l'instant (les sessions sont gardées depuis le 4 décembre). | No shifts recorded yet (shifts are kept since December 4). | Noch keine Schichten gespeichert (Schichten werden seit dem 4. Dezember gespeichert). | Nessun turno registrato finora (i turni sono salvati dal 4 dicembre). | Aún no hay turnos registrados (los turnos se guardan desde el 4 de diciembre). | Nog geen diensten opgeslagen (diensten worden sinds 4 december bewaard). | Смен пока нет (смены сохраняются с 4 декабря). | まだバイトの記録はありません（12月4日から記録しています）。
+mode.regular | Match classique | Regular Battle | Standardkampf | Partita amichevole | Combate amistoso | Standaardgevecht | Обычный бой | レギュラーマッチ
+mode.ranked | Match pro | Ranked Battle | Rangkampf | Partita pro | Combate competitivo | Rangstrijd | Бой рангов | ガチマッチ
+mode.league | Match de ligue | League Battle | Ligakampf | Partita lega | Combate de liga | Competitiestrijd | Бой лиги | リーグマッチ
+mode.fest | Festival | Splatfest Battle | Splatfest-Kampf | Battaglia Splatfest | Combate del Festival | Splatfest-strijd | Бой Сплатфеста | フェスマッチ
+mode.x | Match X | X Battle | X-Kampf | Partita X | Combate X | X-strijd | Бой X | Xマッチ
+gear.head | Tête | Head | Kopf | Testa | Cabeza | Hoofd | Голова | アタマ
+gear.clothes | Vêtement | Clothing | Kleidung | Vestiti | Ropa | Kleding | Одежда | フク
+gear.shoes | Chaussures | Shoes | Schuhe | Scarpe | Calzado | Schoenen | Обувь | クツ
+# status page
+st.services | Services | Services | Dienste | Servizi | Servicios | Diensten | Сервисы | サービス
+st.game_server | Serveur de jeu | Game server | Spielserver | Server di gioco | Servidor de juego | Gameserver | Игровой сервер | ゲームサーバー
+st.up_since | en ligne depuis %s | up for %s | online seit %s | online da %s | en línea desde hace %s | online sinds %s | работает %s | 稼働時間 %s
+st.site | Site et connexion du jeu | Website and game sign-in | Website und Anmeldung im Spiel | Sito e accesso al gioco | Sitio e inicio de sesión del juego | Website en aanmelden in de game | Сайт и вход в игру | サイトとゲームのログイン
+st.site_you | tu es dessus 🙂 | you are on it 🙂 | du bist gerade hier 🙂 | ci sei sopra 🙂 | estás en él 🙂 | je zit er nu op 🙂 | ты на нём 🙂 | ご覧のとおり 🙂
+st.discord | Connexion Discord | Discord sign-in | Discord-Anmeldung | Accesso Discord | Inicio de sesión con Discord | Aanmelden met Discord | Вход через Discord | Discordログイン
+st.available | disponible | available | verfügbar | disponibile | disponible | beschikbaar | доступен | 利用可能
+st.not_configured | non configurée | not configured | nicht eingerichtet | non configurato | no configurado | niet ingesteld | не настроен | 未設定
+st.bcat | Rotations (BCAT) | Schedules (BCAT) | Zeitplan (BCAT) | Programma (BCAT) | Horarios (BCAT) | Schema (BCAT) | Расписание (BCAT) | スケジュール（BCAT）
+st.files | %d/3 fichiers | %d/3 files | %d/3 Dateien | %d/3 file | %d/3 archivos | %d/3 bestanden | %d/3 файлов | %d/3 ファイル
+st.players | Joueurs | Players | Spieler | Giocatori | Jugadores | Spelers | Игроки | プレイヤー
+st.rooms | Salles ouvertes | Open rooms | Offene Räume | Stanze aperte | Salas abiertas | Open kamers | Открытые комнаты | 開いている部屋
+st.accounts | Comptes | Accounts | Konten | Account | Cuentas | Accounts | Аккаунты | アカウント
+st.machine | Machine | Machine | Rechner | Macchina | Máquina | Machine | Машина | マシン
+st.gb | Go | GB | GB | GB | GB | GB | ГБ | GB
+st.load | Charge %s · allumée depuis %s | Load %s · up for %s | Last %s · an seit %s | Carico %s · accesa da %s | Carga %s · encendida desde hace %s | Belasting %s · aan sinds %s | Нагрузка %s · включена %s | 負荷 %s・稼働時間 %s
+st.checked | Vérifié %s. Le statut est aussi sur le Discord. | Checked %s. The status is also on the Discord. | Geprüft %s. Der Status steht auch auf dem Discord. | Verificato %s. Lo stato è anche su Discord. | Comprobado %s. El estado también está en el Discord. | Gecontroleerd %s. De status staat ook op de Discord. | Проверено %s. Статус также есть в Discord. | %sに確認。ステータスはDiscordでも見られます。
+unit.day | j | d | T | g | d | d | д | 日
+unit.hour | h | h | h | h | h | u | ч | 時間
+unit.min | min | min | Min. | min | min | min | мин | 分
+# sign-in pages (inksplash2-login opens them in the browser)
+page.expired | Lien expiré | Link expired | Link abgelaufen | Link scaduto | Enlace caducado | Link verlopen | Ссылка устарела | リンクの期限切れ
+page.expired_text | Ce lien de connexion n'est plus valable. Relance la connexion depuis le lanceur. | This sign-in link is no longer valid. Start the sign-in again from the launcher. | Dieser Anmeldelink ist nicht mehr gültig. Starte die Anmeldung erneut im Launcher. | Questo link di accesso non è più valido. Riavvia l'accesso dal launcher. | Este enlace de inicio de sesión ya no es válido. Vuelve a iniciar sesión desde el lanzador. | Deze aanmeldlink is niet meer geldig. Start het aanmelden opnieuw vanuit de launcher. | Эта ссылка для входа больше не действует. Начни вход заново из лаунчера. | このログインリンクは無効です。ランチャーからもう一度ログインしてください。
+page.unavailable | Connexion indisponible | Sign-in unavailable | Anmeldung nicht verfügbar | Accesso non disponibile | Inicio de sesión no disponible | Aanmelden niet beschikbaar | Вход недоступен | ログインできません
+page.unavailable_text | La connexion Discord n'est pas configurée sur ce serveur. | Discord sign-in is not set up on this server. | Die Discord-Anmeldung ist auf diesem Server nicht eingerichtet. | L'accesso con Discord non è configurato su questo server. | El inicio de sesión con Discord no está configurado en este servidor. | Aanmelden met Discord is op deze server niet ingesteld. | Вход через Discord на этом сервере не настроен. | このサーバーではDiscordログインが設定されていません。
+page.error | Erreur | Error | Fehler | Errore | Error | Fout | Ошибка | エラー
+page.bad_request | Requête invalide. | Invalid request. | Ungültige Anfrage. | Richiesta non valida. | Solicitud no válida. | Ongeldig verzoek. | Неверный запрос. | 無効なリクエストです。
+page.relaunch | Relance la connexion depuis le lanceur. | Start the sign-in again from the launcher. | Starte die Anmeldung erneut im Launcher. | Riavvia l'accesso dal launcher. | Vuelve a iniciar sesión desde el lanzador. | Start het aanmelden opnieuw vanuit de launcher. | Начни вход заново из лаунчера. | ランチャーからもう一度ログインしてください。
+page.cancelled | Connexion annulée | Sign-in cancelled | Anmeldung abgebrochen | Accesso annullato | Inicio de sesión cancelado | Aanmelden geannuleerd | Вход отменён | ログインをキャンセルしました
+page.cancelled_text | Tu peux relancer la connexion depuis le lanceur. | You can start the sign-in again from the launcher. | Du kannst die Anmeldung im Launcher erneut starten. | Puoi riavviare l'accesso dal launcher. | Puedes volver a iniciar sesión desde el lanzador. | Je kunt het aanmelden opnieuw starten vanuit de launcher. | Можно начать вход заново из лаунчера. | ランチャーからもう一度ログインできます。
+page.discord_failed | La connexion avec Discord a échoué. Réessaie dans un instant. | Signing in with Discord failed. Try again in a moment. | Die Anmeldung mit Discord ist fehlgeschlagen. Versuche es gleich noch einmal. | L'accesso con Discord non è riuscito. Riprova tra poco. | El inicio de sesión con Discord ha fallado. Inténtalo de nuevo en un momento. | Aanmelden met Discord is mislukt. Probeer het zo opnieuw. | Не удалось войти через Discord. Попробуй ещё раз чуть позже. | Discordでのログインに失敗しました。少ししてからもう一度お試しください。
+page.session_expired | Connexion expirée. | Sign-in expired. | Anmeldung abgelaufen. | Accesso scaduto. | Inicio de sesión caducado. | Aanmelding verlopen. | Время входа истекло. | ログインの期限が切れました。
+page.retry | Réessayer | Try again | Erneut versuchen | Riprova | Reintentar | Opnieuw proberen | Повторить | 再試行
+page.ok | C'est bon ! | All set! | Alles klar! | Fatto! | ¡Listo! | Gelukt! | Готово! | 完了！
+page.ok_text | Connecté en tant que %s. Tu peux fermer cette page et revenir au jeu. | Signed in as %s. You can close this page and go back to the game. | Angemeldet als %s. Du kannst diese Seite schließen und zum Spiel zurückkehren. | Accesso effettuato come %s. Puoi chiudere questa pagina e tornare al gioco. | Has iniciado sesión como %s. Puedes cerrar esta página y volver al juego. | Aangemeld als %s. Je kunt deze pagina sluiten en teruggaan naar de game. | Ты вошёл как %s. Можно закрыть эту страницу и вернуться в игру. | %sとしてログインしました。このページを閉じてゲームに戻れます。
+page.ok_local | Connecté en tant que %s (test local). | Signed in as %s (local test). | Angemeldet als %s (lokaler Test). | Accesso effettuato come %s (test locale). | Has iniciado sesión como %s (prueba local). | Aangemeld als %s (lokale test). | Ты вошёл как %s (локальный тест). | %sとしてログインしました（ローカルテスト）。
+page.connect | Connecte ton compte Discord pour jouer en ligne. Ton pseudo Discord sera ton nom en jeu. | Connect your Discord account to play online. Your Discord name will be your in-game name. | Verbinde dein Discord-Konto, um online zu spielen. Dein Discord-Name wird dein Name im Spiel. | Collega il tuo account Discord per giocare online. Il tuo nome Discord sarà il tuo nome nel gioco. | Conecta tu cuenta de Discord para jugar en línea. Tu nombre de Discord será tu nombre en el juego. | Koppel je Discord-account om online te spelen. Je Discord-naam wordt je naam in de game. | Привяжи аккаунт Discord, чтобы играть онлайн. Твоё имя в Discord станет именем в игре. | オンラインで遊ぶにはDiscordアカウントを連携してください。Discordの名前がゲーム内の名前になります。

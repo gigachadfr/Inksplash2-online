@@ -12,11 +12,24 @@ are rewritten in C++ (network, accounts, saves, sound…), and rendering goes th
 
 ## 🎮 Play
 
-- **Windows 10/11:** follow [`windows/README.md`](windows/README.md). In short: your `.nsp` files and `prod.keys` in
-  `windows\game`, double-click `windows\setup.bat`, then `Play.bat`. When a new version is out, `Play.bat` offers to
-  install it at start (or run `windows\update.bat` yourself).
-- **Linux:** launcher [`linux/inksplash2.sh`](linux/inksplash2.sh) (building: see
-  [`notes/HANDOFF.md`](notes/HANDOFF.md) and [`notes/INK_NOTES.md`](notes/INK_NOTES.md)).
+Download the **installer** from the [latest release](https://github.com/gigachadfr/Inksplash2-online/releases/latest):
+
+- **Windows 10/11:** `Inksplash2-Setup.exe`
+- **Linux** (any distribution with glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch, SteamOS…):
+  `Inksplash2-Setup-linux` (make it executable: `chmod +x Inksplash2-Setup-linux`, or in its file properties)
+
+Start it. It asks for the install folder and your files (the game `.nsp`/`.xci`, update 5.5.2, the DLC if you have it,
+`prod.keys`), then does everything by itself: tools, extraction, recompilation and compilation (**15 minutes to 1
+hour**, depending on the PC). At the end it offers a desktop / menu shortcut to the **launcher**, where you sign in
+with Discord, change the game's settings, get the updates and press **Play**. Nothing is installed outside the folder
+you choose (saves, logs and account: `%APPDATA%\Inksplash2` / `~/.local/share/inksplash2`).
+
+Without a window (tests, remote machines): `Inksplash2-Setup-linux --install DIR --base GAME.nsp --update UPDATE.nsp
+[--dlc DLC.nsp ...] --keys prod.keys`.
+
+Already installed with `windows\setup.bat`? It keeps working (`Play.bat`, `update.bat`): see
+[`windows/README.md`](windows/README.md). Linux developers: [`linux/inksplash2.sh`](linux/inksplash2.sh) and
+[`notes/HANDOFF.md`](notes/HANDOFF.md).
 
 You need a **Vulkan** graphics card, about 25 GB free for the install and 16 GB of RAM recommended.
 
@@ -71,9 +84,6 @@ server status).
 - Known issues: a face is sometimes missing, the hub's jellyfish are stretched, part of the audio effects (reverb) is
   disabled, and the title screen's version text is garbled on Windows.
 
-**Test option:** `INKSPLASH_TEST_LEVEL=4` (environment variable) makes the game see a player level of at least 4,
-enough for Salmon Run (10 for ranked battles). The save itself is not changed.
-
 ## 🖥️ The server
 
 The server is written in Go ([`server/`](server/)). It handles:
@@ -81,7 +91,7 @@ The server is written in Go ([`server/`](server/)). It handles:
 - the game's online protocol (NEX over WebSocket: authentication, matchmaking, private rooms, NAT traversal);
 - friend lists, presence and Discord avatars (for the game's friend list);
 - plaza posts and Salmon Run / match results (DataStore);
-- the website, and a local API for the Discord bot (`server/cmd/inksplash2-bot`);
+- the website (in the game's languages, with the game's own names), and a local API for the Discord bot (`server/cmd/inksplash2-bot`);
 - the Nintendo Switch Online app calls a private room makes (answered, no app behind them);
 - BCAT content delivery.
 
@@ -94,7 +104,10 @@ Setup and variants: [`server/DEPLOY.md`](server/DEPLOY.md).
 |---|---|
 | `baseline/inksplash2-runtime/` | Runtime and recompiler (`tools/recomp/gen.py`: AArch64 → C), HLE of the Switch services (`runtime/hle_*.cpp`: network, TLS, accounts, BCAT, sound, controllers…), NVN → Vulkan rendering |
 | `branding/` | The application icon (`app-icon.png`, 256×256): compiled into `inksplash2.exe`, installed as a desktop entry on Linux (see its README) |
-| `windows/` | Windows installer (`setup.bat` / `setup.py`), updater (`update.bat`) and player guide |
+| `baseline/inksplash2-runtime/launcher/` | The installer / launcher (one program, SDL3 + Dear ImGui): install wizard when started on its own, launcher once installed |
+| `tools/install/` | The install engine both systems use (`setup.py`: tools, extraction, recompilation, compilation), `update.py`, and `manifest.json` (every download, sha256-checked) |
+| `tools/release/` | Building a release: the launcher, the Linux build kit (clang + an Ubuntu 22.04 sysroot + libraries), `publish.sh` |
+| `windows/` | The older Windows install (`setup.bat` → `tools/install/setup.py`), updater (`update.bat`) and player guide |
 | `linux/` | Linux launcher |
 | `server/` | Online server (Go) and the `inksplash2-login` sign-in tool |
 | `tools/extract/` | `.nsp` extraction (ExeFS, RomFS, update, DLC) with LibHac |
@@ -117,6 +130,12 @@ is still used.
   notes and NSO tooling (`tools/nso`, `tools/static`).
 - **[LibHac](https://github.com/Thealexbarney/LibHac)** (MIT): `.nsp` reading in the extraction tool
   (`tools/extract/LICENSE-LibHac.txt`).
+- **[Dear ImGui](https://github.com/ocornut/imgui)** (MIT), **[SDL3](https://libsdl.org)** (zlib) and
+  **[stb](https://github.com/nothings/stb)** (public domain / MIT): the launcher's interface.
+- **[Inter](https://rsms.me/inter/)** by Rasmus Andersson and **[Noto Sans JP](https://github.com/notofonts/noto-cjk)** by
+  Google and Adobe, both under the [SIL Open Font License 1.1](https://openfontlicense.org): the launcher's fonts (Noto
+  Sans JP for its Japanese texts, cut down to the characters they use). The website uses
+  **[Rubik](https://fonts.google.com/specimen/Rubik)** (SIL Open Font License 1.1), served by Google Fonts.
 
 This project is MIT-licensed (see [`LICENSE`](LICENSE)).
 Splatoon is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.

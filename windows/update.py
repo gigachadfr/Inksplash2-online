@@ -15,7 +15,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CACHE = os.path.join(HERE, 'cache')
-REPO = json.load(open(os.path.join(HERE, 'manifest.json'))).get('repo', 'gigachadfr/Inksplash2-online')
+REPO = json.load(open(os.path.join(ROOT, 'tools', 'install', 'manifest.json'), encoding='utf-8')).get('repo', 'gigachadfr/Inksplash2-online')
 BRANCH = 'main'
 KEEP = ('windows/game/', 'windows/jeu/', 'windows/work/', 'windows/cache/', 'windows/Splatoon2/')   # jamais modifiés
 VERSION = os.path.join(CACHE, 'version.txt')    # commit installé

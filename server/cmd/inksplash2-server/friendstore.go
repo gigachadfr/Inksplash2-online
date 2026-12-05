@@ -40,6 +40,7 @@ type friendGraph struct {
 	Requests []friendReq  `json:"requests"`
 }
 
+// (French: the bot's replies; the website shows friendErrText's translation)
 var (
 	errFriendSelf     = errors.New("c'est toi")
 	errFriendAlready  = errors.New("vous êtes déjà amis")
@@ -48,6 +49,7 @@ var (
 	errFriendFull     = errors.New("liste d'amis pleine")
 	errFriendNoReq    = errors.New("aucune demande de ce joueur")
 	errFriendNotFound = errors.New("pas dans tes amis")
+	errFriendUnknown  = errors.New("joueur introuvable (il doit s'être connecté une fois au serveur)")
 )
 
 func openFriendGraph(dir string) (*friendGraph, error) {

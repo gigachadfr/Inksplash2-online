@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1 class="tilt">Festival</h1>
+<h1 class="tilt">{{t "nav.festival"}}</h1>
 {{with .Data}}{{if and (ne .State "past") (ne .State "upcoming")}}
 <section class="fest" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
   <div class="fest-vs">
@@ -8,25 +8,25 @@
     <div class="team b"><span>{{(index .Teams 1).Name}}</span></div>
   </div>
   <div class="fest-info">
-    {{if eq .State "announced"}}<p class="big">Début dans <time data-countdown datetime="{{iso .Start}}">{{fr .Start}}</time></p><p>Choisis ton camp en jeu !</p>
-    {{else if eq .State "running"}}<p class="big">🎆 En cours · fin dans <time data-countdown datetime="{{iso .End}}">{{fr .End}}</time></p>
-    {{else if eq .State "counting"}}<p class="big">Dépouillement en cours…</p><p>Résultats <time datetime="{{iso .Result}}">{{fr .Result}}</time></p>
-    {{else}}<p class="big">🏆 Résultats disponibles en jeu</p>{{end}}
+    {{if eq .State "announced"}}<p class="big">{{tpre "fest.starts_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "fest.starts_in"}}</p><p>{{t "fest.choose"}}</p>
+    {{else if eq .State "running"}}<p class="big">🎆 {{tpre "fest.running_ends"}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "fest.running_ends"}}</p>
+    {{else if eq .State "counting"}}<p class="big">{{t "fest.counting"}}</p><p>{{tpre "fest.results_at"}}<time datetime="{{iso .Result}}">{{when .Result}}</time>{{tsuf "fest.results_at"}}</p>
+    {{else}}<p class="big">🏆 {{t "fest.results_ingame"}}</p>{{end}}
     <dl class="facts">
-      <div><dt>Début</dt><dd><time datetime="{{iso .Start}}">{{fr .Start}}</time></dd></div>
-      <div><dt>Fin</dt><dd><time datetime="{{iso .End}}">{{fr .End}}</time></dd></div>
-      <div><dt>Mode</dt><dd>{{.Mode}}</dd></div>
-      {{with .Stage}}<div><dt>Stage spécial</dt><dd>{{.Name}}</dd></div>{{end}}
+      <div><dt>{{t "fest.start"}}</dt><dd><time datetime="{{iso .Start}}">{{when .Start}}</time></dd></div>
+      <div><dt>{{t "fest.end"}}</dt><dd><time datetime="{{iso .End}}">{{when .End}}</time></dd></div>
+      <div><dt>{{t "fest.mode"}}</dt><dd>{{.Mode}}</dd></div>
+      {{with .Stage}}<div><dt>{{t "fest.special_stage"}}</dt><dd>{{.Name}}</dd></div>{{end}}
     </dl>
   </div>
 </section>
 {{else}}
 <section class="card empty">
-  <p class="big">Aucun Festival en cours ni annoncé.</p>
-  <p class="muted">Dernier Festival : <b>{{(index .Teams 0).Name}}</b> contre <b>{{(index .Teams 1).Name}}</b>, terminé le <time datetime="{{iso .End}}" data-fmt="date">{{fr .End}}</time>.</p>
-  <p class="muted">Les prochains seront annoncés ici et sur le Discord.</p>
+  <p class="big">{{t "fest.none_now"}}</p>
+  <p class="muted">{{t "fest.last"}} <b>{{(index .Teams 0).Name}}</b> {{t "fest.versus"}} <b>{{(index .Teams 1).Name}}</b>, {{tpre "fest.ended_on"}}<time datetime="{{iso .End}}" data-fmt="date">{{when .End}}</time>{{tsuf "fest.ended_on"}}</p>
+  <p class="muted">{{t "fest.next_announce"}}</p>
 </section>
 {{end}}{{else}}
-<section class="card empty"><p class="big">Aucun Festival pour le moment.</p><p class="muted">Les prochains seront annoncés ici et sur le Discord.</p></section>
+<section class="card empty"><p class="big">{{t "fest.none"}}</p><p class="muted">{{t "fest.next_announce"}}</p></section>
 {{end}}
 {{end}}

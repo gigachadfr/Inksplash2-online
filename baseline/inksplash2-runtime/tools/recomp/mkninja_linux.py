@@ -13,6 +13,7 @@ usage: python3 mkninja_linux.py [--null] [--root DIR] [--gen DIR] [--out DIR] [-
   --gen-pool N        generated TUs compiled at the same time (default 2; ~1.3 GB each)
   --ram-guard SCRIPT  run before every generated TU compile (e.g. wait until the Windows host has free RAM)
   --prebuilt-gen      do not build the generated objects here, only link them (they were built by another build dir sharing --obj)
+  --march ARCH        -march for every object (default x86-64-v3 = AVX2, tuned for Zen 2; x86-64-v2 for older CPUs, tuned generic)
   --syslib directory with libvpx.a and libshaderc_combined.a (default: the first of /usr/lib/x86_64-linux-gnu, /usr/lib64, /usr/lib that has libvpx.a)
   --sysinc include directory for those archives (e.g. shaderc's headers when it is not a distro package)
   --pgo gen           instrumented build (-fprofile-generate=pgo, -DINKSPLASH_PGO_GEN): rt_main writes pgo/*.profraw (relative to the
@@ -45,6 +46,8 @@ gen_pool = int(opt('--gen-pool', '2'))              # generated TUs compiled at 
 sysinc = opt('--sysinc')                            # headers for a syslib built outside the distro (e.g. shaderc)
 gen_keep = opt('--gen-keep')                        # file: objects (path relative to --obj) that keep the default -O2 rule
 guard = opt('--ram-guard')                          # script run before every generated TU (waits for free host RAM)
+march = opt('--march', 'x86-64-v3')
+tune = 'znver2' if march == 'x86-64-v3' else 'generic'
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.abspath(opt('--root', os.path.join(here, '..', '..')))
 gen = os.path.abspath(opt('--gen', os.path.join(root, 'gen', 'main')))
@@ -76,8 +79,8 @@ os.makedirs(out, exist_ok=True)
 sdk_dir = os.path.join(os.path.dirname(gen), 'sdk')
 inc = f'-I{RT}/linux -I{RT}'
 if sysinc: inc += f' -I{os.path.abspath(sysinc)}'   # before the distro, so a local shaderc wins
-cxxflags = f'-std=c++20 -O2 -march=x86-64-v3 -mtune=znver2 -fno-exceptions -fno-pic -Wno-everything -pthread -I{SDL}/include {inc}'
-cflags = f'-std=gnu17 -O2 -march=x86-64-v3 -mtune=znver2 -fno-pic -Wno-everything -pthread -I{SDL}/include -I{RT}/linux -I{RT}/nvn'
+cxxflags = f'-std=c++20 -O2 -march={march} -mtune={tune} -fno-exceptions -fno-pic -Wno-everything -pthread -I{SDL}/include {inc}'
+cflags = f'-std=gnu17 -O2 -march={march} -mtune={tune} -fno-pic -Wno-everything -pthread -I{SDL}/include -I{RT}/linux -I{RT}/nvn'
 if sysinc: cflags += f' -I{os.path.abspath(sysinc)}'
 # Vulkan headers newer than the distro's (VK_KHR_unified_image_layouts, feedback-loop info: 2026-10-19 runtime): a copy of the
 # Vulkan SDK's include/ at deps/vulkan-headers (1.4.357 on 2026-10-20); everything new is checked with has_ext at run time.
@@ -144,7 +147,12 @@ with open(os.path.join(out, 'build.ninja'), 'w') as f:
         for extra in ('libglslang.a', 'libglslang-default-resource-limits.a', 'libSPIRV.a', 'libSPIRV-Tools-opt.a', 'libSPIRV-Tools.a'):
             if os.path.exists(os.path.join(sys_a, extra)): libs += f' {sys_a}/{extra}'
         libs += ' -Wl,--end-group'
-    libs += ' -lssl -lcrypto -ldl -lpthread -lm'   # (OpenSSL: nn::ssl HLE, online)
+    # (OpenSSL: nn::ssl HLE, online. Static when --syslib has the archives (the installer's Linux kit): then the binary
+    # does not depend on the system's libssl version)
+    if os.path.exists(os.path.join(sys_a, 'libssl.a')) and os.path.exists(os.path.join(sys_a, 'libcrypto.a')):
+        libs += f' {sys_a}/libssl.a {sys_a}/libcrypto.a -ldl -lpthread -lm'
+    else:
+        libs += ' -lssl -lcrypto -ldl -lpthread -lm'
     f.write('rule link\n  command = $cxx' + pgo_link + ' -fuse-ld=lld -no-pie -static-libstdc++ -static-libgcc -pthread -Wl,-z,noexecstack -Wl,-Map=$out.map '
             "-Wl,-rpath,'$$ORIGIN/lib' -o $out @$out.rsp " + libs + '\n'
             '  rspfile = $out.rsp\n  rspfile_content = $in\n  description = LINK $out\n')

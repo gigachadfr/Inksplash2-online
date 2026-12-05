@@ -258,13 +258,13 @@ func nameOr(m map[string]string, id any, def string) string {
 }
 
 // coopResults: a player's newest n Salmon Run results, decoded from the kept uploads.
-func (w *Web) coopResults(pid uint64, n int) []coopView {
+func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 	if w.app == nil || w.app.resultsDir == "" {
 		return nil
 	}
 	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*-69-*.bin"))
 	sort.Sort(sort.Reverse(sort.StringSlice(files)))
-	names := w.sched.Names()
+	names := w.sched.NamesFor(lang)
 	var out []coopView
 	for _, f := range files {
 		if len(out) >= n {

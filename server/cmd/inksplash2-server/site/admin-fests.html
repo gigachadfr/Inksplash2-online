@@ -10,7 +10,7 @@
     <li>
       <a class="fest-row" href="/admin/festivals/{{.Slug}}">
         <span class="fl-title">{{.Title}} <span class="muted">#{{.ID}}</span></span>
-        <span class="fl-dates">{{if .Start.IsZero}}<span class="muted">sans dates</span>{{else}}{{fr .Start}} → {{fr .End}}{{end}}</span>
+        <span class="fl-dates">{{if .Start.IsZero}}<span class="muted">sans dates</span>{{else}}{{when .Start}} → {{when .End}}{{end}}</span>
         <span class="fl-type muted">{{.Special}}</span>
         <span class="fl-tags">
           {{if .Active}}<span class="tag lime">Servi en ce moment</span>{{end}}

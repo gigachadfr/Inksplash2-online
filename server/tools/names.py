@@ -1,6 +1,8 @@
-"""names.py OUT.json ROMFS... [-lang EUfr]: stage, Salmon Run stage, weapon, gear and ability display names from the player's own game files
+"""names.py OUT.json ROMFS... [-lang EUfr] [-all]: stage, Salmon Run stage, weapon, gear and ability display names from the player's own game files
 (Message/CommonMsg_<LANG>*.szs: Yaz0 > SARC > MSBT), for the website and the bot. The output stays on the server
-(data/names.json), never in git."""
+(data/names.json), never in git.
+-all: also every language of the game under "langs" ({"USen": {...}, "JPja": {...}}, same keys), for the website's
+languages; the top level stays the -lang one (the bot)."""
 import json, struct, sys, glob, os
 
 def yaz0(b):
@@ -69,7 +71,13 @@ def msbt(b):
         o = (d + size + 15) & ~15
     return {lab: texts[i] for lab, i in labels.items() if i < len(texts)}
 
+_byml_cache = {}
+
 def byml_list(romfs_dirs, name):
+    if name not in _byml_cache: _byml_cache[name] = _byml_list(romfs_dirs, name)
+    return _byml_cache[name]
+
+def _byml_list(romfs_dirs, name):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import byaml
     for r in romfs_dirs:   # (the update keeps Mush in Pack/Mush*.pack, a SARC; the base game as plain files)
@@ -82,12 +90,29 @@ def byml_list(romfs_dirs, name):
             return byaml.load(open(p, 'rb').read())['root']
     raise SystemExit('no Mush/%s.byml in %s' % (name, romfs_dirs))
 
+LANGS = ('JPja', 'USen', 'EUen', 'EUfr', 'USfr', 'EUde', 'EUit', 'EUes', 'USes', 'EUnl', 'EUru')
+
 def main():
     args = sys.argv[1:]
     lang = 'EUfr'
     if '-lang' in args:
         i = args.index('-lang'); lang = args[i + 1]; del args[i:i + 2]
+    every = '-all' in args
+    if every: args.remove('-all')
     out, romfs = args[0], args[1:]
+    res = table(romfs, lang)
+    if every:
+        res['langs'] = {}
+        for l in LANGS:
+            if sorted(p for r in romfs for p in glob.glob(os.path.join(r, 'Message', 'CommonMsg_%s*.szs' % l))):
+                t = table(romfs, l)
+                t.pop('stage_codes', None)
+                res['langs'][l] = t
+        print('languages:', ' '.join(res['langs']))
+    json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
+    print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
+
+def table(romfs, lang):
     path = sorted(p for r in romfs for p in glob.glob(os.path.join(r, 'Message', 'CommonMsg_%s*.szs' % lang)))[-1]
     files = sarc(yaz0(open(path, 'rb').read()))
     msgs = {os.path.basename(k).rsplit('.', 1)[0]: msbt(v) for k, v in files.items() if k.endswith('.msbt')}
@@ -125,7 +150,6 @@ def main():
               102: 'MinorityUp', 103: 'ComeBack', 104: 'SquidMoveSpatter_Reduction', 105: 'DeathMarking', 106: 'ThermalInk',
               107: 'Exorcist', 108: 'ExSkillDouble', 109: 'SuperJumpSign_Hide', 110: 'ObjectEffect_Up', 111: 'SomersaultLanding'}
     res['abilities'] = {str(i): msgs['GearSkillName'][l] for i, l in skills.items() if msgs['GearSkillName'].get(l)}
-    json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
-    print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
+    return res
 
 main()

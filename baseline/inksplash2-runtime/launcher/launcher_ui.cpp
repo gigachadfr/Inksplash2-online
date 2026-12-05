@@ -1,0 +1,559 @@
+// The launcher: Accueil (Play, account, updates, crash report), Compte (Discord sign-in), Paramètres, Outils.
+#include "common.h"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <thread>
+
+namespace {
+enum Tab { T_HOME, T_ACCOUNT, T_SETTINGS, T_TOOLS };
+Tab g_tab = T_HOME;
+
+// ---------------------------------------------------------------- settings
+enum Kind { K_CHOICE, K_TOGGLE, K_SLIDER, K_TEXT };
+struct Opt { const char* val; const char* name; };
+struct Setting {           // (section, label, help and option names: i18n.txt keys, or literals)
+    const char* section;
+    const char* key;      // environment variable (or a launcher key)
+    const char* label;
+    const char* help;
+    Kind kind;
+    const char* def;
+    vector<Opt> opts;     // K_CHOICE
+    float mn = 0, mx = 1; // K_SLIDER
+    bool gfx = false;     // in recomp_settings.ini (the game's own menu: L3 + R3 / F10), not launcher.ini
+    bool env = true;      // false: a launcher option
+};
+const vector<Setting>& settings() {
+    static const vector<Setting> v = {
+        // graphics: the in-game menu's list (runtime/hle_osd.cpp menu_items), same file and values
+        {"sec.graphics", "INKSPLASH_RES_SCALE", "s.res", "s.res_h", K_CHOICE, "1",
+         {{"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "o.native"}, {"1.5", "150 %"}, {"2", "200 %"}}, 0, 1, true},
+        {"sec.graphics", "INKSPLASH_DYNRES", "s.dynres", "s.dynres_h", K_CHOICE, "0", {{"0", "o.off"}, {"1", "o.on"}}, 0, 1, true},
+        {"sec.graphics", "INKSPLASH_SSAA", "s.ssaa", "", K_CHOICE, "", {{"", "o.bicubic"}, {"fetch", "o.fsr_game"}}, 0, 1, true},
+        {"sec.graphics", "INKSPLASH_UPSCALE", "s.upscale", "s.upscale_h", K_CHOICE, "", {{"", "o.bilinear"}, {"fsr", "FSR 1"}}, 0, 1, true},
+        {"sec.graphics", "INKSPLASH_SHARPEN", "s.sharpen", "", K_CHOICE, "", {{"", "o.off"}, {"1", "o.low"}, {"0.5", "o.medium"}, {"0.2", "o.high"}}, 0, 1, true},
+        {"sec.graphics", "INKSPLASH_FPS", "s.fps", "s.fps_h", K_CHOICE, "0", {{"0", "o.fps_game"}, {"60", "60"}, {"90", "90"}, {"120", "120"}}, 0, 1, true},
+        // display
+        {"sec.display", "INKSPLASH_FULLSCREEN", "s.fullscreen", "", K_TOGGLE, "1"},
+        {"sec.display", "INKSPLASH_FPS_OVERLAY", "s.fps_overlay", "", K_TOGGLE, "0"},
+        {"sec.display", "INKSPLASH_SKIP_OPENING", "s.skip_opening", "", K_TOGGLE, "0"},
+        // language ("": the launcher's, i18n.cpp)
+        {"sec.language", "INKSPLASH_LANG", "s.game_lang", "s.game_lang_h", K_CHOICE, "",
+         {{"", "o.lang_auto"}, {"ja", "日本語"}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "Français"}, {"fr-CA", "Français (Canada)"},
+          {"de", "Deutsch"}, {"it", "Italiano"}, {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"}, {"nl", "Nederlands"}, {"ru", "Русский"}}},
+        // controls
+        {"sec.controls", "INKSPLASH_PAD_NAME", "s.pad", "s.pad_h", K_TEXT, ""},
+        {"sec.controls", "INKSPLASH_GYRO", "s.gyro", "s.gyro_h", K_TOGGLE, "1"},
+        {"sec.controls", "INKSPLASH_STICK_GYRO", "s.stick_gyro", "s.stick_gyro_h", K_TOGGLE, "1"},
+        {"sec.controls", "INKSPLASH_STICK_GYRO_SPEED", "s.stick_speed", "", K_SLIDER, "0.35", {}, 0.1f, 1.5f},
+        {"sec.controls", "INKSPLASH_STICK_GYRO_INVERT", "s.stick_invert", "", K_TOGGLE, "0"},
+        {"sec.controls", "INKSPLASH_RUMBLE", "s.rumble", "s.rumble_h", K_SLIDER, "1", {}, 0.f, 4.f},
+        {"sec.controls", "INKSPLASH_DS_HAPTICS", "s.haptics", "", K_TOGGLE, "0"},
+        {"sec.controls", "INKSPLASH_KBM", "s.kbm", "s.kbm_h", K_TOGGLE, "0"},
+        {"sec.controls", "INKSPLASH_MOUSE_SENS", "s.mouse_sens", "", K_SLIDER, "2", {}, 0.5f, 6.f},
+        // audio
+        {"sec.audio", "INKSPLASH_VOLUME", "s.volume", "", K_SLIDER, "1", {}, 0.f, 2.f},
+        // online
+        {"sec.online", "INKSPLASH_RPC", "s.rpc", "s.rpc_h", K_TOGGLE, "1"},
+        {"sec.online", "INKSPLASH_OVERLAYS", "s.overlays", "s.overlays_h", K_TOGGLE, "0"},
+        // launcher
+        {"sec.launcher", "hide_on_play", "s.hide", "s.hide_h", K_TOGGLE, "1", {}, 0, 1, false, false},
+        {"sec.launcher", "check_updates", "s.check_upd", "", K_TOGGLE, "1", {}, 0, 1, false, false},
+    };
+    return v;
+}
+
+// recomp_settings.ini (the game's file: state folder, next to userdata/)
+std::map<string, string> g_gfx;
+bool g_gfx_dirty = false;
+string gfx_path() { return state("recomp_settings.ini"); }
+void gfx_load() {
+    g_gfx.clear();
+    std::ifstream f(u8path(gfx_path()));
+    string l;
+    while (std::getline(f, l)) {
+        l = trim(l);
+        size_t eq = l.find('=');
+        if (l.empty() || l[0] == '#' || eq == string::npos) continue;
+        g_gfx[l.substr(0, eq)] = l.substr(eq + 1);
+    }
+}
+void gfx_save() {
+    if (!g_gfx_dirty) return;
+    string o = "# Inksplash2 graphics settings (in game: L3 + R3 or F10). Read when the game starts.\n";
+    for (auto& s : settings())
+        if (s.gfx) {
+            auto it = g_gfx.find(s.key);
+            o += string(s.key) + "=" + (it == g_gfx.end() ? s.def : it->second) + "\n";
+        }
+    write_file(gfx_path(), o);
+    g_gfx_dirty = false;
+}
+string sval(const Setting& s) {
+    if (s.gfx) {
+        auto it = g_gfx.find(s.key);
+        return it == g_gfx.end() ? s.def : it->second;
+    }
+    if (!strcmp(s.key, "INKSPLASH_LANG")) return C.get(s.key, "");
+    return C.get(s.key, s.def);
+}
+void sset(const Setting& s, const string& v) {
+    if (s.gfx) {
+        if (sval(s) != v) {
+            g_gfx[s.key] = v;
+            g_gfx_dirty = true;
+        }
+    } else {
+        C.set(s.key, v);
+    }
+}
+
+// ---------------------------------------------------------------- updates
+std::atomic<int> g_upd{0};   // 0 unknown, 1 checking, 2 up to date, 3 available, 4 failed
+string g_upd_sha;
+Env py_env() { return {{"PYTHONUTF8", "1"}, {"PYTHONUNBUFFERED", "1"}, {"-PYTHONHOME", ""}, {"-PYTHONPATH", ""}}; }
+string update_py() { return ipath(I.source) + "/tools/install/update.py"; }
+string setup_py() { return ipath(I.source) + "/tools/install/setup.py"; }
+
+void check_updates() {
+    if (g_upd == 1) return;
+    g_upd = 1;
+    std::thread([] {
+        string sha;
+        int rc = plat::run({ipath(I.python), "-I", update_py(), "--install", I.dir, "--check"}, py_env(), "", [&](const string& l) {
+            if (starts_with(l, "@@update ")) sha = trim(l.substr(9));
+        });
+        lg("update check: %d %s", rc, sha.c_str());
+        g_upd_sha = sha;
+        g_upd = rc == 10 ? 3 : rc == 0 ? 2 : 4;
+    }).detach();
+}
+// update.py (new sources) then setup.py (rebuilds what changed, new launcher); repair = setup.py only
+void start_rebuild(bool update) {
+    job_start(T(update ? "job.update" : "job.repair"), [update](Job& j) -> int {
+        if (update) {
+            j.push(string("@@step 1 6 ") + T("job.sources"));
+            if (int rc = job_run(j, {ipath(I.python), "-I", update_py(), "--install", I.dir}, py_env())) return rc;
+        }
+        int rc = job_run(j, {ipath(I.python), "-I", setup_py(), "--install", I.dir, "--progress"}, py_env(), I.dir);
+        return rc;
+    }, [](Job& j) {
+        if (j.status == 0) {
+            load_install(I.dir);
+            g_upd = 2;
+        }
+    });
+}
+
+// ---------------------------------------------------------------- account
+bool g_login_job = false;   // (the current job is a sign-in: its link is offered)
+void start_login(bool relogin) {
+    g_login_job = true;
+    job_start(T(relogin ? "job.relogin" : "job.login"), [relogin](Job& j) -> int {
+        vector<string> a = {ipath(I.login), "-server", I.server, "-state", state("online")};
+        if (relogin) a.push_back("-relogin");
+        return job_run(j, a);
+    });
+}
+void sign_out() {
+    std::error_code ec;
+    for (const char* f : {"online/credential", "online/account.txt", "online/online.env"}) fs::remove(u8path(state(f)), ec);
+    lg("signed out");
+}
+
+// ---------------------------------------------------------------- tools
+string backup_saves() {
+    std::error_code ec;
+    fs::path src = u8path(state("userdata"));
+    if (!fs::exists(src, ec)) return T("tools.no_saves");
+    fs::path dst = u8path(state("backups")) / ("userdata-" + now_stamp());
+    fs::create_directories(dst.parent_path(), ec);
+    fs::copy(src, dst, fs::copy_options::recursive, ec);
+    if (ec) return TF("tools.copy_fail", ec.message().c_str());
+    return TF("tools.copied", path_str(dst).c_str());
+}
+string g_tool_msg;
+
+// ---------------------------------------------------------------- widgets
+void section(const char* t) {
+    ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    ImGui::PushFont(F_h2);
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_INK);
+    ImGui::TextUnformatted(T(t));
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::Separator();
+}
+void setting_row(const Setting& s) {
+    ImGui::PushID(s.key);
+    float lw = ImGui::GetContentRegionAvail().x * 0.48f;
+    ImGui::BeginGroup();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(T(s.label));
+    if (s.help && *s.help) {
+        ImGui::PushFont(F_small);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + lw - 10 * g_scale);
+        text_col(COL_DIM, "%s", T(s.help));
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+    }
+    ImGui::EndGroup();
+    ImGui::SameLine(lw);
+    ImGui::SetNextItemWidth(-1);
+    string v = sval(s);
+    switch (s.kind) {
+    case K_CHOICE: {
+        const char* cur = v.c_str();
+        for (auto& o : s.opts)
+            if (v == o.val) cur = T(o.name);
+        if (ImGui::BeginCombo("##v", cur)) {
+            for (auto& o : s.opts)
+                if (ImGui::Selectable(T(o.name), v == o.val)) sset(s, o.val);
+            ImGui::EndCombo();
+        }
+        break;
+    }
+    case K_TOGGLE: {
+        bool b = v == "1";
+        if (ImGui::Checkbox("##v", &b)) sset(s, b ? "1" : "0");
+        break;
+    }
+    case K_SLIDER: {
+        float f = (float)atof(v.c_str());
+        if (ImGui::SliderFloat("##v", &f, s.mn, s.mx, "%.2f")) {
+            char b[32];
+            snprintf(b, sizeof b, "%.2f", f);
+            sset(s, b);
+        }
+        break;
+    }
+    case K_TEXT: {
+        char b[256];
+        snprintf(b, sizeof b, "%s", v.c_str());
+        if (ImGui::InputText("##v", b, sizeof b)) sset(s, trim(b));
+        break;
+    }
+    }
+    ImGui::PopID();
+}
+
+// ---------------------------------------------------------------- pages
+void job_overlay() {
+    // a long task (update, repair, sign-in): its progress over the page
+    heading(g_job.title.c_str(), g_job.running ? nullptr : T(g_job.status == 0 ? "c.done" : "c.failed"));
+    string link;
+    {
+        std::lock_guard<std::mutex> g(g_job.mu);
+        link = g_job.link;
+    }
+    if (g_job.running && !link.empty() && g_login_job) {
+        text_col(COL_WARN, "%s", T("home.browser_login"));
+        if (ImGui::Button(T("home.open_login"))) plat::open_url(link);
+    }
+    job_panel(-60 * g_scale);
+    if (g_job.running) {
+        if (ImGui::Button(T("c.cancel"), ImVec2(180 * g_scale, 0))) job_cancel();
+    } else if (ImGui::Button(T("c.close"), ImVec2(180 * g_scale, 0))) {
+        g_job.done = false;
+        g_login_job = false;
+    }
+}
+
+void page_home() {
+    ImGui::PushFont(F_title);
+    ImGui::TextUnformatted("Splatoon 2");
+    ImGui::PopFont();
+    ImGui::PushFont(F_small);
+    text_col(COL_DIM, "Inksplash2 · %s", kVersion);
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, 10 * g_scale));
+
+    // update banner
+    if (g_upd == 3) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(COL_PURPLE.x * 0.35f, COL_PURPLE.y * 0.35f, COL_PURPLE.z * 0.35f, 1));
+        ImGui::BeginChild("upd", ImVec2(0, 70 * g_scale), true);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(T("home.update_ready"));
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 200 * g_scale);
+        ImGui::BeginDisabled(G.running || G.starting);
+        if (big_button(T("home.update"), COL_PURPLE, ImVec2(220 * g_scale, 0))) start_rebuild(true);
+        ImGui::EndDisabled();
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+
+    bool online = C.on("online", true);
+    // account
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.16f, 0.14f, 0.23f, 1));
+    ImGui::BeginChild("acct", ImVec2(0, 96 * g_scale), ImGuiChildFlags_AlwaysUseWindowPadding);
+    string name = account_name();
+    ImGui::PushFont(F_h2);
+    if (!online) ImGui::TextUnformatted(T("home.offline"));
+    else if (signed_in() && !name.empty()) ImGui::TextUnformatted(TF("home.signed_in", name.c_str()).c_str());
+    else ImGui::TextUnformatted(T("home.not_signed_in"));
+    ImGui::PopFont();
+    ImGui::PushFont(F_small);
+    text_col(COL_DIM, "%s", T(!online ? "home.offline_sub" : signed_in() ? "home.online_sub" : "home.login_sub"));
+    ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    if (ImGui::Checkbox(T("home.play_online"), &online)) C.set("online", online ? "1" : "0");
+
+    ImGui::Dummy(ImVec2(0, 10 * g_scale));
+    if (G.starting || G.running) {
+        string st, link;
+        {
+            std::lock_guard<std::mutex> g(G.mu);
+            st = G.status;
+            link = G.link;
+        }
+        ImGui::PushFont(F_h2);
+        text_col(COL_INK, "%s", T(st.c_str()));
+        ImGui::PopFont();
+        if (!link.empty()) {
+            text_col(COL_WARN, "%s", T("home.browser_login"));
+            if (ImGui::Button(T("home.open_login"))) plat::open_url(link);
+        }
+        if (G.running && ImGui::Button(T("home.stop"), ImVec2(240 * g_scale, 0)))
+            confirm(T("home.confirm_stop"), [] { game_stop(); });
+    } else {
+        bool ok = !g_job.running;
+        ImGui::BeginDisabled(!ok);
+        if (big_button(T("home.play"), COL_INK, ImVec2(ImGui::GetContentRegionAvail().x, 86 * g_scale))) {
+            G.ended = false;
+            game_start(online);
+        }
+        ImGui::EndDisabled();
+    }
+
+    // after a crash
+    if (G.ended && G.crashed && !G.running) {
+        ImGui::Dummy(ImVec2(0, 10 * g_scale));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.30f, 0.10f, 0.13f, 1));
+        ImGui::BeginChild("crash", ImVec2(0, 150 * g_scale), true);
+        ImGui::PushFont(F_h2);
+        ImGui::TextWrapped("%s", TF("home.crash", (int)G.code).c_str());
+        ImGui::PopFont();
+        string sl;
+        {
+            std::lock_guard<std::mutex> g(G.mu);
+            sl = G.short_log;
+        }
+        ImGui::PushFont(F_small);
+        text_col(COL_DIM, "%s", TF("home.log", sl.c_str()).c_str());
+        ImGui::PopFont();
+        if (signed_in() && !I.server.empty() && big_button(T("home.send_report"), COL_PINK, ImVec2(260 * g_scale, 0))) send_report();
+        ImGui::SameLine();
+        if (ImGui::Button(T("home.open_folder"))) plat::open_path(state(""));
+        ImGui::SameLine();
+        if (ImGui::Button(T("home.ignore"))) G.ended = false;
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+}
+
+void page_account() {
+    heading(T("tab.account"), T("acc.sub"));
+    string name = account_name();
+    if (signed_in()) {
+        ImGui::PushFont(F_h2);
+        ImGui::TextUnformatted(TF("home.signed_in", name.empty() ? T("acc.unknown") : name.c_str()).c_str());
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
+        if (ImGui::Button(T("acc.switch"), ImVec2(260 * g_scale, 0))) start_login(true);
+        ImGui::SameLine();
+        if (ImGui::Button(T("acc.sign_out"), ImVec2(220 * g_scale, 0))) confirm(T("acc.confirm_out"), [] { sign_out(); });
+    } else {
+        text_col(COL_DIM, "%s", T("acc.not_yet"));
+        if (big_button(T("acc.sign_in"), COL_PURPLE, ImVec2(380 * g_scale, 0))) start_login(false);
+    }
+    ImGui::Dummy(ImVec2(0, 14 * g_scale));
+    if (!I.server.empty()) {
+        section("acc.site");
+        ImGui::PushFont(F_small);
+        text_col(COL_DIM, "%s", T("acc.site_sub"));
+        ImGui::PopFont();
+        if (ImGui::Button(T("acc.open_site"))) plat::open_url(I.server);
+    }
+}
+
+void page_settings() {
+    heading(T("tab.settings"), T("set.sub"));
+    ImGui::BeginChild("set", ImVec2(0, 0), false);
+    const char* last = "";
+    for (auto& s : settings()) {
+        if (strcmp(last, s.section)) section(s.section);
+        last = s.section;
+        setting_row(s);
+    }
+    section("sec.advanced");
+    ImGui::PushFont(F_small);
+    text_col(COL_DIM, "%s", T("set.adv_text"));
+    ImGui::PopFont();
+    if (ImGui::Button(T("set.open_options"))) {
+        string p = state("options.txt");
+        std::error_code ec;
+        if (!fs::exists(u8path(p), ec)) write_file(p, "# Inksplash2: one NAME=value line per option (# = comment)\n");
+        plat::open_path(p);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T("set.defaults")))
+        confirm(T("set.confirm_defaults"), [] {
+            for (auto& s : settings())
+                if (!s.gfx) C.kv.erase(s.key);
+            C.dirty = true;
+            g_gfx.clear();
+            g_gfx_dirty = true;
+        });
+    ImGui::Dummy(ImVec2(0, 20 * g_scale));
+    ImGui::EndChild();
+    gfx_save();
+}
+
+void page_tools() {
+    heading(T("tab.tools"));
+    section("tools.folders");
+    if (ImGui::Button(T("tools.saves"))) plat::open_path(state("userdata"));
+    ImGui::SameLine();
+    if (ImGui::Button(T("tools.logs"))) plat::open_path(state(""));
+    ImGui::SameLine();
+    if (ImGui::Button(T("tools.install_dir"))) plat::open_path(I.dir);
+    section("tools.saves");
+    if (ImGui::Button(T("tools.backup"))) g_tool_msg = backup_saves();
+    if (!g_tool_msg.empty()) text_col(COL_DIM, "%s", g_tool_msg.c_str());
+    section("tools.updates");
+    ImGui::TextUnformatted(T(("upd." + std::to_string(g_upd.load())).c_str()));
+    ImGui::BeginDisabled(g_job.running || G.running || G.starting);
+    if (ImGui::Button(T("tools.check"))) check_updates();
+    ImGui::SameLine();
+    if (ImGui::Button(T(g_upd == 3 ? "home.update" : "tools.force"))) start_rebuild(true);
+    ImGui::SameLine();
+    if (ImGui::Button(T("tools.repair"))) confirm(T("tools.confirm_repair"), [] { start_rebuild(false); });
+    ImGui::EndDisabled();
+    section("tools.about");
+    ImGui::PushFont(F_small);
+    text_col(COL_DIM, "%s", TF("tools.about1", kVersion, I.built.c_str(), I.server.c_str()).c_str());
+    text_col(COL_DIM, "%s", TF("tools.about2", I.dir.c_str()).c_str());
+    text_col(COL_DIM, "%s", TF("tools.about3", state("").c_str()).c_str());
+    ImGui::PopFont();
+}
+
+bool nav_button(const char* label, Tab t) {
+    bool sel = g_tab == t;
+    ImGui::PushStyleColor(ImGuiCol_Button, sel ? ImVec4(0.26f, 0.20f, 0.42f, 1) : ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
+    ImGui::PushFont(F_h2);
+    bool r = ImGui::Button((string("  ") + T(label) + "##" + label).c_str(), ImVec2(-1, 52 * g_scale));
+    ImGui::PopFont();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (r) g_tab = t;
+    return r;
+}
+}  // namespace
+
+void settings_env(Env& env) {
+    for (auto& s : settings()) {
+        if (!s.env || s.gfx || !strcmp(s.key, "INKSPLASH_LANG")) continue;
+        auto it = C.kv.find(s.key);
+        if (it == C.kv.end()) continue;
+        bool found = false;
+        for (auto& kv : env)
+            if (kv.first == s.key) {
+                kv.second = it->second;
+                found = true;
+            }
+        if (!found) env.push_back({s.key, it->second});
+    }
+}
+
+void launcher_init() {   // (launcher.ini: loaded by main.cpp)
+    gfx_load();
+    std::error_code ec;
+    fs::remove(u8path(plat::exe_path() + ".old"), ec);   // (left by an update of the launcher while it ran)
+    if (C.on("check_updates", true) && g_shot_page < 0) check_updates();
+    if (g_shot_page >= 0) g_tab = (Tab)g_shot_page;   // (tests: --shot --page N)
+}
+
+static bool g_quit_after_game = false, g_hidden = false;
+void launcher_quit_request(bool& quit) {
+    if (G.running || G.starting) {   // (closing while the game runs: hidden, then closed when the game ends)
+        SDL_HideWindow(g_win);
+        g_hidden = true;
+        g_quit_after_game = true;
+        quit = false;
+    }
+}
+// the window follows the game: hidden while it runs (option), back when it ends (or closed, after a close request,
+// unless the game crashed: the report is offered first)
+static void follow_game(bool& quit) {
+    static bool was_running = false;
+    bool running = G.running;
+    if (running && !was_running && C.on("hide_on_play", true)) {
+        SDL_HideWindow(g_win);
+        g_hidden = true;
+    }
+    if (!running && !G.starting && was_running) {
+        if (g_quit_after_game && !G.crashed) {
+            quit = true;
+        } else if (g_hidden) {
+            SDL_ShowWindow(g_win);
+            SDL_RaiseWindow(g_win);
+        }
+        g_hidden = false;
+        g_quit_after_game = false;
+    }
+    was_running = running;
+}
+void launcher_frame_hidden(bool& quit) { follow_game(quit); }
+
+void launcher_frame() {
+    bool unused = false;
+    follow_game(unused);
+
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("##launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    // sidebar
+    float sw = 250 * g_scale;
+    ImGui::BeginChild("nav", ImVec2(sw, 0), true);
+    int iw, ih;
+    if (SDL_Texture* t = icon_texture(&iw, &ih)) {
+        float s = 96 * g_scale;
+        ImGui::SetCursorPosX((sw - s) * 0.5f);
+        ImGui::Image((ImTextureID)(intptr_t)t, ImVec2(s, s));
+    }
+    ImGui::PushFont(F_h2);
+    float tw = ImGui::CalcTextSize("Inksplash2").x;
+    ImGui::SetCursorPosX((sw - tw) * 0.5f);
+    ImGui::TextUnformatted("Inksplash2");
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, 12 * g_scale));
+    nav_button("tab.home", T_HOME);
+    nav_button("tab.account", T_ACCOUNT);
+    nav_button("tab.settings", T_SETTINGS);
+    nav_button("tab.tools", T_TOOLS);
+    // the language, at the bottom of the sidebar
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - ImGui::GetFrameHeight() - ImGui::GetStyle().WindowPadding.y));
+    lang_button(true);
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("main", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    if (g_job.running || g_job.done) {
+        job_overlay();
+    } else {
+        switch (g_tab) {
+        case T_HOME: page_home(); break;
+        case T_ACCOUNT: page_account(); break;
+        case T_SETTINGS: page_settings(); break;
+        case T_TOOLS: page_tools(); break;
+        }
+    }
+    ImGui::EndChild();
+    draw_confirm();
+    ImGui::End();
+    C.save();
+}

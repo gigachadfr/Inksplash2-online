@@ -26,7 +26,7 @@
 <div class="pills fest-state">
   {{if .Active}}<span class="tag lime">Servi aux joueurs en ce moment</span>{{end}}
   {{if .S.Enabled}}<span class="tag">Publié</span>{{else}}<span class="tag ghost">Brouillon (pas servi)</span>{{end}}
-  {{if .Built}}<span class="tag">Généré le {{fr .Built.At}}</span>{{if .Stale}}<span class="tag orange">Modifié depuis : à regénérer</span>{{end}}{{else}}<span class="tag orange">Pas encore généré</span>{{end}}
+  {{if .Built}}<span class="tag">Généré le {{when .Built.At}}</span>{{if .Stale}}<span class="tag orange">Modifié depuis : à regénérer</span>{{end}}{{else}}<span class="tag orange">Pas encore généré</span>{{end}}
 </div>
 {{if .Problems}}
 <div class="card problems" role="alert">

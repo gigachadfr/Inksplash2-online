@@ -19,7 +19,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; min-height: 100vh; color: var(--ink);
-  font: 16px/1.5 "Rubik", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 16px/1.5 "Rubik", system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
   background:
     radial-gradient(circle at 12% -10%, rgba(198, 244, 50, .14), transparent 40%),
     radial-gradient(circle at 95% 10%, rgba(255, 79, 163, .14), transparent 38%),
@@ -60,6 +60,28 @@ img { max-width: 100%; }
 .me { display: flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 700; padding: .2rem .7rem .2rem .2rem; border-radius: 999px; background: rgba(255,255,255,.06); }
 .me img, .me .av { width: 32px; height: 32px; border-radius: 50%; font-size: .75rem; }
 .me[aria-current] { outline: 2px solid var(--lime); }
+
+/* language menu (top right): the current language's flag, the others in a list */
+.lang { position: relative; }
+.lang summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; padding: .4rem; border-radius: 10px;
+  background: rgba(255,255,255,.06);
+}
+.lang summary::-webkit-details-marker { display: none; }
+.lang summary:hover, .lang[open] summary { background: rgba(255,255,255,.12); }
+.flag { display: block; width: 24px; height: 16px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.18); flex: none; }
+.lang ul {
+  position: absolute; right: 0; top: calc(100% + .4rem); z-index: 20; margin: 0; padding: .35rem; list-style: none;
+  background: var(--card2); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.45);
+  max-height: min(70vh, 30rem); overflow-y: auto; min-width: 13.5rem;
+}
+.lang li a {
+  display: flex; align-items: center; gap: .65rem; padding: .45rem .6rem; border-radius: 8px; color: var(--ink);
+  font-weight: 500; white-space: nowrap;
+}
+.lang li a:hover { background: rgba(255,255,255,.07); text-decoration: none; }
+.lang li a[aria-current] { background: rgba(255,255,255,.1); font-weight: 700; }
+.lang li a[aria-current]::after { content: "✓"; margin-left: auto; color: var(--lime); }
 
 /* ---- layout */
 main { width: min(1100px, 100%); margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 3rem; }
@@ -354,6 +376,18 @@ input[type="file"] { width: 100%; }
 .battle.lose { border-left-color: var(--pink); }
 .battle.win .res { color: var(--lime); }
 .battle.lose .res { color: var(--pink); }
+.mode-title { font-size: 1rem; margin: 1rem 0 .5rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.mode-title:first-of-type { margin-top: .2rem; }
+.more-list { margin-top: .6rem; }
+.more-list > summary {
+  list-style: none; cursor: pointer; display: inline-block; padding: .35rem .9rem; border-radius: 999px; font-weight: 700; font-size: .9rem;
+  background: rgba(255,255,255,.07); color: var(--ink);
+}
+.more-list > summary::-webkit-details-marker { display: none; }
+.more-list > summary:hover { background: rgba(255,255,255,.12); }
+.more-list > summary .sl, .more-list[open] > summary .sm { display: none; }
+.more-list[open] > summary .sl { display: inline; }
+.more-list[open] > summary { margin-bottom: .6rem; }
 .teams summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: .3rem; }
 .teams table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .teams caption { text-align: left; font-weight: 700; padding: .4rem 0 .2rem; }

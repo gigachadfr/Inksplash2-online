@@ -116,13 +116,25 @@ func writeJSON(rw http.ResponseWriter, code int, v any) {
 	json.NewEncoder(rw).Encode(v)
 }
 
-func page(rw http.ResponseWriter, title, body string) {
+// page: a small page of the sign-in flows (opened by inksplash2-login in the browser); body is HTML
+func page(rw http.ResponseWriter, lang, title, body string) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(rw, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>%s</title>
+	fmt.Fprintf(rw, `<!doctype html><html lang="%s"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>%s</title>
 <style>body{font-family:system-ui,sans-serif;background:#1b1b2f;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
 main{max-width:28rem;padding:2rem;background:#26264a;border-radius:1rem;text-align:center}h1{color:#c6f432;margin-top:0}
 a.btn{display:inline-block;margin-top:1rem;padding:.8rem 1.4rem;border-radius:.6rem;background:#5865f2;color:#fff;text-decoration:none;font-weight:600}</style>
-<main><h1>%s</h1>%s</main>`, html.EscapeString(title), html.EscapeString(title), body)
+<main><h1>%s</h1>%s</main>`, lang, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// pageMsg: page() with a title and a sentence of the catalog (i18n.txt; its %s, arg, in bold)
+func pageMsg(rw http.ResponseWriter, r *http.Request, titleKey, textKey string, arg ...string) {
+	L := langOf(r)
+	body := html.EscapeString(tr(L, textKey))
+	if len(arg) > 0 {
+		a, b := trSplit(L, textKey)
+		body = html.EscapeString(a) + "<b>" + html.EscapeString(arg[0]) + "</b>" + html.EscapeString(b)
+	}
+	page(rw, L, tr(L, titleKey), "<p>"+body+"</p>")
 }
 
 // ---- device flow
@@ -167,20 +179,21 @@ func (w *Web) loginPage(rw http.ResponseWriter, r *http.Request) {
 	d := w.devices[code]
 	w.mu.Unlock()
 	if d == nil {
-		page(rw, "Lien expiré", "<p>Ce lien de connexion n'est plus valable. Relance la connexion depuis le lanceur.</p>")
+		pageMsg(rw, r, "page.expired", "page.expired_text")
 		return
 	}
 	if w.devLogin {
-		page(rw, "Inksplash2 (test local)", `<form action="/auth/dev"><input type="hidden" name="device" value="`+html.EscapeString(code)+
+		page(rw, langOf(r), "Inksplash2 (test local)", `<form action="/auth/dev"><input type="hidden" name="device" value="`+html.EscapeString(code)+
 			`"><p>Nom de joueur (test) :</p><input name="name" maxlength="10" required> <button>OK</button></form>`)
 		return
 	}
 	if w.clientID == "" {
-		page(rw, "Connexion indisponible", "<p>La connexion Discord n'est pas configurée sur ce serveur.</p>")
+		pageMsg(rw, r, "page.unavailable", "page.unavailable_text")
 		return
 	}
-	page(rw, "Inksplash2", `<p>Connecte ton compte Discord pour jouer en ligne. Ton pseudo Discord sera ton nom en jeu.</p>
-<a class="btn" href="/auth/discord/start?device=`+url.QueryEscape(code)+`">Se connecter avec Discord</a>`)
+	L := langOf(r)
+	page(rw, L, "Inksplash2", "<p>"+html.EscapeString(tr(L, "page.connect"))+`</p>
+<a class="btn" href="/auth/discord/start?device=`+url.QueryEscape(code)+`">`+html.EscapeString(tr(L, "login.discord"))+`</a>`)
 }
 
 // state = device code + MAC (the callback only binds a device the server handed out)
@@ -205,29 +218,29 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	}
 	code, _, _ := strings.Cut(st, ".")
 	if !hmac.Equal([]byte(st), []byte(w.state(code))) {
-		page(rw, "Erreur", "<p>Requête invalide.</p>")
+		pageMsg(rw, r, "page.error", "page.bad_request")
 		return
 	}
 	w.mu.Lock()
 	d := w.devices[code]
 	w.mu.Unlock()
 	if d == nil {
-		page(rw, "Lien expiré", "<p>Relance la connexion depuis le lanceur.</p>")
+		pageMsg(rw, r, "page.expired", "page.relaunch")
 		return
 	}
 	if e := r.URL.Query().Get("error"); e != "" {
-		page(rw, "Connexion annulée", "<p>Tu peux relancer la connexion depuis le lanceur.</p>")
+		pageMsg(rw, r, "page.cancelled", "page.cancelled_text")
 		return
 	}
 	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
 	if err != nil {
 		log.Printf("[web] discord login failed: %v", err)
-		page(rw, "Erreur", "<p>La connexion avec Discord a échoué. Réessaie dans un instant.</p>")
+		pageMsg(rw, r, "page.error", "page.discord_failed")
 		return
 	}
 	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
 	if err != nil {
-		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		pageMsg(rw, r, "page.error", "err.server")
 		return
 	}
 	w.mu.Lock()
@@ -238,7 +251,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	delete(avatars.m, acc.NSAID) // (the picture may have changed)
 	avatars.mu.Unlock()
 	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
-	page(rw, "C'est bon !", "<p>Connecté en tant que <b>"+html.EscapeString(acc.Name)+"</b>. Tu peux fermer cette page et revenir au jeu.</p>")
+	pageMsg(rw, r, "page.ok", "page.ok_text", acc.Name)
 }
 
 func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
@@ -251,19 +264,19 @@ func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
 	d := w.devices[code]
 	w.mu.Unlock()
 	if d == nil {
-		page(rw, "Lien expiré", "<p>Relance la connexion depuis le lanceur.</p>")
+		pageMsg(rw, r, "page.expired", "page.relaunch")
 		return
 	}
 	acc, err := w.store.Ensure("local:"+strings.ToLower(name), name, "")
 	if err != nil {
-		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		pageMsg(rw, r, "page.error", "err.server")
 		return
 	}
 	w.mu.Lock()
 	d.credential = w.store.IssueCredential(acc, credentialTTL)
 	d.name = acc.Name
 	w.mu.Unlock()
-	page(rw, "C'est bon !", "<p>Connecté en tant que <b>"+html.EscapeString(acc.Name)+"</b> (test local).</p>")
+	pageMsg(rw, r, "page.ok", "page.ok_local", acc.Name)
 }
 
 // Switch nicknames: at most 10 characters

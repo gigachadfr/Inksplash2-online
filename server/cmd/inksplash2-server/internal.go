@@ -199,6 +199,17 @@ func (w *Web) status() serverStatus {
 	return st
 }
 
+// friendErrText: a friendAction error in a website language
+func friendErrText(lang string, err error) string {
+	keys := map[error]string{errFriendUnknown: "ferr.unknown", errFriendSelf: "ferr.self", errFriendAlready: "ferr.already",
+		errFriendPending: "ferr.pending", errFriendTooMany: "ferr.too_many", errFriendFull: "ferr.full",
+		errFriendNoReq: "ferr.no_request", errFriendNotFound: "ferr.not_friend"}
+	if k, ok := keys[err]; ok {
+		return tr(lang, k)
+	}
+	return err.Error()
+}
+
 func (w *Web) onlinePlayers() []PlayerView {
 	out := []PlayerView{}
 	for _, a := range w.store.All() {
@@ -210,10 +221,11 @@ func (w *Web) onlinePlayers() []PlayerView {
 	return out
 }
 
-// friendAction: the operations the bot and the website share. Errors are French text for the player.
+// friendAction: the operations the bot and the website share. Errors are French text for the player (the bot; the
+// website: friendErrText).
 func (w *Web) friendAction(op string, me *Account, other *Account) (string, error) {
 	if other == nil {
-		return "", errors.New("joueur introuvable (il doit s'être connecté une fois au serveur)")
+		return "", errFriendUnknown
 	}
 	switch op {
 	case "request":

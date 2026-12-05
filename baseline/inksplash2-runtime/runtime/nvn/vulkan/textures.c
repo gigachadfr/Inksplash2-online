@@ -277,7 +277,7 @@ void vk_level_change_check(void) {
     static char last[64];
     const char *lv = game_level_name();
     if (strncmp(lv, last, sizeof last - 1) != 0) {
-        strlcpy(last, lv, sizeof last);
+        snprintf(last, sizeof last, "%s", lv);   // (not strlcpy: glibc has it only since 2.38, the Linux kit targets 2.35)
         if (!strncmp(lv, "TelephoneBox", 12) || getenv("LARECOMP_CLEAR_ALL_LEVELS")) g_level_gen++;
     }
 }

@@ -4,28 +4,28 @@
     {{if .P.AvatarURL}}<img class="pf-av" src="{{.P.AvatarURL}}" alt="" width="96" height="96">{{else}}<span class="av big" style="--h:{{hue .P.PID}}">{{initials .P.Name}}</span>{{end}}
     <div>
       <h1 class="tilt">{{.P.Name}}</h1>
-      <p><span class="st {{.P.Status}}">{{.P.Activity}}</span>{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}} <span class="muted">· vu <time data-ago datetime="{{iso .P.LastSeen}}">{{fr .P.LastSeen}}</time></span>{{end}}</p>
+      <p><span class="st {{.P.Status}}">{{status .P.Status}}</span>{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}} <span class="muted">· {{tpre "friends.seen"}}<time data-ago datetime="{{iso .P.LastSeen}}">{{when .P.LastSeen}}</time>{{tsuf "friends.seen"}}</span>{{end}}</p>
     </div>
   </div>
   <dl class="facts">
-    <div><dt>Amis</dt><dd>{{.Friends}}</dd></div>
-    <div><dt>Inscrit le</dt><dd>{{day .P.Created}}</dd></div>
-    {{if .IsMe}}<div><dt>Code ami</dt><dd><code>{{.P.FriendCode}}</code></dd></div>{{end}}
-    <div><dt>Posts</dt><dd>{{len .Posts}}</dd></div>
+    <div><dt>{{t "nav.friends"}}</dt><dd>{{.Friends}}</dd></div>
+    <div><dt>{{t "profile.joined"}}</dt><dd>{{day .P.Created}}</dd></div>
+    {{if .IsMe}}<div><dt>{{t "friends.code_label"}}</dt><dd><code>{{.P.FriendCode}}</code></dd></div>{{end}}
+    <div><dt>{{t "profile.posts"}}</dt><dd>{{len .Posts}}</dd></div>
   </dl>
   {{if not .IsMe}}
-    {{if .IsFriend}}<p class="muted">🤝 Vous êtes amis.</p>
-    {{else if .Pending}}<p class="muted">Demande d'ami en attente. <a href="/amis">Voir</a></p>
+    {{if .IsFriend}}<p class="muted">{{t "profile.are_friends"}}</p>
+    {{else if .Pending}}<p class="muted">{{t "profile.pending"}} <a href="/amis">{{t "profile.see"}}</a></p>
     {{else}}
-    <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">Demander en ami</button></form>
+    <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">{{t "profile.request"}}</button></form>
     {{end}}
   {{end}}
 </section>
 
 {{if .Gear}}
 <section class="card">
-  <h2 class="sticker purple">Équipement</h2>
-  <p class="muted small">Au dernier match en ligne{{with index .VS 0}} (<time datetime="{{iso .Start}}">{{fr .Start}}</time>), arme : <b>{{.Me.Weapon}}</b>{{end}}.</p>
+  <h2 class="sticker purple">{{t "profile.gear"}}</h2>
+  <p class="muted small">{{t "profile.gear_last"}}{{with index .VS 0}} (<time datetime="{{iso .Start}}">{{when .Start}}</time>), {{t "profile.weapon"}} : <b>{{.Me.Weapon}}</b>{{end}}</p>
   <div class="gear">{{range .Gear}}
     <div class="gear-item">
       <span class="gear-slot">{{.Slot}}</span>
@@ -38,60 +38,71 @@
 {{end}}
 
 <section class="card">
-  <h2 class="sticker">Matchs récents</h2>
-  {{if .VS}}
-  <ul class="battles">{{range .VS}}
-    <li class="battle {{if .Win}}win{{else}}lose{{end}}">
-      <div class="coop-top">
-        <span><b class="res">{{if .Win}}Victoire{{else}}Défaite{{end}}</b> · {{.Mode}} · <b>{{.Stage}}</b></span>
-        <span class="muted"><time datetime="{{iso .Start}}">{{fr .Start}}</time></span>
-      </div>
-      <div class="coop-stats">
-        <span>{{.MyScore}} <span class="muted">contre</span> {{.TheirScore}}</span>
-        <span>{{.Me.Weapon}}</span>
-        <span title="Éliminations (dont assistances)">🎯 {{.Me.Kills}}{{if .Me.Assists}} ({{.Me.Assists}}){{end}}</span>
-        <span title="Morts">💀 {{.Me.Deaths}}</span>
-        <span title="Armes spéciales">✨ {{.Me.Special}}</span>
-        <span title="Points d'encrage">🖌️ {{.Me.Inked}}</span>
-      </div>
-      <details class="teams"><summary>Équipes</summary>
-        <div class="two">
-          <table><caption>Son équipe</caption>{{range .Team}}<tr{{if .Me}} class="me"{{end}}><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
-          <table><caption>Adversaires</caption>{{range .Opponents}}<tr><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
-        </div>
-      </details>
-    </li>{{end}}
-  </ul>
-  {{else}}<p class="muted">Aucun match enregistré pour l'instant (les matchs en ligne sont gardés depuis le 4 décembre).</p>{{end}}
+  <h2 class="sticker">{{t "profile.recent"}}</h2>
+  {{range .VSGroups}}
+  <h3 class="mode-title">{{t .Kind}}</h3>
+  <ul class="battles">{{range .Shown}}{{template "battle" .}}{{end}}</ul>
+  {{if .More}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .More)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
+    <ul class="battles">{{range .More}}{{template "battle" .}}{{end}}</ul>
+  </details>{{end}}
+  {{else}}<p class="muted">{{t "vs.none"}}</p>{{end}}
 </section>
 
 <section class="card salmon">
-  <h2 class="sticker orange">Salmon Run récents</h2>
+  <h2 class="sticker orange">{{t "coop.recent"}}</h2>
   {{if .Coop}}
-  <ul class="coop">{{range .Coop}}
-    <li>
-      <div class="coop-top">
-        <b>{{.Stage}}</b>
-        <span class="muted"><time datetime="{{iso .PlayedAt}}">{{fr .PlayedAt}}</time></span>
-      </div>
-      <div class="coop-stats">
-        <span class="egg gold" title="Œufs d'or">{{.GoldenEggs}}</span>
-        <span class="egg" title="Œufs">{{.PowerEggs}}</span>
-        <span title="Boss éliminés">🎯 {{.BossKills}} boss</span>
-        <span>{{.Grade}} {{.GradePoints}} <em class="{{if lt .GradeChange 0}}down{{else if gt .GradeChange 0}}up{{end}}">({{if gt .GradeChange 0}}+{{end}}{{.GradeChange}})</em></span>
-        <span class="muted">{{.Score}} pts · {{.PayGrade}} %</span>
-      </div>
-      <p class="muted small">{{range $i, $w := .Weapons}}{{if $i}} · {{end}}{{$w}}{{end}}{{if .Special}} · spécial : {{.Special}}{{end}}{{if .Team}} · avec {{range $i, $t := .Team}}{{if $i}}, {{end}}{{$t}}{{end}}{{end}}</p>
-      {{if .Kills}}<p class="kills">{{range .Kills}}<span>{{.Name}} ×{{.Count}}</span>{{end}}</p>{{end}}
-    </li>{{end}}
-  </ul>
-  {{else}}<p class="muted">Aucune session enregistrée pour l'instant (les sessions sont gardées depuis le 4 décembre).</p>{{end}}
+  <ul class="coop">{{range .Coop}}{{template "shift" .}}{{end}}</ul>
+  {{if .CoopMore}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .CoopMore)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
+    <ul class="coop">{{range .CoopMore}}{{template "shift" .}}{{end}}</ul>
+  </details>{{end}}
+  {{else}}<p class="muted">{{t "coop.none"}}</p>{{end}}
 </section>
 
 {{if .Posts}}
 <section class="card">
-  <h2 class="sticker pink">Posts</h2>
+  <h2 class="sticker pink">{{t "profile.posts"}}</h2>
   <div class="posts">{{range .Posts}}{{template "post" .}}{{end}}</div>
 </section>
 {{end}}
 {{end}}{{end}}
+
+{{define "battle"}}
+<li class="battle {{if .Win}}win{{else}}lose{{end}}">
+      <div class="coop-top">
+        <span><b class="res">{{if .Win}}{{t "vs.win"}}{{else}}{{t "vs.lose"}}{{end}}</b>{{with .Rule}} · {{.}}{{end}} · <b>{{.Stage}}</b></span>
+        <span class="muted"><time datetime="{{iso .Start}}">{{when .Start}}</time></span>
+      </div>
+      <div class="coop-stats">
+        <span>{{.MyScore}} <span class="muted">{{t "fest.versus"}}</span> {{.TheirScore}}</span>
+        <span>{{.Me.Weapon}}</span>
+        <span title="{{t "vs.kills"}}">🎯 {{.Me.Kills}}{{if .Me.Assists}} ({{.Me.Assists}}){{end}}</span>
+        <span title="{{t "vs.deaths"}}">💀 {{.Me.Deaths}}</span>
+        <span title="{{t "vs.specials"}}">✨ {{.Me.Special}}</span>
+        <span title="{{t "vs.inked"}}">🖌️ {{.Me.Inked}}</span>
+      </div>
+      <details class="teams"><summary>{{t "vs.teams"}}</summary>
+        <div class="two">
+          <table><caption>{{t "vs.my_team"}}</caption>{{range .Team}}<tr{{if .Me}} class="me"{{end}}><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
+          <table><caption>{{t "vs.opponents"}}</caption>{{range .Opponents}}<tr><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
+        </div>
+      </details>
+</li>
+{{end}}
+
+{{define "shift"}}
+    <li>
+      <div class="coop-top">
+        <b>{{.Stage}}</b>
+        <span class="muted"><time datetime="{{iso .PlayedAt}}">{{when .PlayedAt}}</time></span>
+      </div>
+      <div class="coop-stats">
+        <span class="egg gold" title="{{t "coop.golden"}}">{{.GoldenEggs}}</span>
+        <span class="egg" title="{{t "coop.eggs"}}">{{.PowerEggs}}</span>
+        <span title="{{t "coop.bosses_title"}}">🎯 {{t "coop.bosses" .BossKills}}</span>
+        <span>{{.Grade}} {{.GradePoints}} <em class="{{if lt .GradeChange 0}}down{{else if gt .GradeChange 0}}up{{end}}">({{if gt .GradeChange 0}}+{{end}}{{.GradeChange}})</em></span>
+        <span class="muted">{{.Score}} pts · {{.PayGrade}} %</span>
+      </div>
+      <p class="muted small">{{range $i, $w := .Weapons}}{{if $i}} · {{end}}{{$w}}{{end}}{{if .Special}} · {{t "coop.special" .Special}}{{end}}{{if .Team}} · {{tpre "coop.with"}}{{range $i, $t := .Team}}{{if $i}}, {{end}}{{$t}}{{end}}{{tsuf "coop.with"}}{{end}}</p>
+      {{if .Kills}}<p class="kills">{{range .Kills}}<span>{{.Name}} ×{{.Count}}</span>{{end}}</p>{{end}}
+    </li>
+{{end}}

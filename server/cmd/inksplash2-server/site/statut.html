@@ -1,31 +1,31 @@
 {{define "content"}}{{with .Data}}
-<h1 class="tilt">Statut</h1>
+<h1 class="tilt">{{t "nav.status"}}</h1>
 <section class="card">
-  <h2 class="sticker">Services</h2>
+  <h2 class="sticker">{{t "st.services"}}</h2>
   <ul class="svc">
-    <li><i class="ok"></i><b>Serveur de jeu</b><span>en ligne depuis {{.ServerUp}} · version <code>{{.Status.Version}}</code></span></li>
-    <li><i class="ok"></i><b>Site et connexion du jeu</b><span>tu es dessus 🙂</span></li>
-    <li><i class="{{if .Status.DiscordLogin}}ok{{else}}down{{end}}"></i><b>Connexion Discord</b><span>{{if .Status.DiscordLogin}}disponible{{else}}non configurée{{end}}</span></li>
-    <li><i class="{{if .BCATOK}}ok{{else}}warn{{end}}"></i><b>Rotations (BCAT)</b><span>{{.Status.BCATFiles}}/3 fichiers</span></li>
+    <li><i class="ok"></i><b>{{t "st.game_server"}}</b><span>{{t "st.up_since" .ServerUp}} · version <code>{{.Status.Version}}</code></span></li>
+    <li><i class="ok"></i><b>{{t "st.site"}}</b><span>{{t "st.site_you"}}</span></li>
+    <li><i class="{{if .Status.DiscordLogin}}ok{{else}}down{{end}}"></i><b>{{t "st.discord"}}</b><span>{{if .Status.DiscordLogin}}{{t "st.available"}}{{else}}{{t "st.not_configured"}}{{end}}</span></li>
+    <li><i class="{{if .BCATOK}}ok{{else}}warn{{end}}"></i><b>{{t "st.bcat"}}</b><span>{{t "st.files" .Status.BCATFiles}}</span></li>
   </ul>
 </section>
 <div class="grid2">
   <section class="card">
-    <h2 class="sticker pink">Joueurs</h2>
+    <h2 class="sticker pink">{{t "st.players"}}</h2>
     <dl class="facts">
-      <div><dt>En ligne</dt><dd>{{.Status.Online}}</dd></div>
-      <div><dt>En partie</dt><dd>{{.Status.Playing}}</dd></div>
-      <div><dt>Salles ouvertes</dt><dd>{{.Status.Sessions}}</dd></div>
-      <div><dt>Comptes</dt><dd>{{.Status.Accounts}}</dd></div>
-      <div><dt>Posts</dt><dd>{{.Status.Posts}}</dd></div>
+      <div><dt>{{t "status.online"}}</dt><dd>{{.Status.Online}}</dd></div>
+      <div><dt>{{t "status.playing"}}</dt><dd>{{.Status.Playing}}</dd></div>
+      <div><dt>{{t "st.rooms"}}</dt><dd>{{.Status.Sessions}}</dd></div>
+      <div><dt>{{t "st.accounts"}}</dt><dd>{{.Status.Accounts}}</dd></div>
+      <div><dt>{{t "profile.posts"}}</dt><dd>{{.Status.Posts}}</dd></div>
     </dl>
   </section>
   <section class="card">
-    <h2 class="sticker purple">Machine</h2>
+    <h2 class="sticker purple">{{t "st.machine"}}</h2>
     <div class="meter"><span>CPU</span><b style="--p:{{printf "%.0f" .CPU}}"></b><em>{{printf "%.0f" .CPU}} %</em></div>
-    {{if gt .MemTotal 0.0}}<div class="meter"><span>RAM</span><b style="--p:{{printf "%.0f" .MemPct}}"></b><em>{{printf "%.1f" .MemUsed}} / {{printf "%.1f" .MemTotal}} Go</em></div>{{end}}
-    <p class="muted">Charge {{.Load}} · allumée depuis {{.SysUptime}}</p>
+    {{if gt .MemTotal 0.0}}<div class="meter"><span>RAM</span><b style="--p:{{printf "%.0f" .MemPct}}"></b><em>{{printf "%.1f" .MemUsed}} / {{printf "%.1f" .MemTotal}} {{t "st.gb"}}</em></div>{{end}}
+    <p class="muted">{{t "st.load" .Load .SysUptime}}</p>
   </section>
 </div>
-<p class="muted">Vérifié <time data-ago datetime="{{iso .CheckedNow}}">{{fr .CheckedNow}}</time>. Le statut est aussi sur le Discord.</p>
+<p class="muted">{{tpre "st.checked"}}<time data-ago datetime="{{iso .CheckedNow}}">{{when .CheckedNow}}</time>{{tsuf "st.checked"}}</p>
 {{end}}{{end}}

@@ -22,7 +22,7 @@ Not affiliated with or endorsed by Nintendo.
 - The first start compiles shaders. `tools/linux/warmup.sh` runs a shader warm-up (about 4.5 min on a fresh install on the Deck). Press A on its screen to start playing at once; the rest keeps compiling in the background.
 - Only version 1.0.0 is supported (main build ID `082CE09B06E33A12`). Other versions will not work.
 - **Build time is the big open issue.** The generated C++ is large. Measured on the author's PC with clang -O2: about 17 min wall time (about 2.1 h of CPU time over all cores). A build on the Deck itself has not been measured yet; expect 1-1.5 h. A much faster code generator is in progress and not part of this repository yet.
-- The launcher (`launcher/`) does the setup steps (dump and keys pickers, version check, romfs extraction, settings). Building the game from inside the launcher is not wired up yet; until it is, run `build_from_xci.sh`.
+- The launcher (`launcher/`) is the installer and launcher of Inksplash2 (one program, Windows and Linux): an install wizard when started on its own (it runs the repository's `tools/install/setup.py`), the launcher (Discord sign-in, settings, updates, Play) once installed. Built by the repository's `tools/release/build_launcher.sh`.
 
 ## Requirements
 
@@ -51,7 +51,9 @@ Add `run.sh` to Steam as a non-Steam game for Gaming Mode. Saves and caches go t
 
 ## Launcher
 
-`tools/linux/launcher_deps.sh` fetches Dear ImGui 1.91.8, stb_image and the Inter font from their official sources; `tools/linux/launcher_build.sh` builds `launcher/launcher.cpp` against the SDL3 from the game build. Both default to `/root/inksplash2-linux/deps` for the third-party folder: pass it as the argument of `launcher_deps.sh` and as `DEPS=...` (plus `OBJ=...` for the object folder) to `launcher_build.sh`, whose argument is the output folder.
+The launcher uses Dear ImGui 1.91.8, stb_image / stb_image_write, the Inter 4.1 font and Noto Sans JP (official sources, sha256 pinned in the repository's `tools/release/build_launcher.sh`; Noto Sans JP is cut down at build time to the characters of the Japanese texts); `tools/gen_embed.py` embeds the fonts, the icon, the texts and the installer's manifest into it.
+
+Its texts are in `launcher/i18n.txt`, in the game's languages (Japanese, English US / UK, French France / Canada, German, Italian, Spanish Spain / Latin America, Dutch, Russian): one line per text, `key | fr | en | de | it | es | nl | ru | ja`, the regional languages using their base column. The language is the system's by default; the flag button (top right of the wizard, bottom of the launcher's sidebar) changes it (`ui_lang` in `launcher.ini`). The game's language follows it unless it is set in the settings.
 
 ## Layout
 
@@ -62,8 +64,8 @@ Add `run.sh` to Steam as a non-Steam game for Gaming Mode. Saves and caches go t
 | `tools/build_from_xci.sh` | the whole build from a dump |
 | `runtime/` | runtime: CPU state, memory, Switch service HLE, audio, input, OSD |
 | `runtime/nvn/` | NVN graphics layer on Vulkan, Maxwell shader translator |
-| `launcher/` | setup launcher (Dear ImGui + SDL3) |
-| `tools/linux/` | run, warm-up, dependency and launcher build scripts |
+| `launcher/` | installer and launcher (Dear ImGui + SDL3) |
+| `tools/linux/` | run, warm-up and dependency build scripts |
 | `third_party/` | Opus headers, SMAA |
 
 ## Credits and licenses

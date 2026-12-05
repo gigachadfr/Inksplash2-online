@@ -136,7 +136,9 @@ type vsPlayerView struct {
 
 type vsView struct {
 	Start               time.Time
+	Kind                string // (the battle kind: a catalog key, mode.regular...)
 	Mode, Stage         string
+	Rule                string // (the rule's name: Turf War, Splat Zones...)
 	StageID             int64
 	Win                 bool
 	MyScore, TheirScore string
@@ -145,9 +147,9 @@ type vsView struct {
 	Gear                []gearView
 }
 
-func (w *Web) gearViews(p vsPlayer, n nameTable) []gearView {
+func (w *Web) gearViews(p vsPlayer, n nameTable, lang string) []gearView {
 	var out []gearView
-	for i, slot := range []string{"Tête", "Vêtement", "Chaussures"} {
+	for i, slot := range []string{tr(lang, "gear.head"), tr(lang, "gear.clothes"), tr(lang, "gear.shoes")} {
 		g := p.Gear[i]
 		table := []map[string]string{n.Head, n.Clothes, n.Shoes}[i]
 		gv := gearView{Slot: slot, Name: nameOr(table, g.ID, fmt.Sprint("Équipement ", g.ID))}
@@ -172,18 +174,18 @@ func vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
 		Kills: p.Kills, Assists: p.Assists, Deaths: p.Deaths, Special: p.Special, Inked: p.Inked}
 }
 
-// resultMethods: the battle uploads (datastore.go) by method number
-var resultMethods = map[int]string{51: "Match classique", 52: "Match pro", 53: "Match de ligue", 54: "Festival", 59: "Festival",
-	60: "Match X", 61: "Match classique", 62: "Match pro", 63: "Match de ligue", 64: "Festival", 65: "Match X", 68: "Festival"}
+// resultMethods: the battle uploads (datastore.go) by method number (the battle kind: a catalog key, i18n.txt)
+var resultMethods = map[int]string{51: "mode.regular", 52: "mode.ranked", 53: "mode.league", 54: "mode.fest", 59: "mode.fest",
+	60: "mode.x", 61: "mode.regular", 62: "mode.ranked", 63: "mode.league", 64: "mode.fest", 65: "mode.x", 68: "mode.fest"}
 
 // vsResults: a player's newest n battles, decoded from the kept uploads (those that do not decode are skipped).
-func (w *Web) vsResults(pid uint64, n int) []vsView {
+func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 	if w.app == nil || w.app.resultsDir == "" {
 		return nil
 	}
 	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*.bin"))
 	sort.Sort(sort.Reverse(sort.StringSlice(files)))
-	names := w.sched.Names()
+	names := w.sched.NamesFor(lang)
 	var out []vsView
 	for _, f := range files {
 		if len(out) >= n {
@@ -208,14 +210,19 @@ func (w *Web) vsResults(pid uint64, n int) []vsView {
 			continue
 		}
 		rule := map[uint8]string{0: "cPnt", 1: "cVar", 2: "cVlf", 3: "cVgl", 4: "cVcl"}[v.Rule]
-		view := vsView{Start: v.Start, Mode: kind, Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
-			Win: v.Win, Me: vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names)}
+		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
+			Win: v.Win, Me: vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
 		if r := nameOr(names.Rules, rule, ""); r != "" {
 			view.Mode += " · " + r
+			view.Rule = r
 		}
 		score := func(s uint32) string {
 			if v.Rule == 0 {
-				return strings.Replace(fmt.Sprintf("%.1f %%", float64(s)/10), ".", ",", 1)
+				pct := fmt.Sprintf("%.1f %%", float64(s)/10)
+				if b := langInfo(lang).base; b != "en" && b != "ja" {
+					pct = strings.Replace(pct, ".", ",", 1)
+				}
+				return pct
 			}
 			return fmt.Sprint(s)
 		}

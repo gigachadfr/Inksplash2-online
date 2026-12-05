@@ -13,6 +13,13 @@ The game is **recompiled on your PC from YOUR copy** of Splatoon 2: no game file
 
 ## Install
 
+**Recommended:** download `Inksplash2-Setup.exe` from the
+[latest release](https://github.com/gigachadfr/Inksplash2-online/releases/latest) and start it: it asks for the install
+folder and your files, does the whole install, then installs the launcher (Discord sign-in, settings, updates, Play)
+with a desktop / Start menu shortcut. The rest of this page is about the older install below, which keeps working.
+
+**Older install (ZIP + setup.bat):**
+
 1. Download this repository (green **Code → Download ZIP** button) and unzip it in a folder with **no spaces or
    accents** in its path, for example `C:\Inksplash2`.
 2. Put `prod.keys` and your `.nsp` files in the `windows\game` folder (create it if it does not exist).
@@ -53,8 +60,6 @@ default (`set INKSPLASH_KBM=1` before `Play.bat` to bring it back).
 **amiibo:** when the game asks you to touch an amiibo, a file picker opens: choose an amiibo dump (`.bin`) or a
 Flipper Zero `.nfc` file. The game's amiibo data is kept in `%APPDATA%\Inksplash2\userdata\amiibo`; your file is never
 changed.
-
-**Salmon Run below level 4 (tests):** in a command prompt, `set INKSPLASH_TEST_LEVEL=4` then run `Play.bat`.
 
 **Reporting a problem:** after a crash, `Play.bat` asks whether to send the crash report to the server: answer `O`
 (yes) and that's it. Otherwise, send `%APPDATA%\Inksplash2\splat2.short.log` (a short summary of the game's log,

@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
+	"html"
 	"html/template"
 	"image"
 	"image/color"
@@ -41,7 +42,8 @@ var siteFS embed.FS
 
 const sessionTTL = 30 * 24 * time.Hour
 
-var siteTemplates = map[string]*template.Template{}
+// siteTemplates[lang][page]: each page parsed once per language (i18n.go: the functions t, when, day, flag...)
+var siteTemplates = map[string]map[string]*template.Template{}
 
 // stageImages: the operator's own screenshots of the stages, <data>/stage-images/<stage id>.jpg (or .png, .webp),
 // never in git; a stage without one keeps its coloured tile.
@@ -90,13 +92,6 @@ func (w *Web) stageImage(rw http.ResponseWriter, r *http.Request) {
 
 var siteFuncs = template.FuncMap{
 	"iso": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-	"fr": func(t time.Time) string {
-		if loc, err := time.LoadLocation("Europe/Paris"); err == nil {
-			t = t.In(loc)
-		}
-		return t.Format("02/01 15:04")
-	},
-	"day": func(t time.Time) string { return t.Format("02/01/2006") },
 	"hue": func(v any) int {
 		h := fnv.New32a()
 		fmt.Fprint(h, v)
@@ -128,7 +123,6 @@ var siteFuncs = template.FuncMap{
 		return m
 	},
 	"blankLine": func() festLine { return festLine{Speaker: "Left", Emotion: "Talk"} },
-	"statusFR":  func(s string) string { return map[string]string{"playing": "En partie", "online": "En ligne"}[s] },
 }
 
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
@@ -157,12 +151,20 @@ func init() {
 		if name == "layout" || name == "partials" {
 			continue
 		}
-		siteTemplates[name] = template.Must(template.New("layout.html").Funcs(siteFuncs).ParseFS(siteFS, "site/layout.html", "site/partials.html", p))
+		for _, l := range siteLangs {
+			if siteTemplates[l.Code] == nil {
+				siteTemplates[l.Code] = map[string]*template.Template{}
+			}
+			siteTemplates[l.Code][name] = template.Must(template.New("layout.html").Funcs(siteFuncs).Funcs(langFuncs(l.Code)).
+				ParseFS(siteFS, "site/layout.html", "site/partials.html", p))
+		}
 	}
 }
 
 type sitePage struct {
 	Title, Nav string
+	Lang       string // (i18n.go)
+	Path       string // (the page's own path and query: the language menu comes back to it)
 	Me         *PlayerView
 	Admin      bool // (festadmin.go: INKSPLASH_ADMINS)
 	CSRF       string
@@ -229,13 +231,18 @@ func (w *Web) flash(rw http.ResponseWriter, msg string) {
 
 // ---- rendering
 
+// render: title is a catalog key (i18n.txt) or a name (a profile)
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav string, data any) {
-	t := siteTemplates[name]
+	lang := langOf(r)
+	t := siteTemplates[lang][name]
 	if t == nil {
 		http.Error(rw, "page", 500)
 		return
 	}
-	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL}
+	if _, ok := catalog[title]; ok {
+		title = tr(lang, title)
+	}
+	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI()}
 	if a, sess := w.sessionAccount(r); a != nil {
 		v := w.view(a, false)
 		p.Me, p.CSRF, p.Admin = &v, w.csrfToken(sess), w.isAdmin(a)
@@ -249,10 +256,12 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, p); err != nil {
 		log.Printf("[site] %s: %v", name, err)
-		http.Error(rw, "Erreur du serveur", 500)
+		http.Error(rw, tr(lang, "err.server"), 500)
 		return
 	}
 	siteHeaders(rw)
+	rw.Header().Set("Vary", "Accept-Language, Cookie")
+	rw.Header().Set("Content-Language", lang)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Write(buf.Bytes())
@@ -271,7 +280,7 @@ func siteHeaders(rw http.ResponseWriter) {
 func (w *Web) signedIn(rw http.ResponseWriter, r *http.Request) *Account {
 	a, _ := w.sessionAccount(r)
 	if a == nil {
-		w.render(rw, r, "connexion", "Connexion", "", map[string]string{"next": r.URL.Path})
+		w.render(rw, r, "connexion", "nav.login", "", map[string]string{"next": r.URL.Path})
 	}
 	return a
 }
@@ -285,7 +294,7 @@ func (w *Web) checkForm(rw http.ResponseWriter, r *http.Request) *Account {
 	}
 	r.ParseForm()
 	if !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(w.csrfToken(sess))) {
-		http.Error(rw, "Formulaire expiré, recharge la page.", http.StatusForbidden)
+		http.Error(rw, tr(langOf(r), "err.form_expired"), http.StatusForbidden)
 		return nil
 	}
 	return a
@@ -315,6 +324,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 		rw.Header().Set("Cache-Control", "public, max-age=86400")
 		http.ServeFile(rw, r, filepath.Join(stageImages.dir, stageImageFile(id)))
 	})
+	mux.HandleFunc("GET /langue", w.setLang)
 	mux.HandleFunc("GET /{$}", w.pageHome)
 	mux.HandleFunc("GET /rotations", w.pageRotations)
 	mux.HandleFunc("GET /festival", w.pageFestival)
@@ -386,11 +396,12 @@ func (w *Web) webLogin(rw http.ResponseWriter, r *http.Request) {
 			http.Redirect(rw, r, next, http.StatusSeeOther)
 			return
 		}
-		w.render(rw, r, "connexion", "Connexion", "", map[string]any{"next": next, "dev": true})
+		w.render(rw, r, "connexion", "nav.login", "", map[string]any{"next": next, "dev": true})
 		return
 	}
 	if w.clientID == "" {
-		page(rw, "Connexion indisponible", "<p>La connexion Discord n'est pas configurée sur ce serveur.</p>")
+		L := langOf(r)
+		page(rw, L, tr(L, "page.unavailable"), "<p>"+html.EscapeString(tr(L, "page.unavailable_text"))+"</p>")
 		return
 	}
 	nonce := randCode(18)
@@ -411,7 +422,8 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 		return c.Value
 	}(), "|")
 	if nonce == "" || !hmac.Equal([]byte(st), []byte(w.webState(nonce))) {
-		page(rw, "Erreur", `<p>Connexion expirée. <a href="/connexion">Réessayer</a></p>`)
+		L := langOf(r)
+		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "page.session_expired"))+` <a href="/connexion">`+html.EscapeString(tr(L, "page.retry"))+"</a></p>")
 		return
 	}
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
@@ -424,12 +436,14 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
 	if err != nil {
 		log.Printf("[site] discord sign-in failed: %v", err)
-		page(rw, "Erreur", `<p>La connexion avec Discord a échoué. <a href="/connexion">Réessayer</a></p>`)
+		L := langOf(r)
+		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "page.discord_failed"))+` <a href="/connexion">`+html.EscapeString(tr(L, "page.retry"))+"</a></p>")
 		return
 	}
 	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
 	if err != nil {
-		page(rw, "Erreur", "<p>Erreur du serveur.</p>")
+		L := langOf(r)
+		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "err.server"))+"</p>")
 		return
 	}
 	avatars.mu.Lock()
@@ -450,7 +464,7 @@ type homeData struct {
 }
 
 func (w *Web) pageHome(rw http.ResponseWriter, r *http.Request) {
-	d := homeData{Status: w.status(), Sched: w.sched.Get(time.Now()), Now: time.Now()}
+	d := homeData{Status: w.status(), Sched: w.sched.GetLang(time.Now(), langOf(r)), Now: time.Now()}
 	if a, _ := w.sessionAccount(r); a != nil {
 		for _, f := range w.friendsOf(a).Friends {
 			if f.Status != "offline" {
@@ -458,15 +472,15 @@ func (w *Web) pageHome(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	w.render(rw, r, "home", "Accueil", "home", d)
+	w.render(rw, r, "home", "nav.home", "home", d)
 }
 
 func (w *Web) pageRotations(rw http.ResponseWriter, r *http.Request) {
-	w.render(rw, r, "rotations", "Rotations", "rotations", w.sched.Get(time.Now()))
+	w.render(rw, r, "rotations", "nav.rotations", "rotations", w.sched.GetLang(time.Now(), langOf(r)))
 }
 
 func (w *Web) pageFestival(rw http.ResponseWriter, r *http.Request) {
-	w.render(rw, r, "festival", "Festival", "festival", w.sched.Get(time.Now()).Fest)
+	w.render(rw, r, "festival", "nav.festival", "festival", w.sched.GetLang(time.Now(), langOf(r)).Fest)
 }
 
 type statusData struct {
@@ -483,14 +497,14 @@ type statusData struct {
 }
 
 func (w *Web) pageStatus(rw http.ResponseWriter, r *http.Request) {
-	st := w.status()
-	d := statusData{Status: st, CPU: hostCPU(), Load: hostLoad(), SysUptime: fmtUptime(hostUptime()),
-		ServerUp: fmtUptime(time.Duration(st.UptimeSec) * time.Second), BCATOK: st.BCATFiles == 3, CheckedNow: time.Now()}
+	st, lang := w.status(), langOf(r)
+	d := statusData{Status: st, CPU: hostCPU(), Load: hostLoad(), SysUptime: fmtUptime(lang, hostUptime()),
+		ServerUp: fmtUptime(lang, time.Duration(st.UptimeSec)*time.Second), BCATOK: st.BCATFiles == 3, CheckedNow: time.Now()}
 	used, total := hostMem()
 	if total > 0 {
 		d.MemUsed, d.MemTotal, d.MemPct = float64(used)/1024, float64(total)/1024, 100*float64(used)/float64(total)
 	}
-	w.render(rw, r, "statut", "Statut", "statut", d)
+	w.render(rw, r, "statut", "nav.status", "statut", d)
 }
 
 func (w *Web) pageFriends(rw http.ResponseWriter, r *http.Request) {
@@ -498,7 +512,7 @@ func (w *Web) pageFriends(rw http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
-	w.render(rw, r, "amis", "Amis", "amis", w.friendsOf(a))
+	w.render(rw, r, "amis", "nav.friends", "amis", w.friendsOf(a))
 }
 
 func (w *Web) postFriends(rw http.ResponseWriter, r *http.Request) {
@@ -506,13 +520,13 @@ func (w *Web) postFriends(rw http.ResponseWriter, r *http.Request) {
 	if me == nil {
 		return
 	}
-	op := r.PostFormValue("op")
+	op, lang := r.PostFormValue("op"), langOf(r)
 	var other *Account
 	if code := r.PostFormValue("code"); code != "" {
 		if c, ok := ParseFriendCode(code); ok {
 			other = w.store.ByFriendCode(c)
 		} else {
-			w.flash(rw, "❌ Code ami invalide (format SW-1234-5678-9012).")
+			w.flash(rw, tr(lang, "flash.bad_code"))
 			http.Redirect(rw, r, "/amis", http.StatusSeeOther)
 			return
 		}
@@ -523,15 +537,15 @@ func (w *Web) postFriends(rw http.ResponseWriter, r *http.Request) {
 	msg := ""
 	switch {
 	case err != nil:
-		msg = "❌ " + err.Error()
+		msg = "❌ " + friendErrText(lang, err)
 	case res == "sent":
-		msg = "📨 Demande envoyée à " + other.Name + "."
+		msg = tr(lang, "flash.sent", other.Name)
 	case res == "accepted":
-		msg = "🤝 " + other.Name + " et toi êtes maintenant amis !"
+		msg = tr(lang, "flash.now_friends", other.Name)
 	case res == "declined":
-		msg = "Demande supprimée."
+		msg = tr(lang, "flash.declined")
 	case res == "removed":
-		msg = other.Name + " a été retiré de tes amis."
+		msg = tr(lang, "flash.removed", other.Name)
 	}
 	w.flash(rw, msg)
 	http.Redirect(rw, r, "/amis", http.StatusSeeOther)
@@ -545,8 +559,39 @@ type profileData struct {
 	Pending  bool
 	Posts    []postView
 	Coop     []coopView
+	CoopMore []coopView // (the older ones, behind "see more")
 	VS       []vsView   // (vsresult.go: battles, newest first)
+	VSGroups []vsGroup  // (the same by battle kind)
 	Gear     []gearView // (the gear of the newest battle)
+}
+
+// vsGroup: the battles of one kind (Turf War, Ranked...): the newest ones shown, the others behind "see more"
+type vsGroup struct {
+	Kind        string
+	Shown, More []vsView
+}
+
+const profileShown = 5 // (battles of each kind, Salmon Run shifts)
+
+func groupBattles(vs []vsView) []vsGroup {
+	var out []vsGroup
+	for _, k := range []string{"mode.regular", "mode.ranked", "mode.league", "mode.x", "mode.fest"} {
+		g := vsGroup{Kind: k}
+		for _, v := range vs {
+			if v.Kind != k {
+				continue
+			}
+			if len(g.Shown) < profileShown {
+				g.Shown = append(g.Shown, v)
+			} else {
+				g.More = append(g.More, v)
+			}
+		}
+		if len(g.Shown) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
@@ -570,8 +615,12 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	d.Coop = w.coopResults(a.PID, 10)
-	d.VS = w.vsResults(a.PID, 20)
+	d.Coop = w.coopResults(a.PID, 30, langOf(r))
+	if len(d.Coop) > profileShown {
+		d.Coop, d.CoopMore = d.Coop[:profileShown], d.Coop[profileShown:]
+	}
+	d.VS = w.vsResults(a.PID, 150, langOf(r))
+	d.VSGroups = groupBattles(d.VS)
 	if len(d.VS) > 0 {
 		d.Gear = d.VS[0].Gear
 	}
@@ -618,7 +667,7 @@ func (w *Web) pagePlaza(rw http.ResponseWriter, r *http.Request) {
 	if w.signedIn(rw, r) == nil {
 		return
 	}
-	w.render(rw, r, "plaza", "Plaza", "plaza", w.postViews(90))
+	w.render(rw, r, "plaza", "nav.plaza", "plaza", w.postViews(90))
 }
 
 // postImage: /post/<id>.png, the 320x120 1-bit drawing (zlib, LSB first) as a PNG.
@@ -752,13 +801,14 @@ func hostUptime() time.Duration {
 	return time.Duration(s) * time.Second
 }
 
-func fmtUptime(d time.Duration) string {
+func fmtUptime(lang string, d time.Duration) string {
 	days, h, m := int(d.Hours())/24, int(d.Hours())%24, int(d.Minutes())%60
+	ud, uh, um := tr(lang, "unit.day"), tr(lang, "unit.hour"), tr(lang, "unit.min")
 	switch {
 	case days > 0:
-		return fmt.Sprintf("%d j %d h", days, h)
+		return fmt.Sprintf("%d %s %d %s", days, ud, h, uh)
 	case h > 0:
-		return fmt.Sprintf("%d h %02d", h, m)
+		return fmt.Sprintf("%d %s %02d", h, uh, m)
 	}
-	return fmt.Sprintf("%d min", m)
+	return fmt.Sprintf("%d %s", m, um)
 }
