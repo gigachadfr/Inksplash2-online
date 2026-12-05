@@ -2502,7 +2502,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     }
     bool tint = stage == STAGE_FRAGMENT && !dbg && (c->omap_target & 0x7) == 0x7 && (!key || key->rt_kind[0] == 0);
     if (tint) {
-        sp(&s, "layout(std140, set = %d, binding = 19) uniform Tint { vec4 ltint[2]; };\n", set);
+        sp(&s, "layout(std140, set = %d, binding = 19) uniform Tint { vec4 ltint[3]; };\n", set);
         info->uses_tint = true;
     }
     for (int i = 0; i < info->ntex; i++) {
@@ -2659,6 +2659,14 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         if (tint)
             sp(&s, "  if (ltint[0].w > 0.0f) { vec3 g = c0.rgb; float l = dot(g, vec3(0.299f, 0.587f, 0.114f));\n"
                    "    c0.rgb = mix(g, ltint[0].rgb * pow(l, ltint[1].w) + ltint[1].rgb * l, ltint[0].w); }\n");
+        // NVN alpha test (ColorState alpha func, nvnCommandBufferSetAlphaRef): ltint[2].x = func (0 off, 1 never .. 8 always),
+        // .y = reference. Splatoon 2's battle intro wipes with an R8 mask drawn without blending: without the test the
+        // whole quad was written (half of the screen white).
+        if (tint && (c->omap_target & 0x8))
+            sp(&s, "  if (ltint[2].x != 0.0f) { uint af = uint(ltint[2].x); float aa = c0.a, ar = ltint[2].y;\n"
+                   "    bool ap = af == 1u ? false : af == 2u ? aa < ar : af == 3u ? aa == ar : af == 4u ? aa <= ar : af == 5u ? aa > ar :\n"
+                   "              af == 6u ? aa != ar : af == 7u ? aa >= ar : true;\n"
+                   "    if (!ap) discard; }\n");
         if (c->omap_depth) {
             if (c->reg_used[r + 1]) sp(&s, "  gl_FragDepth = uintBitsToFloat(r%d);\n", r + 1);
             else sp(&s, "  gl_FragDepth = gl_FragCoord.z;\n");

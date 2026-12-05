@@ -1304,6 +1304,7 @@ static struct {
     uint8_t blend[8][8];
     uint32_t channel_mask;
     uint8_t color_state[4], ds[8], ms[0x18], poly[4];
+    float alpha_ref;      // nvnCommandBufferSetAlphaRef (the test's function: color_state[2])
     float poly_offset[3];
     uint8_t depth_clamp;  // nvnCommandBufferSetDepthClamp
     uint32_t attrib[16];
@@ -6031,7 +6032,7 @@ typedef struct {
     uint32_t view_gen, pool_gen, gxyz[3], nd, d[MAX_BIND];
     VkDescriptorSet ds;   // the set the call returned
     Prog *p; VkDescriptorSetLayout layout; uint32_t set; ShaderInfo *si;
-    float rs0[4], tint[8]; bool has_tint;
+    float rs0[4], tint[12]; bool has_tint;
     VkDescriptorImageInfo pre[64]; int npre;
     Range ubuf[18], sbuf[16]; uint64_t tex[32]; void *prog, *tpool, *spool;   // the stage's bound state (contents)
     uint64_t wk[MAX_BIND][3]; int nw;   // the writes built last time (binding|type, view|buffer^range, sampler|offset)
@@ -6041,7 +6042,7 @@ enum { MW_GEN, MW_SEQ, MW_VIEW, MW_PROG, MW_TEX, MW_UBUF, MW_SBUF, MW_PRE, MW_OT
 uint64_t prof_memo_why[6][MW_N];
 static StageMemo g_smemo[6];
 static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t set, int stage, ShaderInfo *si, const float *rscale_row0,
-                                 const float tint[8], uint32_t gx, uint32_t gy, uint32_t gz, const VkDescriptorImageInfo *pre_ii,
+                                 const float tint[12], uint32_t gx, uint32_t gy, uint32_t gz, const VkDescriptorImageInfo *pre_ii,
                                  uint32_t *dyn, uint32_t *ndyn) {
     uint64_t z0 = prof ? prof_now() : 0;
     VkDescriptorSet ds = VK_NULL_HANDLE;   // (allocated below, once the writes are known: an identical set may exist)
@@ -6066,7 +6067,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     bool memo_hit = m && !nfeedback && !pk_subst_tex && !si->uses_gmem && m->ds && m->pool_gen == m_pool_gen && m->gen == g_set_gen && m->q == m_q && m->epoch == m_epoch &&
                     m->frame == m_frame && m->view_gen == vk_view_gen && m->p == p && m->layout == layout && m->set == set && m->si == si &&
                     m->gxyz[0] == gx && m->gxyz[1] == gy && m->gxyz[2] == gz && !memcmp(m->rs0, rs[0], 16) &&
-                    m->has_tint == (tint != NULL) && (!tint || !memcmp(m->tint, tint, 32)) && m->npre == npre &&
+                    m->has_tint == (tint != NULL) && (!tint || !memcmp(m->tint, tint, 48)) && m->npre == npre &&
                     (!npre || !memcmp(m->pre, pre_ii, (size_t)npre * sizeof *pre_ii)) && m->prog == (void *)st.program &&
                     m->tpool == (void *)st.tpool && m->spool == (void *)st.spool && !memcmp(m->tex, st.tex[stage], sizeof m->tex) &&
                     !memcmp(m->ubuf, st.ubuf[stage], sizeof m->ubuf) && !memcmp(m->sbuf, st.sbuf[stage], sizeof m->sbuf);
@@ -6122,8 +6123,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             uint64_t rsz = (uint64_t)(1 + nt) * 16;
             bi[n] = ubo_span(copy_dedupe(sg ? DEDUPE_RSCALE_F : DEDUPE_RSCALE_V, rs, rsz, 256), rsz);
         } else {
-            float zero[8] = {0};
-            bi[n] = ubo_span(copy_dedupe(DEDUPE_TINT, tint ? tint : zero, 32, 256), 32);
+            float zero[12] = {0};
+            bi[n] = ubo_span(copy_dedupe(DEDUPE_TINT, tint ? tint : zero, 48, 256), 48);
         }
         w[n].pBufferInfo = &bi[n];
         n++;
@@ -6207,7 +6208,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             m->gen = g_set_gen; m->q = m_q; m->epoch = m_epoch; m->frame = m_frame; m->h = h; m->view_gen = vk_view_gen; m->pool_gen = m_pool_gen;
             m->gxyz[0] = gx; m->gxyz[1] = gy; m->gxyz[2] = gz; m->nd = nd; memcpy(m->d, d, nd * 4);
             m->p = p; m->layout = layout; m->set = set; m->si = si; memcpy(m->rs0, rs[0], 16);
-            m->has_tint = tint != NULL; if (tint) memcpy(m->tint, tint, 32);
+            m->has_tint = tint != NULL; if (tint) memcpy(m->tint, tint, 48);
             m->npre = npre; if (npre) memcpy(m->pre, pre_ii, (size_t)npre * sizeof *pre_ii);
             m->prog = st.program; m->tpool = st.tpool; m->spool = st.spool;
             memcpy(m->tex, st.tex[stage], sizeof m->tex); memcpy(m->ubuf, st.ubuf[stage], sizeof m->ubuf); memcpy(m->sbuf, st.sbuf[stage], sizeof m->sbuf);
@@ -7049,7 +7050,11 @@ static void draw_(CmdRec *r, bool indexed) {
                 if (b && b->tp > 0 && texpatch_is_item_cursor(b->tp - 1)) { stat_skipped++; stat_skip_why[5]++; return; }
             }
     }
-    float tint[8] = {0};
+    float tint[12] = {0};
+    if (pr->fi->uses_tint && st.color_state[2] && st.color_state[2] != 8) {  // alpha test (8: always, 0: state never bound)
+        tint[8] = (float)st.color_state[2];
+        tint[9] = st.alpha_ref;
+    }
     if (pr->fi->uses_tint) {
         extern bool pot_tint(const float *m, float tint[8], uint64_t mesh);
         extern bool pot_glow_active(void);
@@ -7317,7 +7322,8 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     for (int ri = 0; ri < nruns; ri++) {
         if (nruns > 1 || run_gold[0]) {  // this run's tint: a fragment set of its own
-            float rtint[8] = {0};
+            float rtint[12] = {0};
+            rtint[8] = tint[8]; rtint[9] = tint[9];
             extern void pot_gold_tint(float tint[8]);
             if (run_gold[ri]) pot_gold_tint(rtint);
             uint32_t rdyn[MAX_BIND], nrdyn = 0;
@@ -7644,6 +7650,8 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG("[draw]   dsfull %02x%02x%02x%02x %02x %02x%02x%02x ref %x/%x wm %x/%x cm %x/%x depth-addr %llx\n", st.ds[0], st.ds[1], st.ds[2], st.ds[3],
         st.ds[4], st.ds[5], st.ds[6], st.ds[7], st.stencil_ref[0], st.stencil_ref[1], st.stencil_mask[0], st.stencil_mask[1],
         st.stencil_vmask[0], st.stencil_vmask[1], st.rt.depth ? (unsigned long long)st.rt.depth->addr : 0ull);
+    if (st.color_state[2] && st.color_state[2] != 8)
+        LOG("[draw]   alpha test func %u ref %.4f%s\n", st.color_state[2], st.alpha_ref, pr->fi && pr->fi->uses_tint ? "" : " (shader without the test!)");
     if (st.rt.depth) {
         TexBackend *db = st.rt.depth->backend;
         LOG("[draw]   depth %ux%ux%u tgt %u f%#x vk layers %u | dview %d mask %#x layer %u+%u | cview0 %d layer %u\n", st.rt.depth->width,
@@ -8496,6 +8504,7 @@ static void exec_list(uint64_t handle, int depth) {
             for (uint64_t i = 0; i < r->x[1] && r->x[0] + i < 16; i++) memcpy(st.depth_range[r->x[0] + i], (uint8_t *)x + i * 8, 8);
             break;
         case CMD_SET_BLEND_COLOR: memcpy(st.blend_color, x, 16); break;
+        case CMD_SET_ALPHA_REF: st.alpha_ref = r->f[0]; break;
         case CMD_SET_STENCIL: {
             int face = (int)r->x[0];
             for (int f = 0; f < 2; f++) {
