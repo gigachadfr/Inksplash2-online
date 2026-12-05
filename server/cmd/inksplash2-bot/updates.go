@@ -175,3 +175,32 @@ func (b *bot) cmdAnnounce(args []string) {
 	}
 	fmt.Printf("posted: message %s\n", m.ID)
 }
+
+// cmdDM: "inksplash2-bot -env ... dm -to <Discord user id> [-text ...]" sends one private message (text from -text or
+// stdin) and exits; for scripts on the server (e.g. ~/oracle/retry.sh when an Oracle instance is created).
+func (b *bot) cmdDM(args []string) {
+	fs := flag.NewFlagSet("dm", flag.ExitOnError)
+	to := fs.String("to", "", "Discord user id")
+	text := fs.String("text", "", "message (default: stdin)")
+	fs.Parse(args)
+	msg := *text
+	if msg == "" {
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			log.Fatal(err)
+		}
+		msg = string(raw)
+	}
+	msg = strings.TrimSpace(msg)
+	if *to == "" || msg == "" {
+		log.Fatal("dm: -to and a message are needed")
+	}
+	ch, err := b.dg.UserChannelCreate(*to)
+	if err == nil {
+		_, err = b.dg.ChannelMessageSend(ch.ID, msg)
+	}
+	if err != nil {
+		log.Fatalf("dm to %s: %v (DMs closed?)", *to, err)
+	}
+	log.Printf("dm sent to %s", *to)
+}

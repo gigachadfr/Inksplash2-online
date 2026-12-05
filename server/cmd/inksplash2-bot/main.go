@@ -138,6 +138,10 @@ func main() {
 		b.cmdAnnounce(flag.Args()[1:])
 		return
 	}
+	if flag.NArg() > 0 && flag.Arg(0) == "dm" {
+		b.cmdDM(flag.Args()[1:])
+		return
+	}
 
 	dg.Identify.Intents = discordgo.IntentsGuilds
 	dg.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
