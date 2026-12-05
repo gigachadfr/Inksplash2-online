@@ -1,7 +1,7 @@
 package main
 
 // Discord events for the Splatfests made on the website (server festadmin.go, internal /internal/festivals):
-//   - one week before a festival starts, a server event ("Événements" in Discord: external, location the website)
+//   - one week before a festival starts, a server event (Discord "Events": external, location the website)
 //     from its start to its end, with the vote panel as cover; kept in step when the festival's dates or teams change,
 //     deleted when the festival is unpublished before it starts;
 //   - started (Active) when the festival starts, ended (Completed) when it ends.
@@ -62,42 +62,32 @@ func (c *apiClient) panel(slug string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
-var specialFR = map[string]string{"OME": "🎄 Festival de Noël", "KAB": "🎃 Festival d'Halloween", "HAR": "🎉 Festival spécial", "SAI": "🔥 Final Fest"}
+var specialEN = map[string]string{"OME": "🎄 Christmas Splatfest", "KAB": "🎃 Halloween Splatfest", "HAR": "🎉 Special Splatfest", "SAI": "🔥 Final Fest"}
 
+// festEventParams: the event in English, like the rest of the bot (team names: the website's English ones, else French)
 func (b *bot) festEventParams(f festPublic) *discordgo.GuildScheduledEventParams {
 	teams := "?"
 	if len(f.Teams) == 2 {
-		teams = f.Teams[0] + " contre " + f.Teams[1]
+		teams = f.Teams[0] + " vs " + f.Teams[1]
 	}
-	kind := specialFR[f.Special]
+	kind := specialEN[f.Special]
 	if kind == "" {
-		kind = "🦑 Festival"
+		kind = "🦑 Splatfest"
 	}
-	name := kind + " : " + teams
+	name := kind + ": " + teams
 	if len(name) > 100 {
 		name = name[:100]
 	}
-	desc := fmt.Sprintf("%s dans Inksplash2 !\n\nVote ouvert dès l'annonce, dans le jeu.\nFestival : du %s au %s (heure de Paris).\nRésultats : %s.\n\n%s/festival",
-		teams, frTime(f.Start), frTime(f.End), frTime(f.Result), b.cfg.site)
+	desc := fmt.Sprintf("%s in Inksplash2!\n\nThe vote opens with the announcement, in the game.\nSplatfest: %s to %s (UTC).\nResults: %s.\n\n%s/festival",
+		teams, enTime(f.Start), enTime(f.End), enTime(f.Result), b.cfg.site)
 	start, end := f.Start.UTC(), f.End.UTC()
 	return &discordgo.GuildScheduledEventParams{Name: name, Description: desc, ScheduledStartTime: &start, ScheduledEndTime: &end,
 		PrivacyLevel: discordgo.GuildScheduledEventPrivacyLevelGuildOnly, EntityType: discordgo.GuildScheduledEventEntityTypeExternal,
 		EntityMetadata: &discordgo.GuildScheduledEventEntityMetadata{Location: b.cfg.site + "/festival"}}
 }
 
-var parisLoc = func() *time.Location {
-	if l, err := time.LoadLocation("Europe/Paris"); err == nil {
-		return l
-	}
-	return time.UTC
-}()
-
-func frTime(t time.Time) string {
-	t = t.In(parisLoc)
-	days := []string{"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"}
-	months := []string{"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"}
-	return fmt.Sprintf("%s %d %s à %dh%02d", days[t.Weekday()], t.Day(), months[t.Month()-1], t.Hour(), t.Minute())
-}
+// enTime: "Friday, December 18, 18:00" (UTC; Discord shows the event's own times in each member's time zone)
+func enTime(t time.Time) string { return t.UTC().Format("Monday, January 2, 15:04") }
 
 func paramsSum(p *discordgo.GuildScheduledEventParams) string {
 	h := sha256.Sum256([]byte(p.Name + "\x00" + p.Description + "\x00" + p.ScheduledStartTime.String() + "\x00" + p.ScheduledEndTime.String()))
@@ -245,20 +235,15 @@ func (b *bot) festEventURL(id int64) string {
 	return ""
 }
 
-// checkEventPermission: logs whether the bot may create events (at start: found out before the first festival)
-func (b *bot) checkEventPermission(botID string) {
-	if b.cfg.guild == "" {
-		return
-	}
+// botPerms: the bot's server permissions (@everyone and its roles)
+func (b *bot) botPerms(botID string) (int64, error) {
 	m, err := b.dg.GuildMember(b.cfg.guild, botID)
 	if err != nil {
-		log.Printf("[events] permission check: %v", err)
-		return
+		return 0, err
 	}
 	roles, err := b.dg.GuildRoles(b.cfg.guild)
 	if err != nil {
-		log.Printf("[events] permission check: %v", err)
-		return
+		return 0, err
 	}
 	var perms int64
 	for _, r := range roles {
@@ -271,9 +256,28 @@ func (b *bot) checkEventPermission(botID string) {
 			}
 		}
 	}
-	if perms&(discordgo.PermissionAdministrator|discordgo.PermissionManageEvents|discordgo.PermissionCreateEvents) == 0 {
-		log.Printf("[events] MISSING PERMISSION: give the bot « Créer des événements » (or « Gérer les événements ») for the festival events")
+	return perms, nil
+}
+
+// checkEventPermission: logs whether the bot may create events and roles (at start: found out before the first
+// festival): the festival events, and the temporary team roles (festroles.go)
+func (b *bot) checkEventPermission(botID string) {
+	if b.cfg.guild == "" {
 		return
 	}
-	log.Printf("[events] permission to create events: ok")
+	perms, err := b.botPerms(botID)
+	if err != nil {
+		log.Printf("[events] permission check: %v", err)
+		return
+	}
+	if perms&(discordgo.PermissionAdministrator|discordgo.PermissionManageEvents|discordgo.PermissionCreateEvents) == 0 {
+		log.Printf("[events] MISSING PERMISSION: give the bot « Créer des événements » (or « Gérer les événements ») for the festival events")
+	} else {
+		log.Printf("[events] permission to create events: ok")
+	}
+	if perms&(discordgo.PermissionAdministrator|discordgo.PermissionManageRoles) == 0 {
+		log.Printf("[roles] MISSING PERMISSION: give the bot « Gérer les rôles » for the Splatfest team roles")
+	} else {
+		log.Printf("[roles] permission to manage roles: ok")
+	}
 }

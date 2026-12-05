@@ -411,11 +411,19 @@ func (fs *festStore) published() []festPublic {
 			continue
 		}
 		out = append(out, festPublic{Slug: sl, ID: s.ID, Title: s.Title, Special: s.Special,
-			Teams: []string{s.Teams[0].Name["fr"], s.Teams[1].Name["fr"]}, Colors: []string{s.Teams[0].Color, s.Teams[1].Color},
+			Teams: []string{enName(s.Teams[0].Name), enName(s.Teams[1].Name)}, Colors: []string{s.Teams[0].Color, s.Teams[1].Color},
 			AnnounceAt: a, StartAt: st, EndAt: e, ResultAt: r})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartAt.Before(out[j].StartAt) })
 	return out
+}
+
+// enName: a team's English name (the bot is in English), else its French one
+func enName(m map[string]string) string {
+	if n := strings.TrimSpace(m["en"]); n != "" {
+		return n
+	}
+	return m["fr"]
 }
 
 func (fs *festStore) baseDir() string { return filepath.Join(fs.bcat, "fesdata") }

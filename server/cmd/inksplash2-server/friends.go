@@ -118,6 +118,7 @@ func (w *Web) presenceUpdate(rw http.ResponseWriter, r *http.Request) {
 	w.friends.mu.Lock()
 	w.friends.m[me.PID] = p
 	w.friends.mu.Unlock()
+	w.recordFestVote(me.PID, p.app)
 	var kv []string
 	for _, k := range p.keys {
 		kv = append(kv, k+"="+p.app[k])

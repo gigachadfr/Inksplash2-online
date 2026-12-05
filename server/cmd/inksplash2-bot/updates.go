@@ -43,7 +43,8 @@ func (b *bot) checkFestival() {
 	switch f.State {
 	case "announced":
 		title = "🎉 Splatfest announced!"
-		desc = fmt.Sprintf("%s\nStarts <t:%d:F> (<t:%d:R>), ends <t:%d:F>.\nGo vote in the game!", vs, f.Start.Unix(), f.Start.Unix(), f.End.Unix())
+		desc = fmt.Sprintf("%s\nStarts <t:%d:F> (<t:%d:R>), ends <t:%d:F>.\nGo vote in the game! You get your team's role here "+
+			"the next time you play online (it goes away 2 days after the Splatfest).", vs, f.Start.Unix(), f.Start.Unix(), f.End.Unix())
 	case "running":
 		title = "🎆 The Splatfest has started!"
 		desc = fmt.Sprintf("%s\nIt ends <t:%d:R>.", vs, f.End.Unix())
@@ -86,6 +87,7 @@ func (b *bot) updatesLoop() {
 	for {
 		b.checkFestival()
 		b.checkFestEvents()
+		b.checkFestRoles()
 		time.Sleep(5 * time.Minute)
 	}
 }

@@ -143,6 +143,20 @@ func (c *apiClient) schedule() (s schedule, err error) {
 	err = c.do("GET", "/internal/schedule", nil, &s)
 	return
 }
+
+// festVotes: the current Splatfest's player teams (server festvotes.go)
+type festVotes struct {
+	Festival int64 `json:"festival"`
+	Votes    []struct {
+		Discord string `json:"discord"`
+		Team    int    `json:"team"`
+	} `json:"votes"`
+}
+
+func (c *apiClient) festVotes() (v festVotes, err error) {
+	err = c.do("GET", "/internal/festvotes", nil, &v)
+	return
+}
 func (c *apiClient) online() (v []PlayerView, err error) {
 	err = c.do("GET", "/internal/online", nil, &v)
 	return

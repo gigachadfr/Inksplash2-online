@@ -364,7 +364,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 			out["coop_stage"], out["coop_image"] = st.Name, img
 		}
 		if sc.Fest != nil && sc.Fest.State == "running" {
-			out["fest"] = sc.Fest.Teams[0].Name + " contre " + sc.Fest.Teams[1].Name
+			out["fest"] = sc.Fest.Teams[0].Name + " vs " + sc.Fest.Teams[1].Name
 		}
 		writeJSON(rw, 200, out)
 	})

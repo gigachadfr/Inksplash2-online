@@ -36,9 +36,10 @@ type config struct {
 }
 
 type botState struct {
-	StatusMsg    string                `json:"status_message"`
-	FestKey      string                `json:"festival_step"`             // "<id>:<state>" last announced
-	FestEvents   map[string]*festEvent `json:"festival_events,omitempty"` // festival id -> Discord event (festevents.go)
+	StatusMsg  string                `json:"status_message"`
+	FestKey    string                `json:"festival_step"`             // "<id>:<state>" last announced
+	FestEvents map[string]*festEvent `json:"festival_events,omitempty"` // festival id -> Discord event (festevents.go)
+	FestRoles  map[string]*festRoles `json:"festival_roles,omitempty"`  // festival id -> team roles (festroles.go)
 }
 
 type bot struct {

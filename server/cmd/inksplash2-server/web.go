@@ -55,6 +55,7 @@ type Web struct {
 	graph      *friendGraph // (friendstore.go: friend lists)
 	sched      *scheduler   // (schedule.go: rotations from BCAT)
 	fests      *festStore   // (festadmin.go: Splatfests made on the website)
+	votes      *festVotes   // (festvotes.go: the players' Splatfest teams, for the bot's team roles)
 	started    time.Time
 }
 

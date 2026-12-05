@@ -307,9 +307,9 @@ func festState(f *Festival, now time.Time) string {
 	return "past"
 }
 
-// Get: the current and next turf periods (3), Salmon Run shifts (current + 3), the festival (with its state), in the
-// default language (the bot).
-func (s *scheduler) Get(now time.Time) Schedule { return s.GetLang(now, defaultLang) }
+// Get: the current and next turf periods (3), Salmon Run shifts (current + 3), the festival (with its state), in
+// English: the Discord bot and the game's Rich Presence (internal.go /internal/schedule, site.go /api/web/now).
+func (s *scheduler) Get(now time.Time) Schedule { return s.GetLang(now, "en-US") }
 
 // GetLang: the same with the names in a website language.
 func (s *scheduler) GetLang(now time.Time, lang string) Schedule {

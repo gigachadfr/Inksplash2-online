@@ -5,6 +5,7 @@ package main
 //
 //	GET  /internal/status                     server, players, sessions, BCAT
 //	GET  /internal/schedule                   rotations (schedule.go)
+//	GET  /internal/festvotes                  the current Splatfest's player teams (festvotes.go)
 //	GET  /internal/online                     players online and what they do
 //	GET  /internal/player/{discord}           a player's profile (404: no account)
 //	GET  /internal/friends/{discord}          friends, requests received and sent
@@ -268,6 +269,8 @@ func (w *Web) internalHandler(key string) http.Handler {
 	mux.HandleFunc("GET /internal/online", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.onlinePlayers()) })
 	// festivals made on the website, published and built (the bot's Discord events: festadmin.go)
 	mux.HandleFunc("GET /internal/festivals", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.fests.published()) })
+	// the current Splatfest's teams of the players (festvotes.go: the bot's temporary team roles)
+	mux.HandleFunc("GET /internal/festvotes", func(rw http.ResponseWriter, r *http.Request) { writeJSON(rw, 200, w.currentFestVotes()) })
 	mux.HandleFunc("GET /internal/festivals/{slug}/panel.png", func(rw http.ResponseWriter, r *http.Request) {
 		bi := w.fests.built(r.PathValue("slug"))
 		if bi == nil {
