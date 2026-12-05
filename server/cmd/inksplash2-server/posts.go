@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +119,7 @@ func (ds *dataStore) prepare(owner uint64, r *nex.Reader) (*dsObject, error) {
 func (a *App) registerPosts(ds *dataStore) {
 	a.registerCompletePost(ds)
 	a.registerCoconutPost(ds)
+	a.registerCoconutGet(ds)
 	a.handle(protoDataStore, 24, "DataStore.PreparePostObject", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		o, err := ds.prepare(c.PID, r)
 		if err != nil {
@@ -233,4 +235,140 @@ func (ds *dataStore) upload(rw http.ResponseWriter, r *http.Request) {
 	ds.mu.Unlock()
 	log.Printf("[datastore] object %d uploaded: %d bytes (%s %s, %s)", id, len(body), r.Method, r.Header.Get("Content-Type"), r.UserAgent())
 	rw.WriteHeader(http.StatusNoContent)
+}
+
+// ---- other players' posts in the game (the plaza shows their posters with their drawing over their heads)
+
+const coconutMaxPosts = 20
+
+// coconutPost: a completed post with its CoconutMeta (method 47, <id>.post) and its uploaded data (<id>.bin)
+type coconutPost struct {
+	ID   uint64
+	Size int
+	Meta []byte // (the CoconutMeta structure as the game sent it: version, length, body)
+}
+
+// metaOf: the CoconutMeta structure at the start of a kept method-47 request (then comes the upload URL)
+func metaOf(raw []byte) []byte {
+	if len(raw) < 5 {
+		return nil
+	}
+	n := int(binary.LittleEndian.Uint32(raw[1:5]))
+	if n < 0 || 5+n > len(raw) {
+		return nil
+	}
+	return raw[:5+n]
+}
+
+func (ds *dataStore) coconutPost(o *dsObject) (coconutPost, bool) {
+	if !o.Completed || !o.Uploaded || o.Size <= 64 {
+		return coconutPost{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(ds.dir, fmt.Sprintf("%d.post", o.ID)))
+	if err != nil {
+		return coconutPost{}, false
+	}
+	meta := metaOf(raw)
+	st, err := os.Stat(filepath.Join(ds.dir, fmt.Sprintf("%d.bin", o.ID)))
+	if meta == nil || err != nil {
+		return coconutPost{}, false
+	}
+	return coconutPost{ID: o.ID, Size: int(st.Size()), Meta: meta}, true
+}
+
+// coconutPosts: the given posts, or else the newest post of each other player (newest first, at most max)
+func (ds *dataStore) coconutPosts(me uint64, ids []uint64, max int) []coconutPost {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	var out []coconutPost
+	if len(ids) > 0 {
+		for _, id := range ids {
+			if o := ds.objs[id]; o != nil {
+				if p, ok := ds.coconutPost(o); ok && len(out) < max {
+					out = append(out, p)
+				}
+			}
+		}
+		return out
+	}
+	newest := map[uint64]*dsObject{}
+	for _, o := range ds.objs {
+		if o.Owner == me || !o.Completed || !o.Uploaded {
+			continue
+		}
+		if n := newest[o.Owner]; n == nil || o.Created.After(n.Created) {
+			newest[o.Owner] = o
+		}
+	}
+	var objs []*dsObject
+	for _, o := range newest {
+		objs = append(objs, o)
+	}
+	sort.Slice(objs, func(i, j int) bool { return objs[i].Created.After(objs[j].Created) })
+	for _, o := range objs {
+		if p, ok := ds.coconutPost(o); ok && len(out) < max {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Method 49 CoconutGetObjectInfos(CoconutGetParam {List<u64> uniqueIds, u8 getType, u8 region, u32 festivalId})
+//
+//	-> List<CoconutGetInfo {DataStoreReqGetInfo info, CoconutMeta meta}>, List<Result>
+//
+// (NintendoClients wiki, Data Store Protocol (Splatoon 2)); the data is downloaded from /ds/obj/<id>.
+func (a *App) registerCoconutGet(ds *dataStore) {
+	a.handle(protoDataStore, 49, "DataStore.CoconutGetObjectInfos", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		_, p := r.Struct()
+		var ids []uint64
+		for n := p.U32(); n > 0 && n < 1000 && p.Err() == nil; n-- {
+			ids = append(ids, p.U64())
+		}
+		getType, region, fest := p.U8(), p.U8(), p.U32()
+		posts := ds.coconutPosts(c.PID, ids, coconutMaxPosts)
+		log.Printf("[datastore] pid %d CoconutGetObjectInfos (ids %v, type %d, region %d, festival %d): %d posts", c.PID, ids, getType,
+			region, int32(fest), len(posts))
+		w.U32(uint32(len(posts)))
+		for _, pp := range posts {
+			pp := pp
+			w.Struct(0, func(w *nex.Writer) {
+				w.Struct(0, func(w *nex.Writer) { // DataStoreReqGetInfo
+					w.String(fmt.Sprintf("%s/ds/obj/%d", dsUploadHost, pp.ID))
+					w.U32(0) // request headers
+					w.U32(uint32(pp.Size))
+					w.Buffer(nil) // root CA
+					w.U64(pp.ID)
+				})
+				w.Bytes(pp.Meta)
+			})
+		}
+		w.U32(uint32(len(posts)))
+		for range posts {
+			w.Result(nex.ResultSuccess)
+		}
+		return nex.ResultSuccess
+	})
+}
+
+// download: GET /ds/obj/<id>, a completed post's data (web.go)
+func (ds *dataStore) download(rw http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	ds.mu.Lock()
+	o := ds.objs[id]
+	ok := o != nil && o.Completed && o.Uploaded
+	ds.mu.Unlock()
+	if !ok {
+		http.NotFound(rw, r)
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(ds.dir, fmt.Sprintf("%d.bin", id)))
+	if err != nil {
+		http.NotFound(rw, r)
+		return
+	}
+	rw.Header().Set("Content-Type", "application/octet-stream")
+	rw.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	rw.Write(b)
+	log.Printf("[datastore] object %d downloaded (%d bytes, %s)", id, len(b), r.UserAgent())
 }

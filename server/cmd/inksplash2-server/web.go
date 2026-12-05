@@ -95,6 +95,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 		}
 		w.posts.upload(rw, r)
 	})
+	mux.HandleFunc("GET /ds/obj/{id}", func(rw http.ResponseWriter, r *http.Request) { // (posts.go: other players' posts)
+		if w.posts == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.posts.download(rw, r)
+	})
 	mux.HandleFunc("GET /api/config", w.config)
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)

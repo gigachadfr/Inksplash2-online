@@ -14,14 +14,8 @@ import (
 
 const protoDataStore = 115
 
-// DataStore (Splatoon 2): plaza posts ("Coconut"), battle results, SplatNet gear. Not stored yet: empty answers.
+// DataStore (Splatoon 2): battle results, SplatNet gear (kept raw); the plaza posts ("Coconut") are in posts.go.
 func (a *App) registerDataStore() {
-	a.handle(protoDataStore, 49, "DataStore.CoconutGetObjectInfos", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
-		log.Printf("[datastore] pid %d CoconutGetObjectInfos params %x", c.PID, r.Rest())
-		w.U32(0) // infos
-		w.U32(0) // results
-		return nex.ResultSuccess
-	})
 	for _, m := range []struct {
 		id   uint32
 		name string
