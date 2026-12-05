@@ -19,7 +19,9 @@ package main
 //	gear = u32 id; List<u32> abilities (main, then one per sub slot; 255 = slot not unlocked yet)
 
 import (
+	"crypto/md5"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -125,6 +127,22 @@ type gearView struct {
 	Slot, Name string
 	Main       string
 	Subs       []string // ("" : slot not unlocked yet)
+	Image      string   // (Inkipedia's picture of it, "" when its English name is unknown)
+	Wiki       string   // (its Inkipedia page)
+}
+
+// gearWiki: the Inkipedia page and picture of a piece of gear from its English name ("Aloha Shirt"); kind: Headgear,
+// Clothing or Shoes. Pictures are hotlinked from the wiki's CDN (MediaWiki path: md5 of the file name).
+func gearWiki(kind, en string) (page, img string) {
+	if strings.TrimSpace(en) == "" {
+		return "", ""
+	}
+	name := strings.ReplaceAll(strings.TrimSpace(en), " ", "_")
+	file := "S2_Gear_" + kind + "_" + name + ".png"
+	h := fmt.Sprintf("%x", md5.Sum([]byte(file)))
+	esc := url.PathEscape(file)
+	return "https://splatoonwiki.org/wiki/" + url.PathEscape(name),
+		fmt.Sprintf("https://cdn.wikimg.net/en/splatoonwiki/images/thumb/%s/%s/%s/120px-%s", h[:1], h[:2], esc, esc)
 }
 
 type vsPlayerView struct {
@@ -153,6 +171,8 @@ func (w *Web) gearViews(p vsPlayer, n nameTable, lang string) []gearView {
 		g := p.Gear[i]
 		table := []map[string]string{n.Head, n.Clothes, n.Shoes}[i]
 		gv := gearView{Slot: slot, Name: nameOr(table, g.ID, fmt.Sprint("Équipement ", g.ID))}
+		en := siteNames("en-US")
+		gv.Wiki, gv.Image = gearWiki([]string{"Headgear", "Clothing", "Shoes"}[i], nameOr([]map[string]string{en.Head, en.Clothes, en.Shoes}[i], g.ID, ""))
 		for k, a := range g.Abilities {
 			name := ""
 			if a != 255 {

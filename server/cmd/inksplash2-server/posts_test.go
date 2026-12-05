@@ -50,3 +50,14 @@ func TestCoconutPosts(t *testing.T) {
 		t.Fatalf("by id: %+v", got)
 	}
 }
+
+func TestGearWiki(t *testing.T) {
+	page, img := gearWiki("Clothing", "Aloha Shirt ")
+	if page != "https://splatoonwiki.org/wiki/Aloha_Shirt" ||
+		img != "https://cdn.wikimg.net/en/splatoonwiki/images/thumb/a/a0/S2_Gear_Clothing_Aloha_Shirt.png/120px-S2_Gear_Clothing_Aloha_Shirt.png" {
+		t.Fatalf("got %s %s", page, img)
+	}
+	if p, i := gearWiki("Shoes", ""); p != "" || i != "" {
+		t.Fatal("empty name")
+	}
+}

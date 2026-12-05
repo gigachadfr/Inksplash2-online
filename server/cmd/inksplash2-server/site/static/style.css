@@ -366,6 +366,9 @@ input[type="file"] { width: 100%; }
 .gear { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .7rem; }
 .gear-item { display: grid; gap: .3rem; background: rgba(0,0,0,.22); border-radius: 14px; padding: .7rem .9rem; }
 .gear-slot { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.gear-name { display: flex; align-items: center; gap: .6rem; color: inherit; text-decoration: none; }
+.gear-name:hover b { text-decoration: underline; }
+.gear-img { width: 64px; height: 64px; flex: none; object-fit: contain; background: rgba(255,255,255,.06); border-radius: 12px; }
 .ab { display: inline-block; font-size: .8rem; font-weight: 700; padding: .12rem .55rem; border-radius: 999px; background: rgba(255,255,255,.08); }
 .ab.main { justify-self: start; background: var(--purple); color: #fff; }
 .ab.locked { color: var(--muted); }

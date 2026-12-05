@@ -88,4 +88,11 @@
       }).catch(function () {});
     }, 30000);
   }
+
+  // gear pictures (Inkipedia): a piece the wiki has no picture for loses its empty frame
+  document.querySelectorAll("img.gear-img").forEach(function (im) {
+    function gone() { im.remove(); }
+    if (im.complete && im.naturalWidth === 0) gone();
+    else im.addEventListener("error", gone);
+  });
 })();

@@ -39,7 +39,7 @@ func TestSiteTemplates(t *testing.T) {
 		"profil": profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
 				Kills: []coopKill{{"Dorax", 2}}}}, CoopMore: []coopView{{PlayedAt: now, Stage: "S"}},
-			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}}},
+			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}, {Slot: "z", Name: "Aloha Shirt", Wiki: "https://splatoonwiki.org/wiki/Aloha_Shirt", Image: "https://cdn.wikimg.net/a.png"}}},
 		"plaza":     []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 		"connexion": map[string]any{"next": "/amis", "dev": false},
 	}
@@ -51,6 +51,9 @@ func TestSiteTemplates(t *testing.T) {
 				p := sitePage{Title: name, Nav: name, Me: &me, CSRF: "x", Data: data, Lang: l.Code, Path: "/amis?x=1"}
 				if err := siteTemplates[l.Code][strings.TrimSuffix(name, "2")].Execute(&buf, p); err != nil {
 					t.Fatalf("%s %s (festival %s): %v", l.Code, name, state, err)
+				}
+				if name == "profil" && !strings.Contains(buf.String(), `<a class="gear-name" href="https://splatoonwiki.org/wiki/Aloha_Shirt"`) {
+					t.Fatalf("%s: no gear link", l.Code)
 				}
 				if strings.Contains(buf.String(), "%!") {
 					t.Fatalf("%s %s: bad format argument in %q", l.Code, name, buf.String())

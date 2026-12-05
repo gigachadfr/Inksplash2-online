@@ -269,7 +269,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 
 func siteHeaders(rw http.ResponseWriter) {
 	h := rw.Header()
-	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; "+
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://cdn.discordapp.com https://cdn.wikimg.net data:; "+
 		"style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; script-src 'self'; "+
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	h.Set("X-Content-Type-Options", "nosniff")

@@ -29,7 +29,7 @@
   <div class="gear">{{range .Gear}}
     <div class="gear-item">
       <span class="gear-slot">{{.Slot}}</span>
-      <b>{{.Name}}</b>
+      {{if .Wiki}}<a class="gear-name" href="{{.Wiki}}" target="_blank" rel="noopener noreferrer">{{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="64" height="64">{{end}}<b>{{.Name}}</b></a>{{else}}<b>{{.Name}}</b>{{end}}
       <span class="ab main">{{if .Main}}{{.Main}}{{else}}?{{end}}</span>
       <span class="subs">{{range .Subs}}<span class="ab{{if not .}} locked{{end}}">{{if .}}{{.}}{{else}}🔒{{end}}</span>{{end}}</span>
     </div>{{end}}
