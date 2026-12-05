@@ -7,6 +7,9 @@ The game's code (Splatoon 2's `main` module, version **5.5.2**) is translated fr
 compiled for your CPU (Intel or AMD). There is no emulator: the game runs natively. The parts of the Switch's system
 are rewritten in C++ (network, accounts, saves, sound…), and rendering goes through Vulkan.
 
+**Community, help and announcements: [Discord](https://discord.gg/nTvYYHFYGR)** · Website:
+**[splat.giga-chad.eu](https://splat.giga-chad.eu)**
+
 > **No game files, keys or game code in this repository.** You need your own Splatoon 2 dumped from your Switch
 > (`prod.keys` + the `.nsp` files). The installer builds the game on your PC, from your files.
 
@@ -49,42 +52,46 @@ server status).
   aiming), gyro aiming simulated with the right stick on pads without one, **rumble**; the **mouse is the touch
   screen** (left button = finger: drawing posts, touch menus). Keyboard / mouse play is off (`INKSPLASH_KBM=1` to bring it back);
   60 fps in battle, 30 in the hub like on the Switch.
-- **amiibo**: when the game asks for one, a file picker opens: choose an amiibo dump (`.bin`) or a Flipper Zero
+- **amiibo**: when the game asks for one, press **R3** (right stick click) to open a file picker: choose an amiibo dump (`.bin`) or a Flipper Zero
   `.nfc` file (on Linux it opens as your desktop's own file dialog, floating over the game). The game's amiibo data is
   kept next to your saves (`userdata/amiibo/`); your file is never changed.
 
 **Online** (Inksplash2 server, [`server/`](server/))
 - **Sign-in with Discord**: your Discord name becomes your in-game name.
 - **Real matches between players at home** (Turf War, ranked rules): matchmaking on the server, then
-  **peer-to-peer** like on the Switch. Each game learns its public address and port from a public STUN server, so
+  **peer-to-peer** like on the Switch. A battle no longer waits for 8 players: after 90 seconds it starts with the
+  players present (2 or more). Each game learns its public address and port from a public STUN server, so
   home routers that change the port work, and players behind **CGNAT** (Starlink, 4G/5G boxes) can play too.
 - **Private battles** (join a friend's room) and **private Salmon Run** jobs.
 - **Friends**: real friend lists (requests, friend codes `SW-1234-5678-9012`), managed on the website or with the
   Discord bot; in the game you see and join your friends, with their **Discord avatar** and online status.
 - **Plaza posts**: drawings posted from the game's mailbox are uploaded and shown on the website.
-- **Salmon Run history**: each shift is recorded (stage, weapons, eggs, bosses, grade) and shown on your profile.
-- Stage / mode schedules, Salmon Run shifts and Splatfest content (BCAT) sent by the server.
+- **Battle and Salmon Run history**: each online battle (result, mode, stage, score, kills, deaths, specials, inked
+  turf, both teams) and each Salmon Run shift (stage, weapons, eggs, bosses, grade) is recorded and shown on your
+  profile, with the gear of your last battle.
+- **Splatfests**: made on the website (dates, teams, colours, pictures, Square decoration, Pearl and Marina's lines
+  in the game's languages) and sent to the game by the server, with the stage / mode schedules and Salmon Run shifts
+  (BCAT).
+
+**Website** ([splat.giga-chad.eu](https://splat.giga-chad.eu)), in the game's languages: schedules, Salmon Run,
+Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawings, server status.
 
 **Discord**
 - **Rich Presence**: your Discord profile shows what you are doing (in the Square, the lobby or a match of each mode,
   a Salmon Run shift, an Octo Canyon mission, an Octo Expansion station...), with the stage's picture. Nothing to set
   up: Discord just has to be open (`INKSPLASH_RPC=0` turns it off).
-- **Bot** on the community server: a live status message (services, players, machine), an updates channel (new
-  versions, Splatfests) and commands: `/friend`, `/online`, `/rotation`, `/salmon`, `/splatfest`, `/profile`,
-  `/status`.
+- **Bot** on the [community server](https://discord.gg/nTvYYHFYGR): a live status message (services, players,
+  machine), announcements, and the Splatfests: a Discord event a week before, a ping when the vote opens, and a
+  temporary **team role** for each player who voted (removed 2 days after the Splatfest). Commands: `/friend`,
+  `/online`, `/rotation`, `/salmon`, `/splatfest`, `/profile`, `/status`.
 
-## 🚧 In progress / not tested yet
+## 🚧 In progress / known issues
 
-- **NVIDIA** (Windows and Linux): the game can crash now and then inside the driver, while a frame is sent to the
-  GPU. Being investigated (Vulkan validation next). The OBS, Steam, Epic and RivaTuner overlay layers are now turned off for the game (set
-  `INKSPLASH_OVERLAYS=1` to keep them). After a crash, the launcher offers to send the crash report to the server.
-- A private room made **"with the Nintendo Switch Online app"** (lounge, app voice chat) can still fail: make the
-  room without it.
-- **Match history and gear on profiles**: the game's match results are recorded, their format is being decoded.
-- **Other players' plaza posts in the game** (the website already shows them), Ranked / League schedules on the
-  website and bot, rankings and replays: not done yet.
-- Known issues: a face is sometimes missing, the hub's jellyfish are stretched, part of the audio effects (reverb) is
-  disabled, and the title screen's version text is garbled on Windows.
+- **Next: other players' plaza posts in the game**, above their heads in the Square (the website already shows
+  them).
+- **First start:** the character's skin sometimes does not load, and the lighting can be wrong. It fixes itself as
+  soon as you go to another place and come back.
+- Not done yet: Ranked / League schedules on the website and bot, rankings and replays.
 
 ## 🖥️ The server
 

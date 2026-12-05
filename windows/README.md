@@ -50,14 +50,14 @@ Saves and logs: `%APPDATA%\Inksplash2`.
 **Controllers:** Xbox pads, DualSense and the **Pro Controller** (USB or Bluetooth) work, with rumble. To aim with the
 **gyro**, turn on motion controls in the game's options; pads without a gyro tilt with the right stick instead.
 
-**If the game crashes now and then (NVIDIA):** the overlay layers of OBS, Steam, Epic and RivaTuner are now turned
-off for the game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them). Also turn off the NVIDIA overlay
-(Alt+Z → settings) if it still happens.
+**If the game crashes:** send the crash report when `Play.bat` offers it, and tell us on the
+[Discord](https://discord.gg/nTvYYHFYGR). The overlay layers of OBS, Steam, Epic and RivaTuner are turned off for the
+game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them).
 
 **Mouse = touch screen:** hold the left button to draw (posts) or touch menus. Keyboard / mouse play is off by
 default (`set INKSPLASH_KBM=1` before `Play.bat` to bring it back).
 
-**amiibo:** when the game asks you to touch an amiibo, a file picker opens: choose an amiibo dump (`.bin`) or a
+**amiibo:** when the game asks you to touch an amiibo, press **R3** (right stick click) to open a file picker: choose an amiibo dump (`.bin`) or a
 Flipper Zero `.nfc` file. The game's amiibo data is kept in `%APPDATA%\Inksplash2\userdata\amiibo`; your file is never
 changed.
 
