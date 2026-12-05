@@ -78,3 +78,7 @@ windows/jeu/
 windows/Splatoon2/
 tools/extract/bin/
 tools/extract/obj/
+
+# go build output in the command folders
+server/cmd/*/inksplash2-*
+!server/cmd/*/*.go
