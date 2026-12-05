@@ -2,7 +2,7 @@
 # Builds the prebuilt files of an Inksplash2 installer release (no game code in any of them) and fills their sha256 in
 # tools/install/manifest.json:
 #   inksplash2-extract-3.exe / -3-linux   tools/extract (LibHac), self-contained .NET single file
-#   inksplash2-login-2-linux              server/cmd/inksplash2-login   (Windows: inksplash2-login-2.exe of the win-v1 release)
+#   inksplash2-login-2-linux              server/cmd/inksplash2-login   (Windows: inksplash2-login-2.exe, and inksplash2-windeps.zip, uploaded as they are)
 #   inksplash2-linuxkit-1.tar.xz          tools/release/build_linuxkit.sh
 #   Inksplash2-Setup.exe / -linux         the launcher and install wizard (tools/release/build_launcher.sh)
 # usage: publish.sh            build + manifest (nothing leaves this PC)
