@@ -601,4 +601,47 @@ void hook_f_36e150(Ctx* __restrict c) {
     f_36e150_orig(c);
 }
 
+// ---- plaza posts over other players' heads (2026-12-05): the Square's people manager (0xf4448c builds its lists when the
+// Square loads) takes the players to show from the save (recent players, [this+0x10]; and [this+0x30]) and later adds
+// the downloaded posts ([this+0x50], 0xf44d6c), dropping every post whose player (key at +0x140 of the 0x1a0-byte
+// player record) is already in the save's lists. Only those post players carry the drawing (kind 2, 0xf3f78c looks
+// the post up by that key); a recent player never does. With few players online, the posters are the recent players
+// too, and no drawing was ever shown. Hooked (gen.py --hook f4448c): after the lists are built, the save's entries
+// for players with a downloaded post (the posts manager's lists 0-2, key at +0x160 of each) are dropped instead, so
+// those players come as post players, with their drawing.
+void f_f4448c_orig(Ctx* __restrict c) __attribute__((weak));
+void hook_f_f4448c(Ctx* __restrict c) {
+    if (!f_f4448c_orig) return;
+    const u64 self = c->x[0];
+    f_f4448c_orig(c);
+    const u64 got = ld64(0x7102cfeac0ull);                  // the posts manager (Cmn::CoconutMgr side, main 5.5.2)
+    const u64 mgr = got ? ld64(got) : 0;
+    const u64 pm = mgr ? ld64(mgr + 0x248) : 0;
+    if (!self || !pm) return;
+    std::vector<u64> keys;
+    for (int l = 0; l < 3; l++) {
+        const u64 list = pm + 0x68 + l * 0x10;
+        const int n = (int)ld32(list);
+        const u64 arr = ld64(list + 8);
+        for (int i = 0; i < n && i < 64 && arr; i++)
+            if (u64 s = ld64(arr + i * 8)) keys.push_back(ld64(s + 0x160));
+    }
+    if (keys.empty()) return;
+    int dropped = 0;
+    for (u64 lst : {self + 0x10, self + 0x30}) {                // {int count, int capacity, u64 items, u64 free nodes}
+        int n = (int)ld32(lst);
+        const u64 arr = ld64(lst + 8);
+        for (int i = 0; i < n && arr;) {
+            const u64 e = ld64(arr + i * 8);
+            if (!e || std::find(keys.begin(), keys.end(), ld64(e + 0x140)) == keys.end()) { i++; continue; }
+            st64(e, ld64(lst + 0x10));                          // (the node back to the free list, like the game does)
+            st64(lst + 0x10, e);
+            for (int j = i; j + 1 < n; j++) st64(arr + j * 8, ld64(arr + (j + 1) * 8));
+            st32(lst, (u32)--n);
+            dropped++;
+        }
+    }
+    if (dropped) printf("[plaza] %d recent player(s) with a post come as post players (drawing shown)\n", dropped);
+}
+
 #include "discord_rpc.inc"

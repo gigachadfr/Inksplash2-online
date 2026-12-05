@@ -65,7 +65,8 @@ server status).
 - **Private battles** (join a friend's room) and **private Salmon Run** jobs.
 - **Friends**: real friend lists (requests, friend codes `SW-1234-5678-9012`), managed on the website or with the
   Discord bot; in the game you see and join your friends, with their **Discord avatar** and online status.
-- **Plaza posts**: drawings posted from the game's mailbox are uploaded and shown on the website.
+- **Plaza posts**: drawings posted from the game's mailbox are uploaded, shown on the website and, in the game, above
+  their authors' heads in other players' Inkopolis Square.
 - **Battle and Salmon Run history**: each online battle (result, mode, stage, score, kills, deaths, specials, inked
   turf, both teams) and each Salmon Run shift (stage, weapons, eggs, bosses, grade) is recorded and shown on your
   profile, with the gear of your last battle.
@@ -87,11 +88,9 @@ Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawin
 
 ## 🚧 In progress / known issues
 
-- **Next: other players' plaza posts in the game**, above their heads in the Square (the website already shows
-  them).
 - **First start:** the character's skin sometimes does not load, and the lighting can be wrong. It fixes itself as
   soon as you go to another place and come back.
-- Not done yet: Ranked / League schedules on the website and bot, rankings and replays.
+- Not done yet: rankings and replays.
 
 ## 🖥️ The server
 

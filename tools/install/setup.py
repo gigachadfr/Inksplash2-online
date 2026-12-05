@@ -39,8 +39,8 @@ EXE = '.exe' if WIN else ''
 MANIFEST = json.load(open(os.path.join(HERE, 'manifest.json'), encoding='utf-8'))
 FILES = MANIFEST[OSKEY]['files']
 # game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>, hle_online.cpp): 36e150 is the online matching
-# sequence's cMatching state (matchmaking countdown)
-GEN_HOOKS = '36e150'
+# sequence's cMatching state (matchmaking countdown), f4448c the Square's people lists (plaza posts of recent players)
+GEN_HOOKS = '36e150,f4448c'
 
 CACHE = WORK = OUT = GAME_DIR = INSTALL = None
 INPUTS = {}          # --keys / --title-keys / --base / --update / --dlc
