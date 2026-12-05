@@ -20,7 +20,7 @@ func TestScheduleReport(t *testing.T) {
 		return b.String()
 	}
 	ph, agree, disagree, err := s.parseScheduleReport(report(5))
-	if err != nil || agree != 12 || disagree != 0 || len(ph) != 12 || ph[1].Ranked.Rule != 2 || ph[0].League.Stages != [2]int64{7, 8} {
+	if err != nil || agree != 12 || disagree != 0 || len(ph) != 12 || ph[1].Ranked.Rule != 2 || ruleCodes[ph[1].Ranked.Rule] != "cVar" || ph[0].League.Stages != [2]int64{7, 8} {
 		t.Fatalf("good report: %v %d %d %+v", err, agree, disagree, ph[:2])
 	}
 	if _, agree, disagree, _ := s.parseScheduleReport(report(6)); agree != 0 || disagree != 12 {
@@ -33,7 +33,7 @@ func TestScheduleReport(t *testing.T) {
 		t.Fatal("short line accepted")
 	}
 	s.ranked = ph
-	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, 2, 3); len(got) != 3 || got[0].Rule != "cVgl" || got[0].Stage[0].ID != 7 {
+	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, 2, 3); len(got) != 3 || got[0].Rule != "cVlf" || got[0].Stage[0].ID != 7 {
 		t.Fatalf("league phases: %+v", got)
 	}
 	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, 0, 3); len(got) != 3 || got[0].Rule != "cPnt" || got[0].Stage[0].ID != 5 {

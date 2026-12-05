@@ -209,7 +209,7 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		if err != nil {
 			continue
 		}
-		rule := map[uint8]string{0: "cPnt", 1: "cVar", 2: "cVlf", 3: "cVgl", 4: "cVcl"}[v.Rule]
+		rule := ruleCodes[int(v.Rule)] // (the game's rule enum: ranked.go)
 		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
 			Win: v.Win, Me: vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
 		if r := nameOr(names.Rules, rule, ""); r != "" {

@@ -6,7 +6,7 @@ package main
 //	POST /api/schedule/report   (Bearer game token) one line per 2-hour phase of both months:
 //	  "P <start> <end> <hours>" then 4 entries "<rule> <stage count> <stage 0> <stage 1>", the phase's +0x14, +0x2c,
 //	  +0x5c and +0x44 entries: Regular, Ranked, Splatfest (Turf War, 3 stages: + the special stage), League
-//	  (rule: 0 cPnt, 1 cVar, 2 cVlf, 3 cVgl, 4 cVcl; times: Unix seconds)
+//	  (rule: 0 cPnt, 1 cVgl, 2 cVar, 3 cVlf, 4 cVcl; times: Unix seconds)
 //
 // The game draws the Turf War stages too, every 2 hours (the BCAT file's long Turf War periods are not what it shows:
 // a report of 744 phases agreed with them 3 times), so the report's Turf War replaces them. A report is kept when it
@@ -28,7 +28,9 @@ import (
 	"time"
 )
 
-var ruleCodes = map[int]string{0: "cPnt", 1: "cVar", 2: "cVlf", 3: "cVgl", 4: "cVcl"}
+// the game's rule enum (its own text: "cNone, cPnt, cVgl, cVar, cVlf, cVcl", cNone = -1); checked against the game's
+// schedule screen 2026-12-05
+var ruleCodes = map[int]string{0: "cPnt", 1: "cVgl", 2: "cVar", 3: "cVlf", 4: "cVcl"}
 
 type rankedEntry struct {
 	Rule   int      `json:"rule"`
