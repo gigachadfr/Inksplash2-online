@@ -24,13 +24,22 @@ func TestScheduleReport(t *testing.T) {
 		t.Fatalf("good report: %v %d %d %+v", err, agree, disagree, ph[:2])
 	}
 	if _, agree, disagree, _ := s.parseScheduleReport(report(6)); agree != 0 || disagree != 12 {
-		t.Fatalf("bad Turf War stage: %d agree %d disagree", agree, disagree)
+		t.Fatalf("other Turf War stage: %d agree %d disagree", agree, disagree)
+	}
+	if _, _, _, err := s.parseScheduleReport(strings.Replace(report(5), " 2 0 2 5 9 ", " 2 1 2 5 9 ", 1)); err == nil {
+		t.Fatal("Turf War entry with a ranked rule accepted")
 	}
 	if _, _, _, err := s.parseScheduleReport("P 1 2 3\n"); err == nil {
 		t.Fatal("short line accepted")
 	}
 	s.ranked = ph
-	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, true, 3); len(got) != 3 || got[0].Rule != "cVgl" || got[0].Stage[0].ID != 7 {
+	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, 2, 3); len(got) != 3 || got[0].Rule != "cVgl" || got[0].Stage[0].ID != 7 {
 		t.Fatalf("league phases: %+v", got)
+	}
+	if got := s.rankedPhases(t0.Add(3*time.Hour), nameTable{}, 0, 3); len(got) != 3 || got[0].Rule != "cPnt" || got[0].Stage[0].ID != 5 {
+		t.Fatalf("turf phases: %+v", got)
+	}
+	if got := s.rankedPhases(t0.Add(-5*time.Hour), nameTable{}, 1, 3); got != nil {
+		t.Fatalf("a report that does not reach now: %+v", got)
 	}
 }

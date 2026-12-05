@@ -8,8 +8,11 @@ package main
 //	  +0x5c and +0x44 entries: Regular, Ranked, Splatfest (Turf War, 3 stages: + the special stage), League
 //	  (rule: 0 cPnt, 1 cVar, 2 cVlf, 3 cVgl, 4 cVcl; times: Unix seconds)
 //
-// A report is kept only when its Turf War entries agree with the Turf War periods of the BCAT files (rule cPnt, the
-// same two stages): that proves it comes from the game and that it was read right. Kept in <data>/ranked.json.
+// The game draws the Turf War stages too, every 2 hours (the BCAT file's long Turf War periods are not what it shows:
+// a report of 744 phases agreed with them 3 times), so the report's Turf War replaces them. A report is kept when it
+// is consistent (2-hour phases one after the other, Turf War entries in cPnt, Ranked / League rules 1 to 4, known
+// stage ids) and comes from a signed-in player (logged); in <data>/ranked.json. A refused one is written to
+// <data>/ranked-refused.txt to look at.
 
 import (
 	"bufio"
@@ -33,10 +36,11 @@ type rankedEntry struct {
 }
 
 type rankedPhase struct {
-	Start  int64       `json:"start"`
-	End    int64       `json:"end"`
-	Ranked rankedEntry `json:"ranked"`
-	League rankedEntry `json:"league"`
+	Start   int64       `json:"start"`
+	End     int64       `json:"end"`
+	Regular rankedEntry `json:"regular"`
+	Ranked  rankedEntry `json:"ranked"`
+	League  rankedEntry `json:"league"`
 }
 
 func (s *scheduler) rankedPath() string {
@@ -69,6 +73,13 @@ func (s *scheduler) parseScheduleReport(body string) (out []rankedPhase, agree, 
 		}
 		if p.End-p.Start != int64(hours)*3600 || hours < 1 || hours > 24 {
 			return nil, 0, 0, fmt.Errorf("bad times %q", sc.Text())
+		}
+		p.Regular = rankedEntry{int(e[0][0]), [2]int64{e[0][2], e[0][3]}}
+		if p.Regular.Rule != 0 || p.Regular.Stages[0] < 0 || p.Regular.Stages[1] < 0 {
+			return nil, 0, 0, fmt.Errorf("bad Turf War entry %q", sc.Text())
+		}
+		if len(out) > 0 && out[len(out)-1].End != p.Start {
+			return nil, 0, 0, fmt.Errorf("gap before %q", sc.Text())
 		}
 		p.Ranked = rankedEntry{int(e[1][0]), [2]int64{e[1][2], e[1][3]}}
 		p.League = rankedEntry{int(e[3][0]), [2]int64{e[3][2], e[3][3]}}
@@ -107,12 +118,22 @@ func (w *Web) scheduleReport(rw http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.reload()
 	phases, agree, disagree, err := s.parseScheduleReport(string(body))
-	if err == nil && (agree < 10 || disagree > 0) {
-		err = fmt.Errorf("Turf War entries: %d agree, %d disagree with the BCAT periods", agree, disagree)
+	if err == nil && len(phases) < 24 {
+		err = fmt.Errorf("only %d phases", len(phases))
+	}
+	if err == nil && len(s.names.Stages) > 0 {
+		for _, p := range phases {
+			for _, id := range []int64{p.Regular.Stages[0], p.Regular.Stages[1], p.Ranked.Stages[0], p.Ranked.Stages[1], p.League.Stages[0], p.League.Stages[1]} {
+				if _, ok := s.names.Stages[fmt.Sprint(id)]; !ok && err == nil {
+					err = fmt.Errorf("unknown stage %d", id)
+				}
+			}
+		}
 	}
 	if err != nil {
 		first, _, _ := strings.Cut(string(body), "\n")
 		log.Printf("[sched] schedule report from %s (pid %d) refused: %v (first line %q)", a.Name, a.PID, err, first)
+		os.WriteFile(filepath.Join(filepath.Dir(s.namesPath), "ranked-refused.txt"), body, 0o600)
 		http.Error(rw, "refused", http.StatusUnprocessableEntity)
 		return
 	}
@@ -139,21 +160,21 @@ func (w *Web) scheduleReport(rw http.ResponseWriter, r *http.Request) {
 			os.Rename(tmp, s.rankedPath())
 		}
 	}
-	log.Printf("[sched] Ranked / League schedules from %s (pid %d): %d phases (%d Turf War checks)", a.Name, a.PID, len(phases), agree)
+	log.Printf("[sched] schedules from %s (pid %d): %d phases (Turf War like the BCAT periods: %d, unlike: %d)", a.Name, a.PID, len(phases), agree, disagree)
 	rw.WriteHeader(http.StatusNoContent)
 }
 
-// rankedPhases: the current and next n phases of one kind, in a website language (GetLang)
-func (s *scheduler) rankedPhases(now time.Time, n nameTable, league bool, count int) []TurfPhase {
+// rankedPhases: the current and next n phases of one kind (0 Turf War, 1 Ranked, 2 League), in a website language
+func (s *scheduler) rankedPhases(now time.Time, n nameTable, kind int, count int) []TurfPhase {
 	var out []TurfPhase
 	for _, p := range s.ranked {
 		if p.End <= now.Unix() || len(out) >= count {
 			continue
 		}
-		e := p.Ranked
-		if league {
-			e = p.League
+		if len(out) == 0 && p.Start > now.Unix() {
+			return nil // (the report does not reach now)
 		}
+		e := []rankedEntry{p.Regular, p.Ranked, p.League}[kind]
 		ph := TurfPhase{Start: time.Unix(p.Start, 0).UTC(), End: time.Unix(p.End, 0).UTC(), Rule: ruleCodes[e.Rule]}
 		ph.Mode = s.ruleName(n, ph.Rule)
 		for _, id := range e.Stages {

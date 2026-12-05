@@ -345,9 +345,12 @@ func (s *scheduler) GetLang(now time.Time, lang string) Schedule {
 			out.Coop = append(out.Coop, p)
 		}
 	}
-	out.Ranked = s.rankedPhases(now, n, false, 3)
-	out.League = s.rankedPhases(now, n, true, 3)
+	out.Ranked = s.rankedPhases(now, n, 1, 3)
+	out.League = s.rankedPhases(now, n, 2, 3)
 	out.RankedKnown = len(out.Ranked) > 0
+	if out.RankedKnown { // (the game's own 2-hour Turf War draw, from the same report: ranked.go)
+		out.Turf = s.rankedPhases(now, n, 0, 3)
+	}
 	if s.fest != nil {
 		f := *s.fest
 		f.State = festState(&f, now)
