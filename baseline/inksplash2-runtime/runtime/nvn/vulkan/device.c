@@ -1566,6 +1566,11 @@ void ui_window_init(void) {
     // name and the icon (branding/app-icon.png, installed by inksplash2.sh)
     SDL_SetHint(SDL_HINT_APP_ID, "inksplash2");
     SDL_SetAppMetadata("Inksplash2", NULL, "inksplash2");
+    // Xbox pads through the kernel's driver, not SDL's own HID access: over Bluetooth that one talks to the pad through
+    // uhid (BlueZ), and a slow answer held the main thread in the kernel until the hang watchdog closed the game
+    // (user 2026-12-05: Xbox Wireless Controller, "kernel wait uhid_hid_raw_request"); the kernel sends rumble from its
+    // own worker. No gyro is lost (Xbox pads have none). INKSPLASH_HIDAPI_XBOX=1: SDL's HID access again.
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, getenv("INKSPLASH_HIDAPI_XBOX") ? getenv("INKSPLASH_HIDAPI_XBOX") : "0");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     int win_w = 1280, win_h = 720;

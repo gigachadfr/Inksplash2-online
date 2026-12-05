@@ -113,6 +113,13 @@ string g_upd_sha;
 Env py_env() { return {{"PYTHONUTF8", "1"}, {"PYTHONUNBUFFERED", "1"}, {"-PYTHONHOME", ""}, {"-PYTHONPATH", ""}}; }
 string update_py() { return ipath(I.source) + "/tools/install/update.py"; }
 string setup_py() { return ipath(I.source) + "/tools/install/setup.py"; }
+// after update.py: the setup.py of the sources it just updated (DIR/src), whatever install.json says (an install made
+// from other sources, INKSPLASH_DEV_SOURCE, moves to DIR/src: its setup.py writes the new source into install.json)
+string updated_setup_py() {
+    string p = I.dir + "/src/tools/install/setup.py";
+    std::error_code ec;
+    return fs::exists(u8path(p), ec) ? p : setup_py();
+}
 
 void check_updates() {
     if (g_upd == 1) return;
@@ -134,7 +141,7 @@ void start_rebuild(bool update) {
             j.push(string("@@step 1 6 ") + T("job.sources"));
             if (int rc = job_run(j, {ipath(I.python), "-I", update_py(), "--install", I.dir}, py_env())) return rc;
         }
-        int rc = job_run(j, {ipath(I.python), "-I", setup_py(), "--install", I.dir, "--progress"}, py_env(), I.dir);
+        int rc = job_run(j, {ipath(I.python), "-I", update ? updated_setup_py() : setup_py(), "--install", I.dir, "--progress"}, py_env(), I.dir);
         return rc;
     }, [](Job& j) {
         if (j.status == 0) {
@@ -338,7 +345,7 @@ void page_home() {
     if (G.ended && G.crashed && !G.running) {
         ImGui::Dummy(ImVec2(0, 10 * g_scale));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.30f, 0.10f, 0.13f, 1));
-        ImGui::BeginChild("crash", ImVec2(0, 150 * g_scale), true);
+        ImGui::BeginChild("crash", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY);
         ImGui::PushFont(F_h2);
         ImGui::TextWrapped("%s", TF("home.crash", (int)G.code).c_str());
         ImGui::PopFont();
