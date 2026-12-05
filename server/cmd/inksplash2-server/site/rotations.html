@@ -34,6 +34,7 @@
 
 <section class="card salmon" id="salmon">
   <h2 class="sticker orange">Salmon Run</h2>
+  <div class="shift-grid">
   {{range $i, $p := .Coop}}
   <div class="shift">
     <p class="when">
@@ -47,6 +48,7 @@
     </div>
   </div>
   {{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
+  </div>
 </section>
 </div>
 {{end}}{{end}}

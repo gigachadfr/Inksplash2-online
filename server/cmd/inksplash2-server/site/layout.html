@@ -45,7 +45,7 @@
     </details>
   </div>
 </header>
-<main>
+<main{{if eq .Nav "rotations"}} class="wide"{{end}}>
 {{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
 {{template "content" .}}
 </main>

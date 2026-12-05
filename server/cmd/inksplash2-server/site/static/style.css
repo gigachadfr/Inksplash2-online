@@ -399,10 +399,15 @@ input[type="file"] { width: 100%; }
 .ranked-now { list-style: none; padding: 0; margin: .9rem 0 .4rem; display: grid; gap: .5rem; }
 .ranked-now li { background: rgba(0,0,0,.2); border-radius: 12px; padding: .5rem .8rem; font-size: .92rem; }
 
-/* ---- rotations page: the four modes in a 2 x 2 grid (Turf War, Ranked / League, Salmon Run), one column when narrow */
-.rot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; align-items: start; margin-bottom: 1.2rem; }
+/* ---- rotations page: the four modes in a 2 x 2 grid over the whole width (the page is wider than the others), one
+   column when narrow; Salmon Run's shifts two by two so that its card is as tall as the others */
+main.wide { width: min(2400px, 100%); }
+.rot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; align-items: stretch; margin-bottom: 1.2rem; }
 .rot-grid > .card { margin-bottom: 0; }
-.rot-grid .stage { min-height: 64px; }
-.rot-grid .shift-body { grid-template-columns: 1fr; }
-.rot-grid .shift-body .stage.wide { min-height: 64px; }
-@media (max-width: 860px) { .rot-grid { grid-template-columns: 1fr; } }
+.rot-grid .stage { min-height: 92px; }
+.shift-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 1.4rem; }
+.shift-grid .shift + .shift { border-top: 0; margin-top: 0; padding-top: 0; }
+.shift-grid .shift-body { grid-template-columns: 1fr; }
+.shift-grid .shift-body .stage.wide { min-height: 92px; }
+@media (max-width: 1250px) { .shift-grid { grid-template-columns: 1fr; } .shift-grid .shift + .shift { border-top: 1px dashed var(--line); margin-top: 1rem; padding-top: 1rem; } }
+@media (max-width: 900px) { .rot-grid { grid-template-columns: 1fr; } }
