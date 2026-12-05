@@ -108,6 +108,7 @@ void sset(const Setting& s, const string& v) {
 }
 
 // ---------------------------------------------------------------- updates
+std::atomic<bool> g_relaunch{false};   // (an update or a repair finished: restart the launcher)
 std::atomic<int> g_upd{0};   // 0 unknown, 1 checking, 2 up to date, 3 available, 4 failed
 string g_upd_sha;
 Env py_env() { return {{"PYTHONUTF8", "1"}, {"PYTHONUNBUFFERED", "1"}, {"-PYTHONHOME", ""}, {"-PYTHONPATH", ""}}; }
@@ -147,6 +148,12 @@ void start_rebuild(bool update) {
         if (j.status == 0) {
             load_install(I.dir);
             g_upd = 2;
+            // the launcher itself may have been replaced (setup.py renames the running one to .old): start the new one
+            // and close this one (this thread is the job's; SDL_PushEvent is thread-safe)
+            g_relaunch = true;
+            SDL_Event q{};
+            q.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&q);
         }
     });
 }
@@ -482,6 +489,16 @@ void settings_env(Env& env) {
             }
         if (!found) env.push_back({s.key, v});
     }
+}
+
+// after an update or a repair: the launcher to start once this one has closed (main.cpp), else ""
+string launcher_relaunch_target() {
+    if (!g_relaunch) return "";
+    string p = I.dir + "/" + plat::exe_name("Inksplash2");
+    std::error_code ec;
+    if (fs::exists(u8path(p), ec)) return p;
+    p = plat::exe_path();   // (a launcher outside the install folder: itself)
+    return p.size() > 4 && p.compare(p.size() - 4, 4, ".old") == 0 ? p.substr(0, p.size() - 4) : p;
 }
 
 void launcher_init() {   // (launcher.ini: loaded by main.cpp)

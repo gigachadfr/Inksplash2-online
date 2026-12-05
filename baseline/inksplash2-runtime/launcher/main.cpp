@@ -153,6 +153,7 @@ int main(int argc, char** argv) {
         if (!launcher && wizard_finished(next)) quit = true;
     }
     C.save();
+    if (launcher && next.empty()) next = launcher_relaunch_target();
     if (g_job.running) job_cancel();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
