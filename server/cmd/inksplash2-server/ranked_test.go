@@ -15,7 +15,7 @@ func TestScheduleReport(t *testing.T) {
 		var b strings.Builder
 		for i := 0; i < 12; i++ {
 			st := t0.Add(time.Duration(i) * 2 * time.Hour).Unix()
-			fmt.Fprintf(&b, "P %d %d 2 0 2 %d 9 %d 2 3 4 3 2 7 8 1 2 0 1\n", st, st+7200, turfStage, 1+i%4)
+			fmt.Fprintf(&b, "P %d %d 2 0 2 %d 9 %d 2 3 4 0 3 %d 9 3 2 7 8\n", st, st+7200, turfStage, 1+i%4, turfStage)
 		}
 		return b.String()
 	}

@@ -4,8 +4,9 @@ package main
 // the current and the next month. The runtime reads what the game drew and posts it (hle_online.cpp rot_report):
 //
 //	POST /api/schedule/report   (Bearer game token) one line per 2-hour phase of both months:
-//	  "P <start> <end> <hours>" then 4 entries "<rule> <stage count> <stage 0> <stage 1>":
-//	  Regular, Ranked, League, Splatfest (rule: 0 cPnt, 1 cVar, 2 cVlf, 3 cVgl, 4 cVcl; times: Unix seconds)
+//	  "P <start> <end> <hours>" then 4 entries "<rule> <stage count> <stage 0> <stage 1>", the phase's +0x14, +0x2c,
+//	  +0x5c and +0x44 entries: Regular, Ranked, Splatfest (Turf War, 3 stages: + the special stage), League
+//	  (rule: 0 cPnt, 1 cVar, 2 cVlf, 3 cVgl, 4 cVcl; times: Unix seconds)
 //
 // A report is kept only when its Turf War entries agree with the Turf War periods of the BCAT files (rule cPnt, the
 // same two stages): that proves it comes from the game and that it was read right. Kept in <data>/ranked.json.
@@ -70,7 +71,7 @@ func (s *scheduler) parseScheduleReport(body string) (out []rankedPhase, agree, 
 			return nil, 0, 0, fmt.Errorf("bad times %q", sc.Text())
 		}
 		p.Ranked = rankedEntry{int(e[1][0]), [2]int64{e[1][2], e[1][3]}}
-		p.League = rankedEntry{int(e[2][0]), [2]int64{e[2][2], e[2][3]}}
+		p.League = rankedEntry{int(e[3][0]), [2]int64{e[3][2], e[3][3]}}
 		for _, x := range []rankedEntry{p.Ranked, p.League} {
 			if x.Rule < 1 || x.Rule > 4 || x.Stages[0] < 0 || x.Stages[1] < 0 || x.Stages[0] > 200 || x.Stages[1] > 200 {
 				return nil, 0, 0, fmt.Errorf("bad entry %q", sc.Text())

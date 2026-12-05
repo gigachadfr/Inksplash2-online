@@ -64,7 +64,8 @@ void fr_fetch(const std::string& tok) {
 // for the current and the next month, into its VSSetting manager (main 5.5.2: *(*(*0x7102cfd5e8) + 0x30), 0x33358
 // bytes; filled by 0x32e248 -> 0x32ee28). Each month object: u32 capacity, u64 phases (+8), u32 phase count (+0x10);
 // a phase (0x78 bytes): u64 start, u64 end (+8), u32 hours (+0x10), then one 0x18-byte entry per kind {u32 rule,
-// u32 stage count, u32 stage[2], ...}: +0x14 Regular, +0x2c Ranked (Gachi), +0x5c League, +0x44 Splatfest. They are
+// u32 stage count, u32 stage[3], ...}: +0x14 Regular, +0x2c Ranked (Gachi), +0x44 League, +0x5c Splatfest (Turf War on
+// the 2 regular stages + the special one; seen in a report 2026-12-05). Sent in the order 0x14, 0x2c, 0x5c, 0x44. They are
 // sent to the server when they change (POST /api/schedule/report); the server checks them against the Turf War
 // phases it knows from the BCAT files before keeping them (schedule.go). INKSPLASH_NO_ROT_REPORT=1: off.
 extern "C" u64 g_rt_heap_base;
