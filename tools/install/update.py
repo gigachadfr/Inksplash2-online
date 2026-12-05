@@ -9,6 +9,14 @@ The commit of the source is in DIR/src/.version.
 """
 import io, json, os, shutil, sys, urllib.request, zipfile
 
+# UTF-8 output whatever the system's code page: the launcher reads it as UTF-8, and Windows gives a pipe its ANSI code
+# page (cp1252 cannot write Japanese or Russian: the first message failed); -I makes Python ignore PYTHONUTF8
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
+
 BRANCH = 'main'
 
 # messages in the launcher's language (INKSPLASH_UI_LANG; this file runs alone, from the launcher's copy: the table is here)

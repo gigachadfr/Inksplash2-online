@@ -22,6 +22,14 @@ Nothing built from the game may be shared: the game folder is for this player on
 """
 import ctypes, glob, hashlib, json, os, shutil, stat, subprocess, sys, tarfile, time, urllib.request, zipfile
 
+# UTF-8 output whatever the system's code page: the launcher reads it as UTF-8, and Windows gives a pipe its ANSI code
+# page (cp1252 cannot write Japanese or Russian: the first message failed); -I makes Python ignore PYTHONUTF8
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TR = os.path.join(ROOT, 'baseline', 'inksplash2-runtime')

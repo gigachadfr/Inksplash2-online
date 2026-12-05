@@ -108,8 +108,8 @@ func (b *bot) checkManifest() {
 			}
 			lines = append(lines, fmt.Sprintf("• [`%s`](%s) %s", c.SHA[:7], c.URL, title))
 		}
-		desc := "A new version of the game is available.\n**Launcher:** click **Mettre à jour** on the home page (or Outils → Mettre à jour). " +
-			"**Older Windows install:** run `update.bat`.\n"
+		desc := "A new version of the game is available.\n**Launcher:** click **Update** on its home page (or Tools → Update). " +
+			"**Older Windows install** (`Play.bat`): run `update.bat`.\n"
 		if len(lines) > 0 {
 			desc += "\n**Changes**\n" + strings.Join(lines, "\n")
 		}

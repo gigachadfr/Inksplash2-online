@@ -237,7 +237,7 @@ int run(const vector<string>& argv, const Env& env, const string& cwd, const std
     if (!ok) {
         CloseHandle(rd);
         if (job) CloseHandle(job);
-        if (on_line) on_line("impossible de lancer " + argv[0] + " (erreur " + std::to_string(GetLastError()) + ")");
+        if (on_line) on_line(TF("c.cant_start", argv[0].c_str(), std::to_string(GetLastError()).c_str()));
         return -1;
     }
     if (job) AssignProcessToJobObject(job, pi.hProcess);
@@ -261,6 +261,10 @@ int run(const vector<string>& argv, const Env& env, const string& cwd, const std
     int fds[2];
     if (pipe(fds) != 0) return -1;
     pid_t parent = getpid();
+    // (the message is made before fork, split around the error's place: the child only writes it)
+    string cant = TF("c.cant_start", argv[0].c_str(), "\x01");
+    size_t cut = cant.find('\x01');
+    string cant_pre = cant.substr(0, cut), cant_post = cut == string::npos ? "" : cant.substr(cut + 1);
     pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
@@ -280,7 +284,7 @@ int run(const vector<string>& argv, const Env& env, const string& cwd, const std
         for (auto& s : argv) a.push_back(const_cast<char*>(s.c_str()));
         a.push_back(nullptr);
         execvp(a[0], a.data());
-        fprintf(stderr, "impossible de lancer %s : %s\n", a[0], strerror(errno));
+        fprintf(stderr, "%s%s%s\n", cant_pre.c_str(), strerror(errno), cant_post.c_str());
         _exit(127);
     }
     close(fds[1]);

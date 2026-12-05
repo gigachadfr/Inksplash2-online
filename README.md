@@ -23,6 +23,8 @@ Start it. It asks for the install folder and your files (the game `.nsp`/`.xci`,
 hour**, depending on the PC). At the end it offers a desktop / menu shortcut to the **launcher**, where you sign in
 with Discord, change the game's settings, get the updates and press **Play**. Nothing is installed outside the folder
 you choose (saves, logs and account: `%APPDATA%\Inksplash2` / `~/.local/share/inksplash2`).
+The installer, the launcher and the website speak the game's languages (Japanese, English, French, German, Italian,
+Spanish, Dutch, Russian): your system's language by default, the flag button to change it.
 
 Without a window (tests, remote machines): `Inksplash2-Setup-linux --install DIR --base GAME.nsp --update UPDATE.nsp
 [--dlc DLC.nsp ...] --keys prod.keys`.

@@ -12,6 +12,7 @@ c.close | Fermer | Close | Schließen | Chiudi | Cerrar | Sluiten | Закрыт
 c.retry | Réessayer | Try again | Erneut versuchen | Riprova | Reintentar | Opnieuw proberen | Повторить | 再試行
 c.back | Retour | Back | Zurück | Indietro | Atrás | Terug | Назад | 戻る
 c.next | Suivant | Next | Weiter | Avanti | Siguiente | Volgende | Далее | 次へ
+c.cant_start | impossible de lancer %s (%s) | cannot start %s (%s) | %s kann nicht gestartet werden (%s) | impossibile avviare %s (%s) | no se puede iniciar %s (%s) | kan %s niet starten (%s) | не удалось запустить %s (%s) | %s を起動できません（%s）
 c.done | Terminé. | Done. | Fertig. | Fatto. | Listo. | Klaar. | Готово. | 完了しました。
 c.failed | Échec. | Failed. | Fehlgeschlagen. | Non riuscito. | Error. | Mislukt. | Ошибка. | 失敗しました。
 # jobs and downloads

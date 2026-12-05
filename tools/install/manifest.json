@@ -30,7 +30,7 @@
       },
       "extract": {
         "release": "inksplash2-extract-3.exe",
-        "sha256": "92bc981e5f08197b247fc14ecbf128fe8f2a9403d9120ac0aa3ce3697cddb819"
+        "sha256": "df6a577317b02806a6dc184d5ed4990aad5edcbf26624d99a477f9c11f2da6d1"
       },
       "login": {
         "url": "https://github.com/gigachadfr/Inksplash2-online/releases/download/win-v1/inksplash2-login-2.exe",
@@ -38,7 +38,7 @@
       },
       "launcher": {
         "release": "Inksplash2-Setup.exe",
-        "sha256": "663d0a77e2a8272efbe01f969e5f1f68dff98b6917ab9233ac55e34de765409d"
+        "sha256": "f59131d28c51a6bfa3a7aae8f210b59ecb4f0d77423b410ef2868e04bd559477"
       }
     }
   },
@@ -62,15 +62,15 @@
       },
       "extract": {
         "release": "inksplash2-extract-3-linux",
-        "sha256": "dbcb02fbc9f1f1c9df5dd9be0de9726ef51774e4d99d05a53c8b0a49fab18f0c"
+        "sha256": "3f45a930de6fd1d9ee14d4522a3e63e051f460de9182305dc2e2f1d34678cdc5"
       },
       "login": {
         "release": "inksplash2-login-2-linux",
-        "sha256": "5c05a04c238eda89901e5f18633531b6191abca6641f615ccc06f520ddfa5d29"
+        "sha256": "7747bab322d5c6ce012c65704c509c30d30de3b26ee22846bd091031fb09de52"
       },
       "launcher": {
         "release": "Inksplash2-Setup-linux",
-        "sha256": "ef3a8a994df58894f9fad7f81114c5e1808fc818a6fd401a554407a170febe92"
+        "sha256": "de685efdea3242e4ae705362e8146d4658f27423962a7bd81c4c6af5739dcde3"
       }
     }
   }
