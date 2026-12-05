@@ -9,13 +9,14 @@
 </a>
 {{end}}{{end}}
 
+<div class="rot-grid">
 <section class="card turf">
   <h2 class="sticker">{{rule "cPnt" "turf.title"}}</h2>
   {{range $i, $p := .Turf}}
   <div class="period">
     <p class="when">{{if eq $i 0}}<b>{{t "rot.now"}}</b>{{else}}<b>{{t "rot.next"}}</b>{{end}}
-      · <time datetime="{{iso $p.Start}}" data-fmt="date">{{when $p.Start}}</time>
-      {{if not $p.End.IsZero}}→ <time datetime="{{iso $p.End}}" data-fmt="date">{{when $p.End}}</time>{{end}}</p>
+      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time>
+      {{if not $p.End.IsZero}}→ <time datetime="{{iso $p.End}}" data-fmt="time">{{when $p.End}}</time>{{end}}</p>
     <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}</div>
   </div>
   {{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
@@ -47,6 +48,7 @@
   </div>
   {{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
 </section>
+</div>
 {{end}}{{end}}
 
 {{define "ranked"}}
@@ -56,7 +58,7 @@
   <div class="period">
     <p class="when">{{if eq $i 0}}<b>{{t "rot.now"}}</b>{{else}}<b>{{t "rot.next"}}</b>{{end}}
       · <span class="rule">{{$p.Mode}}</span>
-      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> → <time datetime="{{iso $p.End}}">{{when $p.End}}</time></p>
+      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> → <time datetime="{{iso $p.End}}" data-fmt="time">{{when $p.End}}</time></p>
     <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}</div>
   </div>
   {{end}}

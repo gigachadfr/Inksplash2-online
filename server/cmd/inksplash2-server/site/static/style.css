@@ -398,3 +398,11 @@ input[type="file"] { width: 100%; }
 .rule { font-weight: 700; color: var(--ink); }
 .ranked-now { list-style: none; padding: 0; margin: .9rem 0 .4rem; display: grid; gap: .5rem; }
 .ranked-now li { background: rgba(0,0,0,.2); border-radius: 12px; padding: .5rem .8rem; font-size: .92rem; }
+
+/* ---- rotations page: the four modes in a 2 x 2 grid (Turf War, Ranked / League, Salmon Run), one column when narrow */
+.rot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; align-items: start; margin-bottom: 1.2rem; }
+.rot-grid > .card { margin-bottom: 0; }
+.rot-grid .stage { min-height: 64px; }
+.rot-grid .shift-body { grid-template-columns: 1fr; }
+.rot-grid .shift-body .stage.wide { min-height: 64px; }
+@media (max-width: 860px) { .rot-grid { grid-template-columns: 1fr; } }

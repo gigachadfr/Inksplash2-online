@@ -30,7 +30,7 @@
       <div class="stages">
         {{range .Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}
       </div>
-      {{if not .End.IsZero}}<p class="muted">{{tpre "turf.until"}}<time datetime="{{iso .End}}" data-fmt="date">{{when .End}}</time>{{tsuf "turf.until"}}</p>{{end}}
+      {{if not .End.IsZero}}<p class="muted">{{tpre "turf.until"}}<time datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "turf.until"}}</p>{{end}}
     {{end}}{{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
     {{if .Sched.RankedKnown}}
     <ul class="ranked-now">

@@ -5,6 +5,7 @@
   var lang = document.documentElement.lang || "fr";
   var fmtFull = new Intl.DateTimeFormat(lang, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   var fmtDate = new Intl.DateTimeFormat(lang, { day: "numeric", month: "long", year: "numeric" });
+  var fmtTime = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" });
   var units = {}, rtf = null;
   try {
     ["day", "hour", "minute", "second"].forEach(function (u) {
@@ -54,7 +55,8 @@
   document.querySelectorAll("time:not([data-countdown]):not([data-ago])").forEach(function (t) {
     var at = Date.parse(t.getAttribute("datetime"));
     if (isNaN(at)) return;
-    t.textContent = t.dataset.fmt === "date" ? fmtDate.format(new Date(at)) : fmtFull.format(new Date(at));
+    var d = new Date(at);
+    t.textContent = t.dataset.fmt === "date" ? fmtDate.format(d) : t.dataset.fmt === "time" ? fmtTime.format(d) : fmtFull.format(d);
   });
   tick();
   setInterval(tick, 1000);
