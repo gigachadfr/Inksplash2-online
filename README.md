@@ -75,7 +75,8 @@ server status).
   (BCAT).
 
 **Website** ([splat.giga-chad.eu](https://splat.giga-chad.eu)), in the game's languages: schedules, Salmon Run,
-Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawings, server status.
+Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawings, rankings (Turf War splats and turf
+inked: today, this week, all time; League Battle teams), server status.
 
 **Discord**
 - **Rich Presence**: your Discord profile shows what you are doing (in the Square, the lobby or a match of each mode,
@@ -90,7 +91,7 @@ Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawin
 
 - **First start:** the character's skin sometimes does not load, and the lighting can be wrong. It fixes itself as
   soon as you go to another place and come back.
-- Not done yet: rankings and replays.
+- Not done yet: Ranked and X Rank rankings (they need real battles to finish decoding), replays.
 
 ## 🖥️ The server
 

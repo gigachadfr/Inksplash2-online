@@ -414,3 +414,18 @@ main.wide { width: min(2400px, 100%); }
 .shift-grid .shift-body .stage.wide { min-height: 92px; }
 @media (max-width: 1250px) { .shift-grid { grid-template-columns: 1fr; } .shift-grid .shift + .shift { border-top: 1px dashed var(--line); margin-top: 1rem; padding-top: 1rem; } }
 @media (max-width: 900px) { .rot-grid { grid-template-columns: 1fr; } }
+
+/* rankings */
+.rank-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1rem; }
+.rank-period h3 { margin: .2rem 0 .6rem; font-size: 1.05rem; }
+.rank-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.rank-row { display: grid; grid-template-columns: 2.2rem 1fr auto; align-items: center; gap: .6rem; background: rgba(0,0,0,.22); border-radius: 12px; padding: .45rem .7rem; }
+.rank-pos { font-weight: 800; text-align: center; }
+.rank-name { display: grid; min-width: 0; }
+.rank-name a { color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-name small { font-size: .78rem; }
+.rank-val { font-weight: 700; white-space: nowrap; }
+.rank-val small { font-weight: 400; color: var(--muted); }
+.rank-row.top1 .rank-pos { color: #ffd23f; }
+.rank-row.top2 .rank-pos { color: #d7dbe6; }
+.rank-row.top3 .rank-pos { color: #e8a26a; }

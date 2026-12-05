@@ -40,8 +40,13 @@ func TestSiteTemplates(t *testing.T) {
 			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
 				Kills: []coopKill{{"Dorax", 2}}}}, CoopMore: []coopView{{PlayedAt: now, Stage: "S"}},
 			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}, {Slot: "z", Name: "Aloha Shirt", Wiki: "https://splatoonwiki.org/wiki/Aloha_Shirt", Image: "https://cdn.wikimg.net/a.png"}}},
-		"plaza":     []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
-		"connexion": map[string]any{"next": "/amis", "dev": false},
+		"plaza": []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
+		"classements": rankingsData{Boards: []rankBoard{{Key: "rank.splats", Unit: "rank.unit_splats", Periods: []rankPeriod{
+			{Key: "rank.today", Entries: []rankEntry{{Pos: 1, PID: 1000, Name: "A", Value: 12, Battles: 3}, {Pos: 2, Name: "B", Value: 3, Battles: 1}}},
+			{Key: "rank.week"}, {Key: "rank.all"}}}},
+			League: []leagueView{{ID: "L1", Updated: now, Teams: []leagueTeamView{{Pos: 1, Point: 1800, Members: []string{"A", "B"}}}}}},
+		"classements2": rankingsData{},
+		"connexion":    map[string]any{"next": "/amis", "dev": false},
 	}
 	for _, l := range siteLangs {
 		for _, state := range []string{"announced", "running", "counting", "results", "past"} {

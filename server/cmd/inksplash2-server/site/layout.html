@@ -24,6 +24,7 @@
     <a href="/festival" {{if eq .Nav "festival"}}aria-current="page"{{end}}>{{t "nav.festival"}}</a>
     <a href="/amis" {{if eq .Nav "amis"}}aria-current="page"{{end}}>{{t "nav.friends"}}</a>
     <a href="/plaza" {{if eq .Nav "plaza"}}aria-current="page"{{end}}>{{t "nav.plaza"}}</a>
+    <a href="/classements" {{if eq .Nav "classements"}}aria-current="page"{{end}}>{{t "nav.rankings"}}</a>
     <a href="/statut" {{if eq .Nav "statut"}}aria-current="page"{{end}}>{{t "nav.status"}}</a>
     {{if .Admin}}<a href="/admin/festivals" {{if eq .Nav "admin"}}aria-current="page"{{end}}>Admin</a>{{end}}
   </nav>

@@ -338,6 +338,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
 	mux.HandleFunc("GET /plaza", w.pagePlaza)
+	mux.HandleFunc("GET /classements", w.pageRankings)
 	mux.HandleFunc("GET /admin/festivals", w.pageAdminFests)
 	mux.HandleFunc("POST /admin/festivals", w.postAdminFests)
 	mux.HandleFunc("GET /admin/festivals/{slug}", w.pageAdminFest)

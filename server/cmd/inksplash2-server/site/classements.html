@@ -1,0 +1,39 @@
+{{define "content"}}
+<h1 class="tilt">{{t "nav.rankings"}}</h1>
+<p class="lead">{{t "rank.lead"}}</p>
+
+{{range .Data.Boards}}{{$unit := .Unit}}
+<section class="card">
+  <h2 class="sticker{{if eq .Key "rank.ink"}} orange{{else}} pink{{end}}">{{t .Key}}</h2>
+  <div class="rank-periods">{{range .Periods}}
+    <div class="rank-period">
+      <h3>{{t .Key}}</h3>
+      {{if .Entries}}<ol class="rank-list">{{range .Entries}}
+        <li class="rank-row{{if le .Pos 3}} top{{.Pos}}{{end}}">
+          <span class="rank-pos">{{.Pos}}</span>
+          <span class="rank-name">{{if .PID}}<a href="/profil/{{.PID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}<small class="muted">{{t "rank.battles" .Battles}}</small></span>
+          <span class="rank-val">{{.Value}} <small>{{t $unit}}</small></span>
+        </li>{{end}}
+      </ol>{{else}}<p class="muted">{{t "rank.none"}}</p>{{end}}
+    </div>{{end}}
+  </div>
+</section>
+{{end}}
+
+<section class="card">
+  <h2 class="sticker purple">{{t "rank.league"}}</h2>
+  {{if .Data.League}}<div class="rank-periods">{{range .Data.League}}
+    <div class="rank-period">
+      <h3>{{.ID}} <small class="muted">(<time datetime="{{iso .Updated}}">{{when .Updated}}</time>)</small></h3>
+      <ol class="rank-list">{{range .Teams}}
+        <li class="rank-row{{if le .Pos 3}} top{{.Pos}}{{end}}">
+          <span class="rank-pos">{{.Pos}}</span>
+          <span class="rank-name">{{range $i, $m := .Members}}{{if $i}}, {{end}}{{$m}}{{end}}</span>
+          <span class="rank-val">{{.Point}} <small>{{t "rank.unit_league"}}</small></span>
+        </li>{{end}}
+      </ol>
+    </div>{{end}}
+  </div>{{else}}<p class="muted">{{t "rank.league_none"}}</p>{{end}}
+  <p class="muted small">{{t "rank.later"}}</p>
+</section>
+{{end}}

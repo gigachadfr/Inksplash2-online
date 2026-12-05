@@ -30,7 +30,8 @@ type App struct {
 	online     presence
 	mm         matchmaker
 	cids       atomic.Uint32
-	resultsDir string // (datastore.go: match results kept raw)
+	resultsDir string       // (datastore.go: match results kept raw)
+	league     *leagueStore // (rankings.go: League points, Ranking protocol)
 }
 
 func timeNow() time.Time { return time.Now() }
