@@ -570,35 +570,57 @@ HLE_AS(crypto_DecryptAes128Cbc, "_ZN2nn6crypto16DecryptAes128CbcEPvmPKvmS3_mS3_m
     c->x[0] = n;
 }
 
-// ---- matchmaking countdown (2026-12-04): versus matchmaking waits for a full session (8) forever; Salmon Run and the other
-// modes have a countdown that, at 0, raises the matching sequence's "close now" flag ([this+0xb8] bit 0x100) and the game
-// starts with the players present (it still wants at least 2 stations, all ready for 30 frames). 0x36e150 is the online
-// matching sequence's cMatching state (main 5.5.2; it moves to cMatchClosing when FUN_710036d574 holds): hooked (gen.py
-// --hook 36e150), it raises that flag after INKSPLASH_MATCH_COUNTDOWN seconds in cMatching (default 90, like the game's
-// own 5460-frame countdowns; 0 = off, the game's behaviour). Only the session's host decides, so the host's client counts.
+// ---- matchmaking countdown (2026-12-04, 2026-12-06): 0x36e150 is the online matching sequence's cMatching state (main
+// 5.5.2; state ids: 0xc cMatching, 0x10 cMatchClosing, 0x18 cTimeout). It moves to cMatchClosing when FUN_710036d574 holds:
+// a full session, or the "close now" flag [this+0xb8] bit 0x100 (the game then starts with the players present: at least
+// 2 stations, all ready for 30 frames). The countdown the game shows at the top right is the timer object [this+0x70]
+// (+0x18: frames left, +0x24: running flags); Salmon Run's sequence raises "close now" when its timer reaches 0
+// (0x373a64), versus matchmaking goes to cTimeout instead (0x36e2e0), and the match never started without 8 players.
+// Hooked (gen.py --hook 36e150): when that timer is at 0 the host raises "close now", and cTimeout is held off (the timer
+// reads 1 frame during the state's own update) so every client waits for the host's close; nothing starts before the
+// countdown ends (a full session still starts at once, as in the game). INKSPLASH_MATCH_COUNTDOWN=0: the game's behaviour.
 void f_36e150_orig(Ctx* __restrict c) __attribute__((weak));
 void hook_f_36e150(Ctx* __restrict c) {
     if (!f_36e150_orig) return;
-    static const int secs = [] {
+    static const bool on = [] {
         const char* e = getenv("INKSPLASH_MATCH_COUNTDOWN");
-        int v = e && *e ? atoi(e) : 90;
-        printf("[match] matchmaking countdown: %s\n", v > 0 ? (std::to_string(v) + " s, then the match starts with the players present (2 or more)").c_str() : "off (full sessions only)");
+        bool v = !(e && *e && atoi(e) == 0);
+        printf("[match] matchmaking countdown: %s\n", v ? "the match starts with the players present (2 or more) when the game's countdown ends"
+                                                         : "off (the game's behaviour: full sessions only, timeout at 0)");
         return v;
     }();
+    u64 me = c->x[0];
+    u64 tm = on ? ld64(me + 0x70) : 0;
+    u32 fl = tm ? ld32(tm + 0x24) : 0;
+    bool ended = tm && (fl >> 24) && (fl & 0xff) && ld32(tm + 0x18) == 0;
+    {   // the timer as the game keeps it, every ~10 s in cMatching (the first reports check the offsets above)
+        static u64 calls = 0;
+        static int nlog = 0;
+        if (tm && calls++ % 600 == 0 && nlog < 40) {
+            nlog++;
+            printf("[match] game countdown: %u of %u frames left, flags %08x, players %u-%u\n", ld32(tm + 0x18), ld32(tm + 0x10), fl,
+                   ld32(me + 0x7c), ld32(me + 0x80));
+        }
+    }
+    // safety net: the game's own timeout test above is what fires; should it never hold (a countdown the game does not run),
+    // the old rule after 150 s in cMatching (the game's countdowns are 91 s), logged, so matches still start below 8 players
     static u64 seq = 0;
     static std::chrono::steady_clock::time_point t0, last;
     auto now = std::chrono::steady_clock::now();
-    u64 me = c->x[0];
     if (me != seq || now - last > std::chrono::seconds(1)) { seq = me; t0 = now; }   // (a new stay in cMatching)
     last = now;
-    if (secs > 0 && now - t0 >= std::chrono::seconds(secs)) {
+    bool late = on && !ended && now - t0 >= std::chrono::seconds(150);
+    if (ended || late) {
         u32 f = ld32(me + 0xb8);
         if (!(f & 0x100)) {
-            st32(me + 0xb8, f | 0x100);
-            printf("[match] countdown over (%d s): the match starts with the players present\n", secs);
+            st32(me + 0xb8, f | 0x100);   // (read by FUN_710036d574 on the host only)
+            printf(ended ? "[match] countdown over: the match starts with the players present\n"
+                         : "[match] 150 s in matchmaking without the game's countdown ending: the match starts with the players present\n");
         }
+        if (ended) st32(tm + 0x18, 1);   // (not cTimeout while the close is pending)
     }
     f_36e150_orig(c);
+    if (ended && ld32(tm + 0x18) == 1) st32(tm + 0x18, 0);   // (the display stays at 0)
 }
 
 // ---- plaza posts over other players' heads (2026-12-05): the Square's people manager (0xf4448c builds its lists when the
