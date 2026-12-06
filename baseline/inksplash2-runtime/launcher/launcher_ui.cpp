@@ -6,6 +6,7 @@
 #include <fstream>
 #include <thread>
 
+#include "embed.h"       // (k_icon_png: the .inkshaders icon on Linux)
 #include "stb_image.h"   // (zlib decode: shader cache files; the implementation is in ui.cpp)
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);   // (stb_image_write, main.cpp)
 
@@ -680,6 +681,7 @@ bool nav_button(const char* label, Tab t) {
 
 // (the wizard imports an older install's shader cache found next to the game files it was given)
 string import_shader_cache(const string& from, const string& game_dir, bool quiet) { return import_shader_cache_(from, game_dir, quiet); }
+string g_open_file;
 int shader_file_cli(bool export_, const string& file) {   // (--export-shaders / --import-shaders-file: no window)
     Job j;
     g_job_echo = true;
@@ -719,6 +721,16 @@ void launcher_init() {   // (launcher.ini: loaded by main.cpp)
     fs::remove(u8path(plat::exe_path() + ".old"), ec);   // (left by an update of the launcher while it ran)
     if (C.on("check_updates", true) && g_shot_page < 0) check_updates();
     if (g_shot_page >= 0) g_tab = (Tab)g_shot_page;   // (tests: --shot --page N)
+    if (g_shot_page < 0) {   // .inkshaders files: this launcher's icon, opened by it (written again only when it changed)
+        string icon = I.dir + "/icon.png";
+        if (read_file(icon, 1 << 22) != string((const char*)k_icon_png, k_icon_png_len)) write_file(icon, string((const char*)k_icon_png, k_icon_png_len));
+        plat::register_file_type(plat::exe_path(), icon, T("tools.sh_filter"));
+    }
+    if (!g_open_file.empty()) {   // (a .inkshaders file opened with the launcher: imported, on the Tools page)
+        g_tab = T_TOOLS;
+        start_shader_import_file(g_open_file);
+        g_open_file.clear();
+    }
 }
 
 static bool g_quit_after_game = false, g_hidden = false;

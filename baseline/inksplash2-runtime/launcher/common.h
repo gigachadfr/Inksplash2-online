@@ -80,6 +80,8 @@ void open_path(const string& path);   // a folder or file in the file manager
 void open_url(const string& url);
 // shortcuts to target (the launcher): desktop and/or the start menu / applications menu; icon_png: the app icon (Linux)
 string make_shortcuts(const string& target, bool desktop, bool menu, const string& icon_png);
+// .inkshaders files: the launcher's icon, opened by it (--open FILE); for this user only (platform.cpp)
+void register_file_type(const string& launcher, const string& icon_png, const string& type_name);
 string exe_name(const string& base);  // base + ".exe" on Windows
 void set_executable(const string& path);
 }
@@ -164,6 +166,7 @@ bool load_install(const string& dir);
 // to show ("" when quiet and nothing was found)
 string import_shader_cache(const string& from, const string& game_dir, bool quiet);
 int shader_file_cli(bool export_, const string& file);   // the cache to / from one .inkshaders file, without a window
+extern string g_open_file;   // (main.cpp: --open FILE / a .inkshaders file given: imported once the launcher is up)
 string ipath(const string& rel);   // a path of install.json made absolute
 string state(const string& rel);   // plat::state_dir() + "/" + rel
 

@@ -416,4 +416,63 @@ string make_shortcuts(const string& target, bool desktop, bool menu, const strin
     return err;
 }
 
+// ---- .inkshaders files (2026-12-06): shown with the launcher's icon, opened by it (--open FILE: imported). For this user
+// only, no admin rights: HKCU\Software\Classes on Windows; on Linux a MIME type (~/.local/share/mime), its icon and a
+// hidden .desktop entry that handles it. Rewritten only when something differs (the install may have moved).
+#ifdef _WIN32
+static string reg_get(const wchar_t* key, const wchar_t* name) {
+    wchar_t buf[2048];
+    DWORD n = sizeof buf;
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, buf, &n) != ERROR_SUCCESS) return "";
+    int len = WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
+    string s(len > 0 ? len - 1 : 0, '\0');
+    if (len > 1) WideCharToMultiByte(CP_UTF8, 0, buf, -1, &s[0], len, nullptr, nullptr);
+    return s;
+}
+static bool reg_set(const wchar_t* key, const wchar_t* name, const string& v) {
+    if (reg_get(key, name) == v) return false;
+    std::wstring w = W(v);
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ, w.c_str(), (DWORD)((w.size() + 1) * sizeof(wchar_t)));
+    return true;
+}
+#endif
+
+void register_file_type(const string& launcher, const string& icon_png, const string& type_name) {
+#ifdef _WIN32
+    (void)icon_png;
+    string q = "\"" + launcher + "\"";
+    bool changed = false;
+    changed |= reg_set(L"Software\\Classes\\.inkshaders", nullptr, "Inksplash2.Shaders");
+    changed |= reg_set(L"Software\\Classes\\Inksplash2.Shaders", nullptr, type_name);
+    changed |= reg_set(L"Software\\Classes\\Inksplash2.Shaders\\DefaultIcon", nullptr, q + ",0");
+    changed |= reg_set(L"Software\\Classes\\Inksplash2.Shaders\\shell\\open\\command", nullptr, q + " --open \"%1\"");
+    if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);   // (Explorer redraws the icons)
+#else
+    string xdg = getenv("XDG_DATA_HOME") && *getenv("XDG_DATA_HOME") ? getenv("XDG_DATA_HOME") : home_dir() + "/.local/share";
+    const string mime = "application/x-inksplash2-shaders", icon_name = "application-x-inksplash2-shaders";
+    std::error_code ec;
+    auto update = [](const string& p, const string& data) {   // true when written (it differed)
+        if (read_file(p, 1 << 22) == data) return false;
+        std::error_code e;
+        fs::create_directories(u8path(p).parent_path(), e);
+        return write_file(p, data);
+    };
+    string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                 "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
+                 "  <mime-type type=\"" + mime + "\">\n    <comment>" + type_name + "</comment>\n"
+                 "    <icon name=\"" + icon_name + "\"/>\n    <glob pattern=\"*.inkshaders\"/>\n  </mime-type>\n</mime-info>\n";
+    if (update(xdg + "/mime/packages/inksplash2.xml", xml)) spawn_detached({"update-mime-database", xdg + "/mime"});
+    string icon = read_file(icon_png, 1 << 22);
+    if (!icon.empty() && update(xdg + "/icons/hicolor/256x256/mimetypes/" + icon_name + ".png", icon))
+        spawn_detached({"gtk-update-icon-cache", "-f", "-t", xdg + "/icons/hicolor"});
+    string entry = "[Desktop Entry]\nType=Application\nName=Inksplash2\nComment=" + type_name + "\nExec=\"" + launcher +
+                   "\" --open %f\nIcon=" + icon_png + "\nMimeType=" + mime + ";\nNoDisplay=true\nTerminal=false\n";
+    if (update(xdg + "/applications/inksplash2-shaders.desktop", entry)) {
+        spawn_detached({"update-desktop-database", xdg + "/applications"});
+        spawn_detached({"xdg-mime", "default", "inksplash2-shaders.desktop", mime});
+    }
+    (void)ec;
+#endif
+}
+
 }  // namespace plat

@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
         else if (a == "--wizard") force_wizard = true;
         else if (a == "--lang" && i + 1 < argc) setenv_lang = argv[++i];
         else if (a == "--lang-menu") g_shot_lang_menu = true;
+        else if (a == "--open" && i + 1 < argc) g_open_file = argv[++i];   // (a .inkshaders file: the file association)
+        else if (a.size() > 11 && a.compare(a.size() - 11, 11, ".inkshaders") == 0) g_open_file = a;   // (dropped on the exe)
         else if (a == "--version") {
             printf("%s\n", kVersion);
             return 0;
@@ -70,6 +72,10 @@ int main(int argc, char** argv) {
         if (string(argv[i]) == "--import-shaders") {
             if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
             printf("%s\n", import_shader_cache(argv[i + 1], ipath(I.game), false).c_str());
+            return 0;
+        } else if (string(argv[i]) == "--register-file-type") {   // (the .inkshaders association alone, then quit)
+            string icon = argv[i + 1];
+            plat::register_file_type(plat::exe_path(), icon, T("tools.sh_filter"));
             return 0;
         } else if (string(argv[i]) == "--export-shaders" || string(argv[i]) == "--import-shaders-file") {
             if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
