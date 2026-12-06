@@ -39,7 +39,8 @@ func TestSiteTemplates(t *testing.T) {
 		"profil": profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
 				Kills: []coopKill{{"Dorax", 2}}}}, CoopMore: []coopView{{PlayedAt: now, Stage: "S"}},
-			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}, {Slot: "z", Name: "Aloha Shirt", Wiki: "https://splatoonwiki.org/wiki/Aloha_Shirt", Image: "https://cdn.wikimg.net/a.png"}}},
+			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}, {Slot: "z", Name: "Aloha Shirt", Wiki: "https://splatoonwiki.org/wiki/Aloha_Shirt", Image: "https://cdn.wikimg.net/a.png", Kind: 1, ID: 1, Skill: 3, Price: 1200}},
+			Order: &orderView{Name: "Aloha Shirt", Slot: "x", Ability: "Run Speed Up", Price: 1200, From: "A", At: now}},
 		"plaza": []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 		"classements": rankingsData{Boards: []rankBoard{{Key: "rank.splats", Unit: "rank.unit_splats", Periods: []rankPeriod{
 			{Key: "rank.today", Entries: []rankEntry{{Pos: 1, PID: 1000, Name: "A", Value: 12, Battles: 3}, {Pos: 2, Name: "B", Value: 3, Battles: 1}}},
@@ -59,6 +60,9 @@ func TestSiteTemplates(t *testing.T) {
 				}
 				if name == "profil" && !strings.Contains(buf.String(), `<a class="gear-name" href="https://splatoonwiki.org/wiki/Aloha_Shirt"`) {
 					t.Fatalf("%s: no gear link", l.Code)
+				}
+				if name == "profil" && (strings.Count(buf.String(), `action="/commander"`) != 2 || !strings.Contains(buf.String(), `name="kind" value="1"`)) {
+					t.Fatalf("%s: SplatNet order forms missing", l.Code)
 				}
 				if strings.Contains(buf.String(), "%!") {
 					t.Fatalf("%s %s: bad format argument in %q", l.Code, name, buf.String())

@@ -32,8 +32,22 @@
       {{if .Wiki}}<a class="gear-name" href="{{.Wiki}}" target="_blank" rel="noopener noreferrer">{{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="64" height="64">{{end}}<b>{{.Name}}</b></a>{{else}}<b>{{.Name}}</b>{{end}}
       <span class="ab main">{{if .Main}}{{.Main}}{{else}}?{{end}}</span>
       <span class="subs">{{range .Subs}}<span class="ab{{if not .}} locked{{end}}">{{if .}}{{.}}{{else}}🔒{{end}}</span>{{end}}</span>
+      {{if .Price}}<form class="gear-order" method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="order"><input type="hidden" name="pid" value="{{$.Data.P.PID}}"><input type="hidden" name="kind" value="{{.Kind}}"><button class="btn small" title="{{t "order.hint"}}">🛒 {{t "order.button" .Price}}</button></form>{{end}}
     </div>{{end}}
   </div>
+</section>
+{{end}}
+
+{{with .Order}}
+<section class="card order-card">
+  <h2 class="sticker orange">{{t "order.title"}}</h2>
+  <div class="gear-item">
+    {{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="64" height="64">{{end}}
+    <div><b>{{.Name}}</b> <span class="muted small">({{.Slot}})</span><br>
+    <span class="ab main">{{.Ability}}</span> · {{t "order.price" .Price}}{{if .From}} · <span class="muted small">{{t "order.from" .From}}</span>{{end}}</div>
+  </div>
+  <p class="muted small">{{t "order.pickup"}}</p>
+  <form method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="cancel"><button class="btn small">{{t "order.cancel"}}</button></form>
 </section>
 {{end}}
 

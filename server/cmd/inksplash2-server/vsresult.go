@@ -129,6 +129,9 @@ type gearView struct {
 	Subs       []string // ("" : slot not unlocked yet)
 	Image      string   // (Inkipedia's picture of it, "" when its English name is unknown)
 	Wiki       string   // (its Inkipedia page)
+	// SplatNet order (orders.go): kind 0 head / 1 clothes / 2 shoes, the gear and its main ability; Price 0 = Murch cannot
+	// order it (amiibo, Octo Expansion, Splatfest gear...) or its main ability is unknown
+	Kind, ID, Skill, Price int
 }
 
 // gearWiki: the Inkipedia page and picture of a piece of gear from its English name ("Aloha Shirt"); kind: Headgear,
@@ -170,7 +173,11 @@ func (w *Web) gearViews(p vsPlayer, n nameTable, lang string) []gearView {
 	for i, slot := range []string{tr(lang, "gear.head"), tr(lang, "gear.clothes"), tr(lang, "gear.shoes")} {
 		g := p.Gear[i]
 		table := []map[string]string{n.Head, n.Clothes, n.Shoes}[i]
-		gv := gearView{Slot: slot, Name: nameOr(table, g.ID, fmt.Sprint("Équipement ", g.ID))}
+		gv := gearView{Slot: slot, Name: nameOr(table, g.ID, fmt.Sprint("Équipement ", g.ID)), Kind: i, ID: int(g.ID), Skill: -1}
+		if len(g.Abilities) > 0 && g.Abilities[0] != 255 {
+			gv.Skill = int(g.Abilities[0])
+			gv.Price = n.Prices[fmt.Sprint(i)][fmt.Sprint(g.ID)]
+		}
 		en := siteNames("en-US")
 		gv.Wiki, gv.Image = gearWiki([]string{"Headgear", "Clothing", "Shoes"}[i], nameOr([]map[string]string{en.Head, en.Clothes, en.Shoes}[i], g.ID, ""))
 		for k, a := range g.Abilities {

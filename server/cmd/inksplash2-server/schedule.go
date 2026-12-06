@@ -35,6 +35,8 @@ type nameTable struct {
 	Clothes    map[string]string `json:"gear_clothes"`
 	Shoes      map[string]string `json:"gear_shoes"`
 	Abilities  map[string]string `json:"abilities"`
+	// shop price of the gear Murch can order, by kind ("0" head, "1" clothes, "2" shoes) then id (orders.go)
+	Prices map[string]map[string]int `json:"gear_price"`
 }
 
 type Stage struct {

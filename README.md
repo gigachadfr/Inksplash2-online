@@ -70,6 +70,8 @@ server status).
 - **Battle and Salmon Run history**: each online battle (result, mode, stage, score, kills, deaths, specials, inked
   turf, both teams) and each Salmon Run shift (stage, weapons, eggs, bosses, grade) is recorded and shown on your
   profile, with the gear of your last battle.
+- **SplatNet gear orders**: order on the website a piece of gear seen on a player's profile (with its main ability),
+  then pick it up in the game from Murch in the Square and pay its shop price, as with the SplatNet 2 shop.
 - **Splatfests**: made on the website (dates, teams, colours, pictures, Square decoration, Pearl and Marina's lines
   in the game's languages) and sent to the game by the server, with the stage / mode schedules and Salmon Run shifts
   (BCAT).

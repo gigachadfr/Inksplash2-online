@@ -32,6 +32,7 @@ type App struct {
 	cids       atomic.Uint32
 	resultsDir string       // (datastore.go: match results kept raw)
 	league     *leagueStore // (rankings.go: League points, Ranking protocol)
+	orders     *orderStore  // (orders.go: SplatNet gear orders, picked up from Murch)
 }
 
 func timeNow() time.Time { return time.Now() }

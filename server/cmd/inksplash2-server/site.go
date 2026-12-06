@@ -331,6 +331,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /statut", w.pageStatus)
 	mux.HandleFunc("GET /amis", w.pageFriends)
 	mux.HandleFunc("POST /amis", w.postFriends)
+	mux.HandleFunc("POST /commander", w.postOrder) // (orders.go: SplatNet gear orders)
 	mux.HandleFunc("GET /profil", func(rw http.ResponseWriter, r *http.Request) {
 		if a := w.signedIn(rw, r); a != nil {
 			http.Redirect(rw, r, fmt.Sprintf("/profil/%d", a.PID), http.StatusSeeOther)
@@ -564,6 +565,7 @@ type profileData struct {
 	VS       []vsView   // (vsresult.go: battles, newest first)
 	VSGroups []vsGroup  // (the same by battle kind)
 	Gear     []gearView // (the gear of the newest battle)
+	Order    *orderView // (orders.go: the viewer's current SplatNet order)
 }
 
 // vsGroup: the battles of one kind (Turf War, Ranked...): the newest ones shown, the others behind "see more"
@@ -616,6 +618,7 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	d.Order = w.orderViewOf(me.PID, langOf(r))
 	d.Coop = w.coopResults(a.PID, 30, langOf(r))
 	if len(d.Coop) > profileShown {
 		d.Coop, d.CoopMore = d.Coop[:profileShown], d.Coop[profileShown:]

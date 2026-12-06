@@ -79,6 +79,7 @@ func main() {
 	posts := openDataStore(filepath.Join(*data, "datastore"))
 	app.registerPosts(posts)
 	app.registerRanking(openLeagueStore(filepath.Join(*data, "league.json")))
+	app.registerOrders(openOrderStore(filepath.Join(*data, "orders.json")))
 	app.registerNATTraversal()
 
 	if *behindProxy {
