@@ -359,7 +359,8 @@ def lift(t, data):
     g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
     gen_main = [py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main'), '--hook', GEN_HOOKS]
     if not done('gen', stamp):
-        shutil.rmtree(gen, ignore_errors=True)
+        # regenerated in place: gen.py rewrites only the files whose code changed, so an update that fixes the recompiler
+        # recompiles only the parts of the game it touches (rmtree made every player rebuild the whole game)
         run(gen_main, 'gen_main.log', env=env)
         run([py, g, os.path.join(img, 'sdk'), os.path.join(img, 'funcs_sdk.json'), os.path.join(gen, 'sdk'),
              '--base', '0x7180000000', '--prefix', 's', '--plt-all'], 'gen_sdk.log', env=env)

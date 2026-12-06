@@ -407,17 +407,24 @@ class Emitter:
         anchor_reg, idx_reg = addm[1], addm[2]
         if swapped: anchor_reg, idx_reg = idx_reg, anchor_reg   # `add d, d, base`: base is the anchor, d the entry
         k, amt = parse_mod(addm[3]) if len(addm) == 4 else ('', 0)
-        anchor = None; load = None; li = i
+        anchor = None; load = None; li = i; idx_done = False
         for wi in range(len(window) - 1, -1, -1):
             a, sz, m, o = window[wi]
             ops = split_ops(o)
             if m == 'adr' and rn(ops[0]) == rn(anchor_reg) and anchor is None:
                 anchor = imm(ops[1])
             # the table load comes before the add and is register-indexed (f_cc9..: `ldrh w12,[x13,x9,lsl #1]`, then
-            # x12 reused by `ldr x12,[sp,#0x88]` between the add and the br)
-            if (m in ('ldrb', 'ldrh', 'ldrsw', 'ldrsb', 'ldrsh', 'ldr') and rn(ops[0]) == rn(idx_reg) and load is None
-                    and wi < ai and len(ops) > 1 and (mo := MEM.match(ops[1])) and mo.group(2) and GPR.match(split_ops(mo.group(2))[0])):
-                load = (m, ops); li = max(0, i - W) + wi
+            # x12 reused by `ldr x12,[sp,#0x88]` between the add and the br). It must be the nearest write of the entry
+            # register before the add: f_806cb4 has two switches back to back, and the second one's
+            # `adrp x8; add x8,#0x2b0; ldrsw x9,[x8,x9,lsl #2]; add x8,x9,x8; br x8`, read in the unswapped order, took the
+            # FIRST switch's `ldrsw x8,[x9,x8,lsl #2]` 9 instructions up across the adrp/add that rewrote x8: its cases got
+            # the first table, and its own case 0x806dd8 trapped (player 2026-12-06, every entry into BossLastKing).
+            if wi < ai and not idx_done and load is None and ops and rn(ops[0]) == rn(idx_reg) \
+                    and m not in NOWRITE_D and not m.startswith('st'):
+                idx_done = True
+                if (m in ('ldrb', 'ldrh', 'ldrsw', 'ldrsb', 'ldrsh', 'ldr') and len(ops) > 1 and (mo := MEM.match(ops[1]))
+                        and mo.group(2) and GPR.match(split_ops(mo.group(2))[0])):
+                    load = (m, ops); li = max(0, i - W) + wi
         if load is None: return None
         m, ops = load
         mm = MEM.match(ops[1])
@@ -1474,6 +1481,11 @@ def main():
         tu_refs |= em.cur_refs; tu_imps |= em.cur_imps
         if tu_n >= tu_insns: flush()
     flush()
+    # (regenerated in place, setup.py: tu files past the new count would still be compiled and define functions twice)
+    for k in range(tu_idx, tu_idx + 10000):
+        p_ = os.path.join(outdir, f'tu_{k:03d}.cpp')
+        if not os.path.exists(p_): break
+        os.remove(p_)
     # function table + import thunks
     with Out(os.path.join(outdir, 'ftab.cpp')) as f:
         f.write('// generated\n#include "rt.h"\n')
