@@ -119,7 +119,8 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
     // A full memory heap fails the allocation of its best type (a Steam Deck has a 1 GB VRAM carve-out next to ~8 GB of GTT): the
     // next best type of the same request is tried before giving up (`need` flags stay required, so the alias mirror's
     // DEVICE_LOCAL buffer still fails cleanly and exec.c falls back).
-    uint32_t bits = req.memoryTypeBits;
+    uint32_t bits = req.memoryTypeBits, spill_back = 0;   // spill_back: the VRAM types, when the limit sent us elsewhere
+    VkMemoryPropertyFlags want0 = want;
     if (a->vram_cap && !(need & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && heap_bytes[a->vram_heap] + req.size > vram_limit(a)) {
         uint32_t other = 0;
         for (uint32_t i = 0; i < a->mp.memoryTypeCount; i++)
@@ -128,6 +129,7 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
             static int logged;
             if (!logged++) fprintf(stderr, "[vma] VRAM limit reached (%llu MB in use): further allocations in the other heap\n",
                                    (unsigned long long)(heap_bytes[a->vram_heap] >> 20));
+            spill_back = bits & ~other;
             bits &= other;
             want &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
         }
@@ -156,6 +158,18 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
                         (unsigned long long)(req.size >> 10));
         }
         bits &= ~(1u << t);
+        if (!bits && spill_back) {
+            // The other heap is full too (2026-12-06, AMD RX 7900 GRE on Windows: system memory for the GPU refused past
+            // 3.5 GB while 4+ GB of the 16 GB of VRAM were still free; the game stopped on a fatal image creation): our limit
+            // is a preference, the real end is the driver's, so back to VRAM past the limit.
+            static int logged;
+            if (logged++ < 4)
+                fprintf(stderr, "[vma] other heap full for %llu KB: back to VRAM past our limit (%llu MB in use there)\n",
+                        (unsigned long long)(req.size >> 10), (unsigned long long)(heap_bytes[a->vram_heap] >> 20));
+            bits = spill_back;
+            spill_back = 0;
+            want = want0;
+        }
         if (!bits) return r;
     }
     al->type = (uint32_t)t; al->size = req.size; al->tag = (uint32_t)vma_shim_tag & 7;

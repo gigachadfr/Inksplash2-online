@@ -593,6 +593,25 @@ void page_settings() {
     ImGui::PushFont(F_small);
     text_col(COL_DIM, "%s", T("set.adv_text"));
     ImGui::PopFont();
+    {   // the game's extra options (options.txt, one NAME=value per line), edited here; saved when the field is left
+        static char buf[8192];
+        static bool loaded = false;
+        static string saved_msg;
+        if (!loaded) {
+            loaded = true;
+            snprintf(buf, sizeof buf, "%s", read_file(state("options.txt"), sizeof buf - 1).c_str());
+        }
+        ImGui::PushFont(F_small);
+        text_col(COL_DIM, "%s", T("set.args_help"));
+        ImGui::PopFont();
+        ImGui::InputTextMultiline("##args", buf, sizeof buf, ImVec2(-1, 130 * g_scale), ImGuiInputTextFlags_AllowTabInput);
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            string t = buf;
+            if (!t.empty() && t.back() != '\n') t += "\n";
+            saved_msg = write_file(state("options.txt"), t) ? T("set.args_saved") : T("set.args_fail");
+        }
+        if (!saved_msg.empty()) text_col(COL_DIM, "%s", saved_msg.c_str());
+    }
     if (ImGui::Button(T("set.open_options"))) {
         string p = state("options.txt");
         std::error_code ec;
