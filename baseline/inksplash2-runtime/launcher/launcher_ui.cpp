@@ -185,7 +185,56 @@ string backup_saves() {
     if (ec) return TF("tools.copy_fail", ec.message().c_str());
     return TF("tools.copied", path_str(dst).c_str());
 }
-string g_tool_msg;
+string g_tool_msg, g_shader_msg;
+
+// ---- shader caches of an older install (2026-12-06): the git version ran the game from windows/Splatoon2 (Play.bat), so its
+// cache is windows/Splatoon2/cache; a launcher install runs it from <install>/game. The runtime's cache files are keyed by
+// content (spirv/<hash>.spv, code/<hash>.bin|.c1) or are record streams it dedupes (precompile.bin: an older one is appended),
+// plus the driver's pipeline cache (the larger one is kept). The picked folder may be the old repository, its windows or
+// Splatoon2 folder, another install, a build folder or the cache folder itself.
+static bool is_cache_dir(const fs::path& d) {
+    std::error_code ec;
+    return fs::exists(d / "precompile.bin", ec) || fs::is_directory(d / "spirv", ec) || fs::is_directory(d / "code", ec);
+}
+static fs::path find_cache(const fs::path& p) {
+    for (const fs::path& c : {p, p / "cache", p / "Splatoon2" / "cache", p / "windows" / "Splatoon2" / "cache", p / "game" / "cache",
+                              p.parent_path() / "Splatoon2" / "cache", p.parent_path() / "cache"})
+        if (is_cache_dir(c)) return c;
+    return {};
+}
+string import_shader_cache_(const string& from, const string& game_dir, bool quiet) {
+    std::error_code ec;
+    fs::path src = find_cache(u8path(from)), dst = u8path(game_dir) / "cache";
+    if (src.empty()) return quiet ? string() : TF("tools.sh_none", from.c_str());
+    if (fs::exists(dst, ec) && fs::equivalent(src, dst, ec)) return quiet ? string() : T("tools.sh_same");
+    fs::create_directories(dst, ec);
+    string key = path_str(fs::weakly_canonical(src, ec)), marks = read_file(path_str(dst / "imported.txt"), 1 << 20);
+    bool again = ("\n" + marks).find("\n" + key + "\n") != string::npos;
+    int n = 0;
+    for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        fs::path rel = fs::relative(it->path(), src, ec), to = dst / rel;
+        string r = path_str(rel.generic_string());
+        if (ec || r.rfind("miss/", 0) == 0 || r == "imported.txt" || r.find(".tmp") != string::npos) { ec.clear(); continue; }
+        fs::create_directories(to.parent_path(), ec);
+        if (!fs::exists(to, ec)) {
+            if (fs::copy_file(it->path(), to, ec)) n++;
+        } else if (r == "precompile.bin") {
+            if (again) continue;   // (already appended once)
+            std::ifstream in(it->path(), std::ios::binary);
+            std::ofstream out(to, std::ios::binary | std::ios::app);
+            if (in && out) { out << in.rdbuf(); n++; }
+        } else if (r.rfind("vk_pipelines", 0) == 0 && fs::file_size(it->path(), ec) > fs::file_size(to, ec)) {
+            if (fs::copy_file(it->path(), to, fs::copy_options::overwrite_existing, ec)) n++;
+        }
+        ec.clear();
+    }
+    if (!again) {
+        std::ofstream mk(dst / "imported.txt", std::ios::app);
+        mk << key << "\n";
+    }
+    return TF("tools.sh_done", n, path_str(src).c_str());
+}
 
 // ---------------------------------------------------------------- widgets
 void section(const char* t) {
@@ -443,6 +492,20 @@ void page_tools() {
     section("tools.saves");
     if (ImGui::Button(T("tools.backup"))) g_tool_msg = backup_saves();
     if (!g_tool_msg.empty()) text_col(COL_DIM, "%s", g_tool_msg.c_str());
+    section("tools.shaders");
+    ImGui::PushFont(F_small);
+    ImGui::PushTextWrapPos(0);
+    text_col(COL_DIM, "%s", T("tools.sh_help"));
+    ImGui::PopTextWrapPos();
+    ImGui::PopFont();
+    ImGui::BeginDisabled(G.running || G.starting);
+    if (ImGui::Button(T("tools.sh_import"))) pick_folder("shaders", plat::home_dir());
+    ImGui::EndDisabled();
+    {
+        vector<string> got;
+        if (picked("shaders", got) && !got.empty()) g_shader_msg = import_shader_cache_(got[0], ipath(I.game), false);
+    }
+    if (!g_shader_msg.empty()) text_col(COL_DIM, "%s", g_shader_msg.c_str());
     section("tools.updates");
     ImGui::TextUnformatted(T(("upd." + std::to_string(g_upd.load())).c_str()));
     ImGui::BeginDisabled(g_job.running || G.running || G.starting);
@@ -473,6 +536,9 @@ bool nav_button(const char* label, Tab t) {
     return r;
 }
 }  // namespace
+
+// (the wizard imports an older install's shader cache found next to the game files it was given)
+string import_shader_cache(const string& from, const string& game_dir, bool quiet) { return import_shader_cache_(from, game_dir, quiet); }
 
 // every setting as the launcher shows it (the default too: the runtime's own default can differ, e.g. the frame rate
 // counter is on in fullscreen when INKSPLASH_FPS_OVERLAY is unset); an empty value is left out

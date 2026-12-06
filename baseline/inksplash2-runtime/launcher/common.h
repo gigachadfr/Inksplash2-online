@@ -159,6 +159,9 @@ struct Install {
 };
 extern Install I;
 bool load_install(const string& dir);
+// launcher_ui.cpp: copies an older install's shader cache (found from a folder of it) into game_dir/cache; the message
+// to show ("" when quiet and nothing was found)
+string import_shader_cache(const string& from, const string& game_dir, bool quiet);
 string ipath(const string& rel);   // a path of install.json made absolute
 string state(const string& rel);   // plat::state_dir() + "/" + rel
 

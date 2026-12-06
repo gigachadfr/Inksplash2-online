@@ -66,6 +66,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (string(argv[i]) == "--install") return wizard_headless(vector<string>(argv + 1, argv + argc));
     if (dir.empty()) dir = plat::exe_dir();
+    for (int i = 1; i + 1 < argc; i++)   // --import-shaders FOLDER: an older install's shader cache into this one's, no window
+        if (string(argv[i]) == "--import-shaders") {
+            if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
+            printf("%s\n", import_shader_cache(argv[i + 1], ipath(I.game), false).c_str());
+            return 0;
+        }
     bool launcher = !force_wizard && load_install(dir);
     lg("start %s (%s, %s)", kVersion, launcher ? "launcher" : "wizard", dir.c_str());
 

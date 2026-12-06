@@ -543,6 +543,15 @@ void wizard_frame() {
     case P_DONE:
         if (big_button(T("done.open"), COL_INK, ImVec2(bw * 1.4f, 0))) {
             make_shortcuts();
+            // shaders compiled by an older install (the git version kept its game files in windows/game, next to
+            // windows/Splatoon2/cache): found from the folders of the files given, copied in
+            for (const string& f : {S.base, S.update, S.keys}) {
+                if (f.empty()) continue;
+                fs::path d = u8path(f).parent_path();
+                if (!import_shader_cache(path_str(d), dir_s() + "/game", true).empty() ||
+                    !import_shader_cache(path_str(d.parent_path()), dir_s() + "/game", true).empty())
+                    break;
+            }
             S.finished = true;
         }
         break;

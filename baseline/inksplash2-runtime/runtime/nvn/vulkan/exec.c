@@ -1202,16 +1202,27 @@ static int shader_mode(void) {   // 0 async, 1 sync, 2 persistent
 static bool sync_shaders(void) {
     return shader_mode() == 1 || g_bake_sync;
 }
-// "persistent" mode: was this render target (by storage address) also drawn in one of the two previous frames?
+// "persistent" mode: is this render target (by storage address) one the game redraws every frame? Drawn in one of the two
+// previous frames, without a longer gap, for at least TARGET_RUN_FRAMES frames. The run length (2026-12-06): with only
+// "drawn in the previous frames", a target the game draws for a few frames at a load and never again passed from its
+// second frame on, so its last draws could be skipped for good while their programs built (first launches with an empty
+// shader cache: players drawn with parts of their skin missing). Scene targets drawn for longer stay async (the AMD
+// tester's 79 programs at once keep building side by side). LARECOMP_TARGET_RUN=<frames> changes it (0: the old rule).
 uint64_t renderer_present_count(void);
 static bool target_continuous(uint64_t addr) {
-    static struct { uint64_t addr, cur, prev; } tab[4096];
+    static int run_min = -1;
+    if (run_min < 0) { const char *e = getenv("LARECOMP_TARGET_RUN"); run_min = e && *e ? atoi(e) : 30; }
+    static struct { uint64_t addr, cur, prev, first; } tab[4096];
     uint64_t f = renderer_present_count() + 1;
     uint32_t i = (uint32_t)((addr >> 8) * 0x9E3779B97F4A7C15ull >> 52) & 4095;
     for (int n = 0; n < 8 && tab[i].addr && tab[i].addr != addr; n++) i = (i + 1) & 4095;
-    if (tab[i].addr != addr) { tab[i].addr = addr; tab[i].cur = f; tab[i].prev = 0; return false; }
-    if (tab[i].cur != f) { tab[i].prev = tab[i].cur; tab[i].cur = f; }
-    return tab[i].prev && tab[i].prev + 2 >= f;
+    if (tab[i].addr != addr) { tab[i].addr = addr; tab[i].cur = tab[i].first = f; tab[i].prev = 0; return false; }
+    if (tab[i].cur != f) {
+        if (tab[i].cur + 2 < f) tab[i].first = f;   // (a gap: a new run starts)
+        tab[i].prev = tab[i].cur;
+        tab[i].cur = f;
+    }
+    return tab[i].prev && tab[i].prev + 2 >= f && f - tab[i].first >= (uint64_t)run_min;
 }
 
 // Shader translation: one dedicated thread (the translator isn't re-entrant - translate.c's RSC2 string ring - and
