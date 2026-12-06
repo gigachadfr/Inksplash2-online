@@ -1196,6 +1196,31 @@ static uint64_t young_budget_left_ns(void) {   // what remains of this frame's w
     return young_used_ns < (uint64_t)budget ? (uint64_t)budget - young_used_ns : 0;
 }
 static void young_budget_use(uint64_t ns) { young_used_ns += ns; }
+// Blocking builds for one-shot targets (BC / 3D bakes, a target's first frame), per frame (2026-12-06): on AMD's drivers
+// (1-6 s per program) the tutorial's reflection cube - the whole scene drawn 6 times into a BC target - built every
+// material's program at once and froze the game for minutes. Past the budget such draws build in the background and are
+// skipped like any other (the cube misses some objects until it is drawn again). AMD GPUs: 1000 ms; others: no limit,
+// as before. LARECOMP_BAKE_BUDGET_MS=<ms> (0: no limit).
+static uint64_t bake_frame = ~0ull, bake_used_ns;
+static uint64_t bake_budget_left_ns(void) {
+    static int64_t budget = -1;
+    if (budget < 0) {
+        const char *e = getenv("LARECOMP_BAKE_BUDGET_MS");
+        budget = (int64_t)(e && *e ? atoi(e) : g_vk.props.vendorID == 0x1002 ? 1000 : 0) * 1000000;
+        if (budget) LOG("[vk] one-shot target builds: at most %lld ms of blocking builds per frame (LARECOMP_BAKE_BUDGET_MS)\n", (long long)(budget / 1000000));
+    }
+    if (!budget) return ~0ull;
+    uint64_t f = renderer_present_count();
+    if (f != bake_frame) {
+        static uint64_t over_frames;
+        if (bake_frame != ~0ull && bake_used_ns >= (uint64_t)budget && (++over_frames <= 5 || !(over_frames & 63)))
+            LOG("[vk] frame %llu: one-shot target builds over the budget (%.0f ms): the rest built in the background (#%llu)\n",
+                (unsigned long long)bake_frame, bake_used_ns / 1e6, (unsigned long long)over_frames);
+        bake_frame = f;
+        bake_used_ns = 0;
+    }
+    return bake_used_ns < (uint64_t)budget ? (uint64_t)budget - bake_used_ns : 0;
+}
 // LARECOMP_SYNC_SHADERS: unset = async (draws skipped while their program builds on the workers), 1 = every build on
 // first use, blocking, one after the other; "persistent" = async for the render targets the game draws every frame (a
 // skipped draw there is redrawn the next frame) and blocking for the others: one-shot / intermittent targets (BRDF LUT,
@@ -6561,17 +6586,21 @@ static void draw_(CmdRec *r, bool indexed) {
         if (once) g_draw_bake = true;
         else if (young && !g_draw_bake && young_budget_left_ns() > 0) g_young_wait = true;   // (async build, bounded wait)
     }
+    if (g_draw_bake && shader_mode() != 1 && bake_budget_left_ns() == 0) g_draw_bake = false;   // (budget spent: async + skip)
+    uint64_t bake_t0 = g_draw_bake ? SDL_GetTicksNS() : 0;
     g_bake_sync = g_draw_bake;
     Prog *pr = get_program(st.program, &vkey, &fkey);
     g_bake_sync = false;
     if ((g_draw_bake || g_young_wait) && pr && atomic_load(&pr->state) == 0) {   // (queued earlier, or by the precompile: wait for it)
         uint64_t t0 = SDL_GetTicksNS();
         uint64_t limit = g_young_wait ? young_budget_left_ns() : shader_mode() == 2 ? 60000000000ull : 3000000000ull;   // (persistent: behind a worker backlog)
+        if (g_draw_bake) { uint64_t bl = bake_budget_left_ns(); if (bl < limit) limit = bl; }
         while (atomic_load(&pr->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
         if (g_young_wait) young_budget_use(SDL_GetTicksNS() - t0);
         prof_bake_waits++;
         prof_bake_wait_ns += SDL_GetTicksNS() - t0;
     }
+    if (bake_t0) bake_used_ns += SDL_GetTicksNS() - bake_t0;
     uint64_t pz1 = prof ? prof_now() : 0;
     if (!pr || atomic_load(&pr->state) != 1) { stat_skipped++; stat_skip_why[1]++; if (pr && atomic_load(&pr->state) == 0) g_skip_prog_frame++; return; }
     {   // fragment-shader hash: interior backdrop detection (widescreen), skip lists, item twinkle (renderer.m)
@@ -6944,7 +6973,7 @@ static void draw_(CmdRec *r, bool indexed) {
         uint64_t t0 = SDL_GetTicksNS(), limit = young_budget_left_ns();
         while (atomic_load(&pp->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
         young_budget_use(SDL_GetTicksNS() - t0);
-    } else if (atomic_load(&pp->state) == 0 && (pipe_inline || g_draw_bake)) {
+    } else if (atomic_load(&pp->state) == 0 && (pipe_inline || (g_draw_bake && (shader_mode() == 1 || bake_budget_left_ns() > 0)))) {
         uint64_t t0 = SDL_GetTicksNS();
         int unclaimed = 0;
         if (atomic_compare_exchange_strong(&pp->claimed, &unclaimed, 1)) {
@@ -6952,10 +6981,12 @@ static void draw_(CmdRec *r, bool indexed) {
             prof_pipe_inline++;
         } else {
             uint64_t limit = g_draw_bake ? (shader_mode() == 2 ? 60000000000ull : 3000000000ull) : 100000000ull;
+            if (g_draw_bake && shader_mode() != 1) { uint64_t bl = bake_budget_left_ns(); if (bl < limit) limit = bl; }
             while (atomic_load(&pp->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
             prof_pipe_waited++;
         }
         prof_pipe_wait_ns += SDL_GetTicksNS() - t0;
+        if (g_draw_bake) bake_used_ns += SDL_GetTicksNS() - t0;
     }
     // (g_skip_full_frame: the skipped draw has <= 6 vertices = a fullscreen / tile pass; device.c always holds those)
     // "[pipeskip]" (first 300): why a skipped pipeline was not fast-linked, then how long its draws were missing. Frames with
