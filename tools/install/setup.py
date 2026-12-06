@@ -461,6 +461,8 @@ def assemble(t, data, img, exe):
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
     for f in (exe, os.path.join(ROOT, 'tools', 'logsum.py')):
         shutil.copy2(f, OUT)
+    if os.path.exists(exe + '.map'):   # (Windows: the hang report names the game's functions from it)
+        shutil.copy2(exe + '.map', OUT)
     shutil.copy2(t['login'], os.path.join(OUT, 'inksplash2-login' + EXE))   # (the release file name carries a version)
     make_exec(os.path.join(OUT, 'inksplash2-login' + EXE))
     if WIN:

@@ -30,8 +30,11 @@ static volatile int g_present_tid;
 #ifndef _WIN32
 #include <sys/syscall.h>
 #include "../../linux/plat_posix.h"
-static void *hang_watch(void *arg);
+#else
+void rt_sys_line(char *out, size_t n);   // (runtime/win/plat_win.cpp)
+void rt_threads_dump(int bt_tid);
 #endif
+static void *hang_watch(void *arg);
 // Pipelines made with dynamic uniform buffers (exec.c make_dynamic_ubos, default) never match entries made with plain
 // ones: their own file, so the old 3.2 GB one is not loaded for nothing (run385: loading it + every pipeline new =
 // 20 GB peak private, watchdog kill at 1.1 GB free). LARECOMP_VK_DYN_UBO=0 keeps using cache/vk_pipelines.bin.
@@ -470,11 +473,9 @@ static void create_device(void) {
     static pthread_t saver;
     pthread_create(&saver, NULL, pcache_saver, NULL);
     pthread_detach(saver);
-#ifndef _WIN32
-    static pthread_t watch;
+    static pthread_t watch;   // (Windows too since 2026-12-06: an AMD tester's tutorial froze with nothing in the log)
     pthread_create(&watch, NULL, hang_watch, NULL);
     pthread_detach(watch);
-#endif
 }
 
 static pthread_mutex_t pcache_save_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1472,10 +1473,10 @@ void vk_shaders_init(void);
 // exit() from any thread: let the GPU finish, keep the pipeline cache, then end the process without the DLL
 // teardown (driver / validation-layer threads can stall it for minutes while the game's threads still run).
 static _Atomic uint64_t g_exit_req_ns;   // quick_exit_handler started (hang_watch ends a stuck exit)
-#ifndef _WIN32
 // Reports a stall once (no frame for LARECOMP_HANG_REPORT_S = 6 s): the last blocking Vulkan call, memory, recent submissions,
-// every thread's kernel wait and the presenting thread's backtrace. Closes the game after LARECOMP_HANG_EXIT_S = 30 s without
-// a frame (0 = never), and ends an exit that is stuck waiting for the GPU after 10 s.
+// every thread's kernel wait and the presenting thread's backtrace (Windows: every thread's stack, named from
+// inksplash2.exe.map). Closes the game after LARECOMP_HANG_EXIT_S = 30 s without a frame (0 = never), and ends an exit
+// that is stuck waiting for the GPU after 10 s.
 static void *hang_watch(void *arg) {
     (void)arg;
 #ifndef _WIN32
@@ -1536,7 +1537,6 @@ static void *hang_watch(void *arg) {
     }
     return NULL;
 }
-#endif
 
 static void quick_exit_handler(void) {
     atomic_store(&g_exit_req_ns, SDL_GetTicksNS());
