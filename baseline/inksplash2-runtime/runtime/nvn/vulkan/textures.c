@@ -208,6 +208,7 @@ void renderer_texture_promote(NvnTexture *t) {
 }
 static void destroy_image(TexBackend *b);
 static void create_image(NvnTexture *t, TexBackend *b);
+static uint64_t vk_release_for_alloc(void);   // (out of device memory: free the pooled images, below)
 // (exec.c begin_pass, outside a render pass) a promoted target whose object kept its unscaled backend (run436: the R8
 // 1600x900 mask at 100968a000 is one long-lived object) is reallocated at the scene's scale, cleared to zero
 bool renderer_texture_apply_promotion(NvnTexture *t) {
@@ -497,6 +498,16 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
     extern _Thread_local int vma_shim_tag;
     vma_shim_tag = b->astc_bw ? 1 : 2;
     VkResult r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    {   // LARECOMP_TEST_OOM=<n> (test): the n-th image creation reports out of device memory once
+        static long fake = -1, nimg;
+        if (fake < 0) fake = getenv("LARECOMP_TEST_OOM") ? atol(getenv("LARECOMP_TEST_OOM")) : 0;
+        if (fake && r == VK_SUCCESS && ++nimg == fake) {
+            vmaDestroyImage(g_vk.vma, b->image, b->mem);
+            b->image = VK_NULL_HANDLE; b->mem = VK_NULL_HANDLE;
+            r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+    }
+    if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY && vk_release_for_alloc()) r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
     if (r != VK_SUCCESS) {
         LOG("[vk] image creation failed (%d): nvn fmt %#x %ux%ux%u target %u\n", r, t->format, t->width, t->height, t->depth, t->target);
         ci.format = vf = VK_FORMAT_R8G8B8A8_UNORM;
@@ -681,8 +692,9 @@ static int recycle_off(void) {
     return off;
 }
 static void free_backend(TexBackend *b) { destroy_image(b); free(b->pending_rgba); free(b); }
+static bool g_mem_pressure;   // (vk_release_for_alloc: a device allocation failed once: no more pooling this session)
 static bool recycle_put(NvnTexture *t, TexBackend *b) {
-    if (recycle_off() || !b->image || b->pending_rgba) return false;
+    if (recycle_off() || g_mem_pressure || !b->image || b->pending_rgba) return false;
     extern uint32_t vk_view_gen;
     vk_view_gen++;   // exec.c's per-frame view memo is keyed by the NvnTexture pointer, which the guest may reuse
     // Byte cap (run574: the pool held up to 993 MB of 3200x1800 targets, many of sizes the game's dynamic resolution had
@@ -706,6 +718,45 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
     for (int i = 0; i < nev; i++) free_backend(evict[i]);
     return true;
 }
+// Out of device memory (player 2026-12-06, RTX 4060 Ti 8 GB on Windows: the credits stopped on a fatal image creation,
+// "memory type 0 (heap 1) full ... memory type 1 (heap 0) full", ~8.6 GB of our allocations in 3-4 thousand pieces): give
+// back what we hold for speed, then the caller retries. The pooled images nobody has used since the GPU passed their
+// submission are destroyed at once (the generic destroy list waits two frames, too late for this allocation); pooling
+// stays off for the rest of the session. Returns the bytes freed.
+static uint64_t vk_release_for_alloc(void) {
+    extern void renderer_sync(void);
+    renderer_sync();   // (the work already submitted: the pool entries it used become free)
+    uint64_t done = vk_completed_seq(), freed = 0;
+    TexBackend *now[RECYCLE_MAX];
+    int nnow = 0, kept = 0;
+    pthread_mutex_lock(&g_recycle_lock);
+    for (int i = 0; i < g_nrecycle; i++) {
+        if (g_recycle[i].seq <= done) {
+            now[nnow++] = g_recycle[i].b;
+            g_recycle_bytes -= vma_shim_size(g_recycle[i].b->mem);
+        } else g_recycle[kept++] = g_recycle[i];
+    }
+    g_nrecycle = kept;
+    pthread_mutex_unlock(&g_recycle_lock);
+    for (int i = 0; i < nnow; i++) {
+        TexBackend *b = now[i];
+        views_forget(b);   // (its views go through the destroy list: never used again)
+        freed += vma_shim_size(b->mem);
+        if (b->image) vmaDestroyImage(g_vk.vma, b->image, b->mem);
+        b->image = VK_NULL_HANDLE; b->mem = VK_NULL_HANDLE;
+        if (b->blk) { destroy_image(b->blk); free(b->blk); b->blk = NULL; }
+        free(b->pending_rgba);
+        free(b);
+    }
+    bool first = !g_mem_pressure;
+    g_mem_pressure = true;
+    static int nlog;
+    if (nlog++ < 8 || first)
+        LOG("[vk] out of device memory: %d pooled images freed now (%llu MB), %d still in use%s\n", nnow,
+            (unsigned long long)(freed >> 20), kept, first ? "; image pooling off for this session" : "");
+    return freed;
+}
+
 static bool g_recycle_same;   // (debug log: the last recycle_get kept the same storage's image)
 static bool recycle_shape(const Recycled *r, const NvnTexture *t, bool sc) {
     return r->format == t->format && r->target == t->target && r->w == t->width && r->h == t->height && r->d == t->depth &&
