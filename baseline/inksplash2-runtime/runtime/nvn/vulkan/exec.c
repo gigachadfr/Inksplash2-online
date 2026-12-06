@@ -1185,6 +1185,17 @@ static void *worker(void *a) {
 }
 
 static bool g_bake_sync;  // draw_(): the draw renders into a 3D / BC target (one-shot bake): its program builds now
+static bool g_young_wait;  // draw_(): a young target's draw (target_state 1): waits for its program / pipeline within the budget
+static uint64_t young_frame = ~0ull, young_used_ns;
+uint64_t renderer_present_count(void);
+static uint64_t young_budget_left_ns(void) {   // what remains of this frame's waiting time for young targets
+    static int64_t budget = -1;
+    if (budget < 0) { const char *e = getenv("LARECOMP_YOUNG_WAIT_MS"); budget = (int64_t)(e && *e ? atoi(e) : 100) * 1000000; }
+    uint64_t f = renderer_present_count();
+    if (f != young_frame) { young_frame = f; young_used_ns = 0; }
+    return young_used_ns < (uint64_t)budget ? (uint64_t)budget - young_used_ns : 0;
+}
+static void young_budget_use(uint64_t ns) { young_used_ns += ns; }
 // LARECOMP_SYNC_SHADERS: unset = async (draws skipped while their program builds on the workers), 1 = every build on
 // first use, blocking, one after the other; "persistent" = async for the render targets the game draws every frame (a
 // skipped draw there is redrawn the next frame) and blocking for the others: one-shot / intermittent targets (BRDF LUT,
@@ -1202,27 +1213,30 @@ static int shader_mode(void) {   // 0 async, 1 sync, 2 persistent
 static bool sync_shaders(void) {
     return shader_mode() == 1 || g_bake_sync;
 }
-// "persistent" mode: is this render target (by storage address) one the game redraws every frame? Drawn in one of the two
-// previous frames, without a longer gap, for at least TARGET_RUN_FRAMES frames. The run length (2026-12-06): with only
-// "drawn in the previous frames", a target the game draws for a few frames at a load and never again passed from its
-// second frame on, so its last draws could be skipped for good while their programs built (first launches with an empty
-// shader cache: players drawn with parts of their skin missing). Scene targets drawn for longer stay async (the AMD
-// tester's 79 programs at once keep building side by side). LARECOMP_TARGET_RUN=<frames> changes it (0: the old rule).
+// "persistent" mode: how this render target (by storage address) is drawn. 0: first drawn now or after a gap (its draws
+// build their programs at once, as before); 1: drawn in one of the two previous frames for fewer than TARGET_RUN_FRAMES
+// frames; 2: one the game redraws every frame (async: a skipped draw is redrawn next frame). Run length (2026-12-06): a
+// target the game draws for a few frames at a load and never again could lose its last draws for good while their
+// programs built (first launches: players with parts of their skin missing). Such "young" draws wait for their program
+// within a per-frame budget only (draw_: LARECOMP_YOUNG_WAIT_MS, default 100): waiting without one froze an AMD tester's
+// game for minutes entering the tutorial (1-6 s per program on that driver, behind the precompile backlog).
+// LARECOMP_TARGET_RUN=<frames> changes the run (0: the old rule, no young state).
 uint64_t renderer_present_count(void);
-static bool target_continuous(uint64_t addr) {
+static int target_state(uint64_t addr) {
     static int run_min = -1;
     if (run_min < 0) { const char *e = getenv("LARECOMP_TARGET_RUN"); run_min = e && *e ? atoi(e) : 30; }
     static struct { uint64_t addr, cur, prev, first; } tab[4096];
     uint64_t f = renderer_present_count() + 1;
     uint32_t i = (uint32_t)((addr >> 8) * 0x9E3779B97F4A7C15ull >> 52) & 4095;
     for (int n = 0; n < 8 && tab[i].addr && tab[i].addr != addr; n++) i = (i + 1) & 4095;
-    if (tab[i].addr != addr) { tab[i].addr = addr; tab[i].cur = tab[i].first = f; tab[i].prev = 0; return false; }
+    if (tab[i].addr != addr) { tab[i].addr = addr; tab[i].cur = tab[i].first = f; tab[i].prev = 0; return 0; }
     if (tab[i].cur != f) {
         if (tab[i].cur + 2 < f) tab[i].first = f;   // (a gap: a new run starts)
         tab[i].prev = tab[i].cur;
         tab[i].cur = f;
     }
-    return tab[i].prev && tab[i].prev + 2 >= f && f - tab[i].first >= (uint64_t)run_min;
+    if (!(tab[i].prev && tab[i].prev + 2 >= f)) return 0;
+    return f - tab[i].first >= (uint64_t)run_min ? 2 : 1;
 }
 
 // Shader translation: one dedicated thread (the translator isn't re-entrant - translate.c's RSC2 string ring - and
@@ -6530,19 +6544,23 @@ static void draw_(CmdRec *r, bool indexed) {
         NvnTexture *t = st.rt.color[i];
         if (t && (t->target == 2 || (t->format >= 0x41 && t->format <= 0x50))) g_draw_bake = true;
     }
+    g_young_wait = false;
     if (shader_mode() == 2) {   // (every target checked: each one's history must be kept up to date)
-        bool once = false;
-        for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i] && !target_continuous(st.rt.color[i]->addr)) once = true;
-        if (st.rt.depth && !target_continuous(st.rt.depth->addr)) once = true;
+        bool once = false, young = false;
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i]) { int ts = target_state(st.rt.color[i]->addr); once |= ts == 0; young |= ts == 1; }
+        if (st.rt.depth) { int ts = target_state(st.rt.depth->addr); once |= ts == 0; young |= ts == 1; }
         if (once) g_draw_bake = true;
+        else if (young && !g_draw_bake && young_budget_left_ns() > 0) g_young_wait = true;   // (async build, bounded wait)
     }
     g_bake_sync = g_draw_bake;
     Prog *pr = get_program(st.program, &vkey, &fkey);
     g_bake_sync = false;
-    if (g_draw_bake && pr && atomic_load(&pr->state) == 0) {   // (queued earlier, or by the precompile: wait for it)
+    if ((g_draw_bake || g_young_wait) && pr && atomic_load(&pr->state) == 0) {   // (queued earlier, or by the precompile: wait for it)
         uint64_t t0 = SDL_GetTicksNS();
-        uint64_t limit = shader_mode() == 2 ? 60000000000ull : 3000000000ull;   // (persistent: behind a worker backlog)
+        uint64_t limit = g_young_wait ? young_budget_left_ns() : shader_mode() == 2 ? 60000000000ull : 3000000000ull;   // (persistent: behind a worker backlog)
         while (atomic_load(&pr->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
+        if (g_young_wait) young_budget_use(SDL_GetTicksNS() - t0);
         prof_bake_waits++;
         prof_bake_wait_ns += SDL_GetTicksNS() - t0;
     }
@@ -6914,7 +6932,11 @@ static void draw_(CmdRec *r, bool indexed) {
     // with a warm pipeline cache). "[vk] pipeline waits" in the stats line.
     static int pipe_inline = -1;
     if (pipe_inline < 0) pipe_inline = getenv("LARECOMP_PIPE_INLINE") != NULL;
-    if (atomic_load(&pp->state) == 0 && (pipe_inline || g_draw_bake)) {
+    if (atomic_load(&pp->state) == 0 && g_young_wait && !pipe_inline && !g_draw_bake) {   // (young target: bounded wait)
+        uint64_t t0 = SDL_GetTicksNS(), limit = young_budget_left_ns();
+        while (atomic_load(&pp->state) == 0 && SDL_GetTicksNS() - t0 < limit) SDL_Delay(1);
+        young_budget_use(SDL_GetTicksNS() - t0);
+    } else if (atomic_load(&pp->state) == 0 && (pipe_inline || g_draw_bake)) {
         uint64_t t0 = SDL_GetTicksNS();
         int unclaimed = 0;
         if (atomic_compare_exchange_strong(&pp->claimed, &unclaimed, 1)) {
