@@ -4158,6 +4158,14 @@ static void pc_start_workers(void) {
     if (nt < 2) nt = 2;
     if (nt > 6) nt = 6;
     if (ncpu <= 8) nt = 1;   // (Steam Deck: 4 cores / 8 threads, the game's own threads need them)
+    // AMD's drivers compile a new program / pipeline library in 1-6 s (2026-12-06, RX 7900 GRE on Windows: 3 workers for a
+    // backlog of ~19000 items, the game then reached the tutorial before its programs); the compile is CPU work in the
+    // driver, so like yuzu (CPU threads - 1) and Ryujinx (up to 8) more workers, below normal priority, the game's 6 left
+    if (g_vk.props.vendorID == 0x1002 && ncpu > 8) { int a = ncpu - 6; if (a > nt) nt = a > 12 ? 12 : a; }
+    {   // INKSPLASH_PRECOMPILE_THREADS=<n>: fixed
+        const char *e = getenv("INKSPLASH_PRECOMPILE_THREADS");
+        if (e && atoi(e) > 0) nt = atoi(e) > 32 ? 32 : atoi(e);
+    }
     if (pa_warmup_mode()) nt = ncpu > 2 ? ncpu - 1 : 1;
     LOG("[precompile] %d programs, %d pipelines, %d compute programs from earlier sessions, %u archive programs: building on %d threads\n",
         pc_nprogs, pc_npipes, pc_ncomps, pa_nprogs, nt);
