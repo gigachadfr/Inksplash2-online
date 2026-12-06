@@ -1400,7 +1400,12 @@ static VkImageView image_view_(TexBackend *b, VkImageViewType type, VkFormat fmt
         return VK_NULL_HANDLE;
     }
     ViewEnt *e = &view_tab[slot];
-    if (e->b) { defer(((Dead){.view = e->view}), "view cache eviction"); vk_view_gen++; }  // evict (16 probes taken)
+    if (e->b) {   // evict (16 probes taken): destroyed after the open submission, so a view must never be kept past it
+        defer(((Dead){.view = e->view}), "view cache eviction");
+        vk_view_gen++;
+        static uint64_t nevict;
+        if (++nevict <= 3 || !(nevict & 1023)) LOG("[vk] view cache: eviction #%llu (16 probes taken)\n", (unsigned long long)nevict);
+    }
     *e = (ViewEnt){b, k1, k2, v};
     return v;
 }
@@ -1566,7 +1571,14 @@ VkImageView vk_dummy_view(int textype) {
     b->format = VK_FORMAT_R8G8B8A8_UNORM;
     b->levels = 1;
     b->layers = cube ? 6 : 1;
-    views[textype] = vk_image_view(b, vt, b->format, 0, 1, 0, cube ? 6 : 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
+    // Our own view, never the view cache's: the cache evicts an entry when its 16 probes are taken (many textures, a
+    // stage load) and destroys the evicted view after the open submission, while this one is kept and handed out for
+    // every empty texture slot from then on: vkUpdateDescriptorSets then read a destroyed view in NVIDIA's driver
+    // (2026-12-05 crash reports: Windows and Linux, all in stage_set's vkUpdateDescriptorSets, at stage loads).
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = b->image, .viewType = vt,
+                                .format = b->format, .components = IDENTITY,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, cube ? 6 : 1}};
+    VK_CHECK(vkCreateImageView(g_vk.dev, &vi, NULL, &views[textype]));
     return views[textype];
 }
 

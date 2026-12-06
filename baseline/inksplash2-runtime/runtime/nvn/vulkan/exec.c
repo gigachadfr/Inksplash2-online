@@ -4466,6 +4466,7 @@ static void shadow_copy_update(TexBackend *s) {
         e->src = s;
     }
     if (e->d.image && (e->d.width != s->width || e->d.height != s->height)) {
+        if (e->view) vk_defer_view(e->view);
         vk_views_forget(&e->d); vk_defer_image(e->d.image, e->d.mem); e->d.image = VK_NULL_HANDLE; e->view = VK_NULL_HANDLE;
         // (deferred like the image: copies into this buffer may already be recorded in the open submission, and a buffer
         // destroyed before its submission = the driver reads a freed object in vkQueueSubmit2)
@@ -4484,8 +4485,12 @@ static void shadow_copy_update(TexBackend *s) {
                                  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
         VmaAllocationCreateInfo bai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &bai, &e->buf, &e->bmem, NULL));
-        static const VkComponentMapping idm = {0};
-        e->view = vk_image_view(&e->d, VK_IMAGE_VIEW_TYPE_2D, df, 0, 1, 0, 1, idm, VK_IMAGE_ASPECT_DEPTH_BIT);
+        // (our own view, kept as long as the copy: a view cache entry can be evicted and destroyed while we keep using it,
+        // see textures.c vk_dummy_view; destroyed with the image above when the copy is re-made)
+        VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = e->d.image,
+                                    .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = df,
+                                    .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
+        if (vkCreateImageView(g_vk.dev, &vi, NULL, &e->view) != VK_SUCCESS) e->view = VK_NULL_HANDLE;
         static int nlog;
         if (nlog++ < 16) LOG("[shadowcopy] %ux%u vk fmt %d -> depth %d for a shadow-compare read\n", s->width, s->height, s->format, df);
     }
