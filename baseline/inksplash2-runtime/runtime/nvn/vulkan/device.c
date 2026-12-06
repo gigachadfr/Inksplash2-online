@@ -24,7 +24,10 @@ const char *volatile g_rt_op;      // last blocking Vulkan call started (exec.c 
 // Shader / pipeline builds finishing (exec.c, shaders.c): the hang watchdog doesn't close a game that is still compiling
 // (2026-11-28: a private battle's first load built 70 programs in 28 s on one frame, the watchdog closed it at 30 s)
 static _Atomic uint64_t g_compile_progress_ns;
-void vk_note_compile_progress(void) { atomic_store(&g_compile_progress_ns, SDL_GetTicksNS()); }
+// (builds on the background precompile threads don't count: they go on while a frame is stuck elsewhere; AMD tester
+// 2026-12-06, the render thread was stuck in the driver and the precompile kept the watchdog waiting for minutes)
+_Thread_local int vk_compile_bg;   // set by exec.c pc_worker
+void vk_note_compile_progress(void) { if (!vk_compile_bg) atomic_store(&g_compile_progress_ns, SDL_GetTicksNS()); }
 volatile uint64_t g_rt_op_ns;
 static volatile int g_present_tid;
 #ifndef _WIN32

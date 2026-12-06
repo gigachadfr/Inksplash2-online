@@ -252,6 +252,8 @@ static OcclReport occl_pend[OCCL_PEND];
 static uint64_t occl_ph, occl_pt;   // pending ring head (next write) / tail (next to resolve)
 static pthread_mutex_t occl_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t occl_stat_reports, occl_stat_resolved, occl_stat_nonzero;
+static uint64_t occl_stat_lost;   // reports with a query that never became available (occl_resolve)
+#define OCCL_LATE 8         // submissions after a report's own before its unavailable queries count 0
 static bool occl_real(void) {
     if (occl_real_mode < 0) {
         const char *e = getenv("LARECOMP_OCCLUSION");
@@ -282,11 +284,26 @@ static void occl_resolve(void) {   // write the reports whose submission has fin
     while (occl_pt < occl_ph) {
         OcclReport *r = &occl_pend[occl_pt % OCCL_PEND];
         if (r->seq > done) break;
+        // No WAIT_BIT (AMD tester 2026-12-06: the tutorial froze for good inside vkGetQueryPoolResults, amdvlk64 under
+        // occl_resolve < vk_wait_seq_at): a query of the report that the finished submission did not hold (recorded into a
+        // later one, or never issued) is not available, and the AMD driver waits for it forever (the spec allows that;
+        // NVIDIA returns). Availability is read instead: an unavailable query keeps the report for a later resolve; still
+        // unavailable OCCL_LATE submissions after the report's own, it counts 0 (logged).
         uint64_t sum = 0;
+        uint32_t missing = 0;
         for (uint64_t i = r->first; i < r->last && i + OCCL_N > occl_next; i++) {
-            uint64_t v = 0;
-            if (vkGetQueryPoolResults(g_vk.dev, occl_pool, (uint32_t)(i % OCCL_N), 1, sizeof v, &v, sizeof v,
-                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) sum += v;
+            uint64_t v[2] = {0, 0};
+            VkResult qr = vkGetQueryPoolResults(g_vk.dev, occl_pool, (uint32_t)(i % OCCL_N), 1, sizeof v, v, sizeof v,
+                                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if ((qr == VK_SUCCESS || qr == VK_NOT_READY) && v[1]) sum += v[0];
+            else missing++;
+        }
+        if (missing && r->seq + OCCL_LATE > done) break;   // (its queries' submission not finished yet: next resolve)
+        if (missing) {
+            occl_stat_lost++;
+            if ((occl_stat_lost & (occl_stat_lost - 1)) == 0)
+                LOG("[occl] report with %u of %llu queries never available (%llu such reports): counted 0\n", missing,
+                    (unsigned long long)(r->last - r->first), (unsigned long long)occl_stat_lost);
         }
         // value and timestamp land together, as the GPU writes them: Lp::Utl::QueryInfoBuffer (main 0x12bc7d4
         // hasValidResult / 0x12bc85c popResult) zeroes the 16-byte slot when it reserves it and takes the result as soon
@@ -3988,6 +4005,7 @@ static void pc_yield(void) {   // (pause while the game's own shader jobs are qu
 }
 static void *pc_worker(void *arg) {
     const int widx = (int)(intptr_t)arg;   // (worker index: "play now" keeps the first INKSPLASH_WARMUP_PLAY_THREADS)
+    { extern _Thread_local int vk_compile_bg; vk_compile_bg = 1; }   // (device.c: its builds don't hold off the hang watchdog)
 #ifndef _WIN32
     { extern int pthread_setname_np(pthread_t, const char *); pthread_setname_np(pthread_self(), "vk-precompile"); }   // ([cpu] line)
 #endif
