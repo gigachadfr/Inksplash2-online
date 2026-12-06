@@ -71,6 +71,9 @@ int main(int argc, char** argv) {
             if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
             printf("%s\n", import_shader_cache(argv[i + 1], ipath(I.game), false).c_str());
             return 0;
+        } else if (string(argv[i]) == "--export-shaders" || string(argv[i]) == "--import-shaders-file") {
+            if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
+            return shader_file_cli(string(argv[i]) == "--export-shaders", argv[i + 1]);
         }
     bool launcher = !force_wizard && load_install(dir);
     lg("start %s (%s, %s)", kVersion, launcher ? "launcher" : "wizard", dir.c_str());

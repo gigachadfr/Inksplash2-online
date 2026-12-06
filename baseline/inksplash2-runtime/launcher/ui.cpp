@@ -526,6 +526,13 @@ void pick_file(const string& id, const char* filter_name, const char* patterns, 
 void pick_folder(const string& id, const string& start) {
     SDL_ShowOpenFolderDialog(pick_cb, new PickCtx{id}, g_win, start.empty() ? nullptr : start.c_str(), false);
 }
+void pick_save(const string& id, const char* filter_name, const char* patterns, const string& start) {
+    static SDL_DialogFileFilter filt[1];
+    static string fn, pt;
+    fn = filter_name; pt = patterns;
+    filt[0] = {fn.c_str(), pt.c_str()};
+    SDL_ShowSaveFileDialog(pick_cb, new PickCtx{id}, g_win, filt, 1, start.empty() ? nullptr : start.c_str());
+}
 bool picked(const string& id, vector<string>& out) {
     std::lock_guard<std::mutex> g(g_pick_mu);
     auto it = g_picks.find(id);

@@ -148,6 +148,7 @@ void draw_confirm();
 // file dialogs (SDL3: native on Windows, the desktop portal on Linux); the result arrives on a later frame
 void pick_file(const string& id, const char* filter_name, const char* patterns, bool many, const string& start);
 void pick_folder(const string& id, const string& start);
+void pick_save(const string& id, const char* filter_name, const char* patterns, const string& start);   // (save dialog)
 bool picked(const string& id, vector<string>& out);   // true once, when the dialog for id returned something
 SDL_Texture* icon_texture(int* w, int* h);
 
@@ -162,6 +163,7 @@ bool load_install(const string& dir);
 // launcher_ui.cpp: copies an older install's shader cache (found from a folder of it) into game_dir/cache; the message
 // to show ("" when quiet and nothing was found)
 string import_shader_cache(const string& from, const string& game_dir, bool quiet);
+int shader_file_cli(bool export_, const string& file);   // the cache to / from one .inkshaders file, without a window
 string ipath(const string& rel);   // a path of install.json made absolute
 string state(const string& rel);   // plat::state_dir() + "/" + rel
 

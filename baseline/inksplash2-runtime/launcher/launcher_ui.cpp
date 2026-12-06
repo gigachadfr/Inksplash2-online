@@ -6,6 +6,9 @@
 #include <fstream>
 #include <thread>
 
+#include "stb_image.h"   // (zlib decode: shader cache files; the implementation is in ui.cpp)
+extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);   // (stb_image_write, main.cpp)
+
 namespace {
 enum Tab { T_HOME, T_ACCOUNT, T_SETTINGS, T_TOOLS };
 Tab g_tab = T_HOME;
@@ -234,6 +237,134 @@ string import_shader_cache_(const string& from, const string& game_dir, bool qui
         mk << key << "\n";
     }
     return TF("tools.sh_done", n, path_str(src).c_str());
+}
+
+// ---- the shader cache as one file (.inkshaders), to carry it to another install or PC: "INKSHD1\n", then per file a u16
+// path length, the path (UTF-8, '/'), u64 size, u64 stored size (== size: stored raw, else zlib), the data; a 0 length
+// ends it. Only what any install can use: precompile.bin, archive_shaders.bin, code/, spirv/; not the driver's pipeline
+// cache (vk_pipelines*.bin, archive_warm.bin: tied to the GPU and driver, rebuilt from precompile.bin at the next start).
+static const char kShdMagic[8] = {'I', 'N', 'K', 'S', 'H', 'D', '1', '\n'};
+static bool shd_portable(const string& r) {
+    return r == "precompile.bin" || r == "archive_shaders.bin" || r.rfind("code/", 0) == 0 || r.rfind("spirv/", 0) == 0;
+}
+static void put_u(std::ostream& o, uint64_t v, int n) { for (int i = 0; i < n; i++) o.put((char)(v >> (8 * i))); }
+static uint64_t get_u(std::istream& in, int n) {
+    uint64_t v = 0;
+    for (int i = 0; i < n; i++) v |= (uint64_t)(uint8_t)in.get() << (8 * i);
+    return v;
+}
+static string fmt_mb(uint64_t b) { char s[32]; snprintf(s, sizeof s, "%.0f", b / 1048576.0); return s; }
+
+int shader_export_run(Job& j, const string& game, const string& to) {
+    {
+        std::error_code ec;
+        fs::path src = u8path(game) / "cache";
+        vector<std::pair<fs::path, string>> files;
+        uint64_t total = 0;
+        for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            string r = path_str(fs::relative(it->path(), src, ec).generic_string());
+            if (ec || !shd_portable(r) || r.find(".tmp") != string::npos) { ec.clear(); continue; }
+            files.push_back({it->path(), r});
+            total += fs::file_size(it->path(), ec);
+        }
+        if (files.empty()) { j.push("@@error " + string(T("tools.sh_empty"))); return 1; }
+        j.prog_total = (int64_t)total;
+        j.push(TF("tools.sh_exporting", (int)files.size(), fmt_mb(total).c_str()));
+        fs::path out = u8path(to), part = u8path(to + ".part");
+        {
+            std::ofstream o(part, std::ios::binary | std::ios::trunc);
+            if (!o) { j.push("@@error " + TF("tools.sh_write_fail", to.c_str())); return 1; }
+            o.write(kShdMagic, 8);
+            for (auto& f : files) {
+                if (j.cancelled) break;
+                std::ifstream in(f.first, std::ios::binary);
+                string b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                int zn = 0;
+                unsigned char* z = b.size() > 64 && b.size() < (1u << 30)
+                                       ? stbi_zlib_compress((unsigned char*)b.data(), (int)b.size(), &zn, 5) : nullptr;
+                bool packed = z && (size_t)zn < b.size();
+                put_u(o, f.second.size(), 2);
+                o.write(f.second.data(), (std::streamsize)f.second.size());
+                put_u(o, b.size(), 8);
+                put_u(o, packed ? (uint64_t)zn : b.size(), 8);
+                if (packed) o.write((const char*)z, zn);
+                else o.write(b.data(), (std::streamsize)b.size());
+                free(z);
+                j.prog_done += (int64_t)b.size();
+            }
+            put_u(o, 0, 2);
+            if (!o) { j.push("@@error " + TF("tools.sh_write_fail", to.c_str())); fs::remove(part, ec); return 1; }
+        }
+        if (j.cancelled) { fs::remove(part, ec); return 1; }
+        fs::rename(part, out, ec);
+        if (ec) { j.push("@@error " + TF("tools.sh_write_fail", to.c_str())); return 1; }
+        j.push(TF("tools.sh_exported", fmt_mb(fs::file_size(out, ec)).c_str(), to.c_str()));
+        return 0;
+    }
+}
+void start_shader_export(const string& to) {
+    string game = ipath(I.game);
+    job_start(T("job.sh_export"), [game, to](Job& j) -> int { return shader_export_run(j, game, to); });
+}
+
+int shader_import_file_run(Job& j, const string& game, const string& from) {
+    {
+        std::error_code ec;
+        std::ifstream in(u8path(from), std::ios::binary);
+        char m[8] = {};
+        in.read(m, 8);
+        if (!in || memcmp(m, kShdMagic, 8)) { j.push("@@error " + TF("tools.sh_bad_file", from.c_str())); return 1; }
+        j.prog_total = (int64_t)fs::file_size(u8path(from), ec);
+        fs::path tmp = u8path(game) / ("cache-import-" + now_stamp());   // (then merged like an older install's cache)
+        fs::create_directories(tmp, ec);
+        int n = 0;
+        bool bad = false;
+        for (;;) {
+            if (j.cancelled) { bad = true; break; }
+            uint64_t ln = get_u(in, 2);
+            if (!in) { bad = true; break; }
+            if (ln == 0) break;
+            string r(ln, '\0');
+            in.read(&r[0], (std::streamsize)ln);
+            uint64_t size = get_u(in, 8), stored = get_u(in, 8);
+            if (!in || !shd_portable(r) || r.find("..") != string::npos || r.find('\\') != string::npos || size > (1ull << 31) ||
+                stored > (1ull << 31)) { bad = true; break; }
+            string b(stored, '\0');
+            in.read(&b[0], (std::streamsize)stored);
+            if (!in) { bad = true; break; }
+            string data;
+            if (stored == size) data.swap(b);
+            else {
+                int outn = 0;
+                char* d = stbi_zlib_decode_malloc_guesssize(b.data(), (int)b.size(), (int)size, &outn);
+                if (!d || (uint64_t)outn != size) { free(d); bad = true; break; }
+                data.assign(d, (size_t)outn);
+                free(d);
+            }
+            fs::path to = tmp / u8path(r);
+            fs::create_directories(to.parent_path(), ec);
+            std::ofstream o(to, std::ios::binary | std::ios::trunc);
+            o.write(data.data(), (std::streamsize)data.size());
+            n++;
+            j.prog_done = (int64_t)in.tellg();
+        }
+        string msg;
+        if (!bad) {
+            msg = import_shader_cache_(path_str(tmp), game, false);
+            string t = path_str(tmp);
+            size_t at = msg.find(t);
+            if (at != string::npos) msg.replace(at, t.size(), from);   // (the file, not the temporary folder)
+        }
+        fs::remove_all(tmp, ec);
+        if (bad) { j.push("@@error " + TF("tools.sh_bad_file", from.c_str())); return 1; }
+        j.push(msg);
+        return 0;
+    }
+}
+void start_shader_import_file(const string& from) {
+    string game = ipath(I.game);
+    job_start(T("job.sh_import"), [game, from](Job& j) -> int { return shader_import_file_run(j, game, from); });
 }
 
 // ---------------------------------------------------------------- widgets
@@ -498,12 +629,22 @@ void page_tools() {
     text_col(COL_DIM, "%s", T("tools.sh_help"));
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
-    ImGui::BeginDisabled(G.running || G.starting);
+    ImGui::BeginDisabled(G.running || G.starting || g_job.running);
+    if (ImGui::Button(T("tools.sh_export"))) pick_save("shexp", T("tools.sh_filter"), "inkshaders", path_str(u8path(plat::home_dir()) / "inksplash2-shaders.inkshaders"));
+    ImGui::SameLine();
+    if (ImGui::Button(T("tools.sh_import_file"))) pick_file("shimp", T("tools.sh_filter"), "inkshaders", false, plat::home_dir());
+    ImGui::SameLine();
     if (ImGui::Button(T("tools.sh_import"))) pick_folder("shaders", plat::home_dir());
     ImGui::EndDisabled();
     {
         vector<string> got;
         if (picked("shaders", got) && !got.empty()) g_shader_msg = import_shader_cache_(got[0], ipath(I.game), false);
+        if (picked("shexp", got) && !got.empty()) {
+            string to = got[0];
+            if (to.size() < 11 || to.compare(to.size() - 11, 11, ".inkshaders") != 0) to += ".inkshaders";
+            start_shader_export(to);
+        }
+        if (picked("shimp", got) && !got.empty()) start_shader_import_file(got[0]);
     }
     if (!g_shader_msg.empty()) text_col(COL_DIM, "%s", g_shader_msg.c_str());
     section("tools.updates");
@@ -539,6 +680,11 @@ bool nav_button(const char* label, Tab t) {
 
 // (the wizard imports an older install's shader cache found next to the game files it was given)
 string import_shader_cache(const string& from, const string& game_dir, bool quiet) { return import_shader_cache_(from, game_dir, quiet); }
+int shader_file_cli(bool export_, const string& file) {   // (--export-shaders / --import-shaders-file: no window)
+    Job j;
+    g_job_echo = true;
+    return export_ ? shader_export_run(j, ipath(I.game), file) : shader_import_file_run(j, ipath(I.game), file);
+}
 
 // every setting as the launcher shows it (the default too: the runtime's own default can differ, e.g. the frame rate
 // counter is on in fullscreen when INKSPLASH_FPS_OVERLAY is unset); an empty value is left out
