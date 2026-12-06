@@ -207,8 +207,9 @@ static int gdev_n;
 
 uint64_t vk_completed_seq(void) {
     static _Atomic uint64_t last;   // (after a device loss the query fails: keep the last value it gave)
+    // (AMD after a device loss: VK_SUCCESS with UINT64_MAX, which made the hang report name "submission 0" = done + 1)
     uint64_t v = 0;
-    if (vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v) == VK_SUCCESS) last = v;
+    if (vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v) == VK_SUCCESS && v <= submit_seq) last = v;
     return last;
 }
 
@@ -343,6 +344,7 @@ void vk_occl_resolve(void) { occl_resolve(); }
 
 static void hang_report(uint64_t hung);   // (GPU hang breadcrumbs, below)
 static void hang_checkpoints(void);
+static void hang_markers(void);   // (AMD buffer markers, below)
 void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
     if (!seq) return;
     VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g_vk.timeline,
@@ -367,6 +369,7 @@ void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
         extern void vk_devlost_dump(void);
         vk_devlost_dump();
         hang_report(done < seq ? done + 1 : seq);
+        hang_markers();
         // Closing at once does not free the GPU (2026-10-17: the process lived on until the driver reset the GPU
         // 97 s later, Windows TdrDelay = 100 s here), so wait: if the GPU finishes, the game carries on; if the driver
         // resets it, the checkpoints say which operation it was stuck on. LARECOMP_GPU_HANG_WAIT_S=<s> (default 150).
@@ -391,7 +394,7 @@ void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
             VkResult lr = vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &v);
             if (lr == VK_ERROR_DEVICE_LOST) {
                 LOG("[hang] after %.1f s the semaphore is signalled but the device is lost (driver reset); closing the process\n", hs);
-                hang_checkpoints();
+                hang_checkpoints(); hang_markers();
                 vk_device_fault_report();
                 fflush(stdout);
                 fflush(stderr);
@@ -402,7 +405,7 @@ void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
             return;
         }
         LOG("[hang] after %.1f s: %s; closing the process\n", hs, r == VK_ERROR_DEVICE_LOST ? "the driver reset the GPU (device lost)" : "still stuck");
-        hang_checkpoints();
+        hang_checkpoints(); hang_markers();
         vk_device_fault_report();
         fflush(stdout);
         fflush(stderr);
@@ -416,7 +419,7 @@ void vk_wait_seq_at(uint64_t seq, const char *file, int line) {
         // (2026-10-19: after a reboot the driver resets a hung GPU in ~2 s, before the 3-s hang report above fires)
         uint64_t done = vk_completed_seq();
         hang_report(done < seq ? done + 1 : seq);
-        hang_checkpoints();
+        hang_checkpoints(); hang_markers();
         vk_device_fault_report();
         FATAL("vkWaitSemaphores: %d (device lost)\n", r);
     }
@@ -548,15 +551,51 @@ static HangOp hang_ops[HANG_OPS];
 static uint64_t hang_n;   // render thread
 static int hang_ready;
 static PFN_vkCmdSetCheckpointNV hang_cp;
+// AMD (VK_AMD_buffer_marker, device.c g_vk.amd_marker): before each operation its ring position + 1 is written into a
+// host buffer twice, word 0 when the GPU starts that point (top of pipe), word 1 when everything before it has finished
+// (bottom of pipe); after a device loss hang_markers() names the operations between the two. Recorded in order through
+// the deferred recording (vkq_impl.h QOP_MARK).
+static PFN_vkCmdWriteBufferMarkerAMD hang_mk;
+static VkBuffer hang_mk_buf;
+static VmaAllocation hang_mk_mem;
+static volatile uint32_t *hang_mk_ptr;
+void q_vkCmdMarkAMD(PFN_vkCmdWriteBufferMarkerAMD fn, VkCommandBuffer cb, VkBuffer buf, uint32_t v);
 static inline void hang_op(VkCommandBuffer cb, uint32_t kind, uint64_t a, uint64_t b, uint32_t x, uint32_t y, uint32_t z) {
     if (!hang_ready) {
         hang_ready = 1;
         if (g_vk.checkpoints) hang_cp = (PFN_vkCmdSetCheckpointNV)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetCheckpointNV");
+        if (g_vk.amd_marker) {
+            VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+            VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                                          .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
+            VmaAllocationInfo info;
+            hang_mk = (PFN_vkCmdWriteBufferMarkerAMD)vkGetDeviceProcAddr(g_vk.dev, "vkCmdWriteBufferMarkerAMD");
+            if (hang_mk && vmaCreateBuffer(g_vk.vma, &bi, &ai, &hang_mk_buf, &hang_mk_mem, &info) == VK_SUCCESS && info.pMappedData) {
+                hang_mk_ptr = info.pMappedData;
+                hang_mk_ptr[0] = hang_mk_ptr[1] = 0;
+            } else hang_mk = NULL;
+            LOG("[hang] AMD markers: %s\n", hang_mk ? "on" : "unavailable (no marker buffer)");
+        }
     }
     HangOp *o = &hang_ops[hang_n & (HANG_OPS - 1)];
     o->seq = submit_seq + 1, o->a = a, o->b = b, o->kind = kind, o->x = x, o->y = y, o->z = z;
     hang_n++;
     if (hang_cp && cb && !vkq_enabled()) hang_cp(cb, (void *)(uintptr_t)hang_n);   // (marker = ring position + 1)
+    if (hang_mk && cb) q_vkCmdMarkAMD(hang_mk, cb, hang_mk_buf, (uint32_t)hang_n);
+    static int mk_test = -1;   // LARECOMP_AMD_MARKER=2 (test): the markers every 2^14 operations
+    if (mk_test < 0) mk_test = getenv("LARECOMP_AMD_MARKER") && atoi(getenv("LARECOMP_AMD_MARKER")) == 2;
+    if (mk_test && !(hang_n & ((1u << 14) - 1))) hang_markers();
+}
+static void hang_op_log(const char *tag, uint64_t pos);
+static void hang_markers(void) {   // (after a device loss) the operations the GPU had started but not finished
+    if (!hang_mk_ptr) return;
+    uint32_t top = hang_mk_ptr[0], bot = hang_mk_ptr[1], now = (uint32_t)hang_n;
+    LOG("[hang] AMD markers: started up to #%u, everything before #%u finished (newest #%u)\n", top ? top - 1 : 0, bot ? bot - 1 : 0, now);
+    if (!top) return;
+    // ring positions: marker v was written before operation v - 1; in flight = [bot - 1, top - 1]
+    uint64_t hi = (uint64_t)(top - 1), lo = bot ? (uint64_t)(bot - 1) : (hi > 8 ? hi - 8 : 0);
+    if (hi - lo > 12) lo = hi - 12;
+    for (uint64_t i = lo; i <= hi; i++) hang_op_log(i == hi ? "  in flight (newest started)" : "  in flight", i);
 }
 static void hang_op_log(const char *tag, uint64_t pos) {   // pos = ring position
     if (pos >= hang_n || hang_n - pos > HANG_OPS) { LOG("[hang] %s: #%llu (no longer in the ring)\n", tag, (unsigned long long)pos); return; }
@@ -802,7 +841,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
         if (sr == VK_ERROR_DEVICE_LOST) {   // (the hang path above can miss a reset: name the stuck operation here too)
             vk_devlost_dump();
             hang_report(vk_completed_seq() + 1);
-            hang_checkpoints();   // (VK_CHECK below adds the fault report)
+            hang_checkpoints(); hang_markers();   // (VK_CHECK below adds the fault report)
         }
         VK_CHECK(sr);
         PROF_ADD(prof_submit);

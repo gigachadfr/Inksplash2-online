@@ -38,6 +38,7 @@ typedef struct {
     bool gpl;  // VK_EXT_graphics_pipeline_library with fast linking (exec.c: per-program shader libraries, linked per draw state)
     bool feedback_loop;  // attachment feedback loops declared to the driver (device.c: EXT layout + dynamic state, unified layouts)
     bool checkpoints;  // VK_NV_device_diagnostic_checkpoints: exec.c marks every GPU operation (hang reports)
+    bool amd_marker;   // VK_AMD_buffer_marker: exec.c writes every GPU operation's number (hang reports on AMD)
     // window
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;

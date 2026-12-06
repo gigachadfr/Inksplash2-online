@@ -285,6 +285,12 @@ static void create_device(void) {
                        !(getenv("LARECOMP_CHECKPOINTS") && !strcmp(getenv("LARECOMP_CHECKPOINTS"), "0"));
     if (g_vk.checkpoints) ext[n_ext++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
     LOG("[vk] GPU checkpoints (hang reports): %s\n", g_vk.checkpoints ? "on" : "off");
+    // AMD's equivalent (AMD tester 2026-12-06: a GPU page fault in the tutorial, no checkpoints to say which operation):
+    // exec.c writes each operation's ring number into a host buffer as the GPU starts / finishes it. LARECOMP_CHECKPOINTS=0: off.
+    if (getenv("LARECOMP_AMD_MARKER") && g_vk.checkpoints) { g_vk.checkpoints = false; ext[--n_ext] = NULL; }   // (test on NVIDIA)
+    g_vk.amd_marker = !g_vk.checkpoints && has_ext(ep, ne, VK_AMD_BUFFER_MARKER_EXTENSION_NAME) &&
+                      !(getenv("LARECOMP_CHECKPOINTS") && !strcmp(getenv("LARECOMP_CHECKPOINTS"), "0"));
+    if (g_vk.amd_marker) { ext[n_ext++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME; LOG("[vk] GPU markers (hang reports): AMD buffer markers\n"); }
     // shader libraries + fast link (DXVK's stutter fix): each program's shaders compile once into libraries, a new draw
     // state only links them (exec.c). LARECOMP_NO_GPL=1: monolithic pipelines only (old).
     VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -381,6 +387,29 @@ static void create_device(void) {
     if (vk_dyn_clamp) { eds3f.pNext = f13.pNext; f13.pNext = &eds3f; }
     VkPhysicalDeviceMaintenance5FeaturesKHR m5f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR, .maintenance5 = VK_TRUE};
     if (maint5) { m5f.pNext = f13.pNext; f13.pNext = &m5f; }
+    // robustness2 on AMD (tester 2026-12-06: "GPU page fault, address read invalid" in the tutorial, device lost; the same
+    // frame runs on NVIDIA): out-of-bounds buffer / image reads return zero and null descriptors read zero instead of
+    // faulting. LARECOMP_ROBUST2=0: off, =1: on any GPU.
+    VkPhysicalDeviceRobustness2FeaturesEXT r2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    {
+        const char *e = getenv("LARECOMP_ROBUST2");
+        bool want = e ? atoi(e) != 0 : g_vk.props.vendorID == 0x1002;
+        if (want && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) && n_ext < 24) {
+            VkPhysicalDeviceRobustness2FeaturesEXT q2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+            VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &q2};
+            vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+            r2.robustBufferAccess2 = q2.robustBufferAccess2 && q.features.robustBufferAccess;
+            r2.robustImageAccess2 = q2.robustImageAccess2;
+            r2.nullDescriptor = q2.nullDescriptor;
+            if (r2.robustBufferAccess2 || r2.robustImageAccess2 || r2.nullDescriptor) {
+                ext[n_ext++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+                r2.pNext = f13.pNext;
+                f13.pNext = &r2;
+            }
+        }
+        LOG("[vk] robustness2 (out-of-bounds reads return zero): buffers %s, images %s, null descriptors %s\n",
+            r2.robustBufferAccess2 ? "on" : "off", r2.robustImageAccess2 ? "on" : "off", r2.nullDescriptor ? "on" : "off");
+    }
     // vendor binary = the driver's own GPU crash dump (NVIDIA 617: supported), saved by vk_device_fault_report
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .deviceFaultVendorBinary = have_ff.deviceFaultVendorBinary, .pNext = &f11};
