@@ -96,11 +96,19 @@
       </div>
       <details class="teams"><summary>{{t "vs.teams"}}</summary>
         <div class="two">
-          <table><caption>{{t "vs.my_team"}}</caption>{{range .Team}}<tr{{if .Me}} class="me"{{end}}><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
-          <table><caption>{{t "vs.opponents"}}</caption>{{range .Opponents}}<tr><td>{{.Name}}</td><td class="muted">{{.Weapon}}</td><td>{{.Kills}}/{{.Deaths}}</td><td>{{.Inked}}</td></tr>{{end}}</table>
+          <div class="vsteam"><h4>{{t "vs.my_team"}}</h4>{{range .Team}}{{template "vsplayer" .}}{{end}}</div>
+          <div class="vsteam foe"><h4>{{t "vs.opponents"}}</h4>{{range .Opponents}}{{template "vsplayer" .}}{{end}}</div>
         </div>
       </details>
 </li>
+{{end}}
+
+{{define "vsplayer"}}
+          <div class="pcard{{if .Me}} self{{end}}">
+            {{if .WeaponImg}}<img class="wpn" src="{{.WeaponImg}}" alt="" title="{{.Weapon}}" loading="lazy" width="48" height="48">{{else}}<span class="wpn"></span>{{end}}
+            <span class="pinfo">{{if .PID}}<a class="pname" href="/profil/{{.PID}}">{{.Name}}</a>{{else}}<b class="pname">{{.Name}}</b>{{end}}<small class="muted">{{.Weapon}}</small></span>
+            <span class="pstats"><span title="{{t "vs.kills"}} / {{t "vs.deaths"}}">🎯 {{.Kills}}{{if .Assists}} <small class="muted">({{.Assists}})</small>{{end}} · 💀 {{.Deaths}}</span><span title="{{t "vs.inked"}}">🖌️ {{.Inked}}</span></span>
+          </div>
 {{end}}
 
 {{define "shift"}}

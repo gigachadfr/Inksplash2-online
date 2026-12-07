@@ -151,6 +151,8 @@ func gearWiki(kind, en string) (page, img string) {
 type vsPlayerView struct {
 	Name                                   string
 	Weapon                                 string
+	WeaponImg                              string // (Inkipedia's picture of the weapon, "" when unknown)
+	PID                                    uint64 // (0: no account on this server: no profile link)
 	Kills, Assists, Deaths, Special, Inked uint32
 	Me                                     bool
 }
@@ -196,9 +198,29 @@ func (w *Web) gearViews(p vsPlayer, n nameTable, lang string) []gearView {
 	return out
 }
 
-func vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
-	return vsPlayerView{Name: p.Name, Weapon: nameOr(n.Weapons, p.Weapon, fmt.Sprint("Arme ", p.Weapon)),
+// weaponWiki: Inkipedia's picture of a main weapon from its English name ("Inkbrush Nouveau"), hotlinked like gearWiki.
+// Hero Mode weapons (ids 10000-13999) have no picture of that name: none.
+func weaponWiki(id uint32, en string) string {
+	en = strings.TrimSpace(en)
+	if en == "" || (id >= 10000 && id < 14000) {
+		return ""
+	}
+	file := "S2_Weapon_Main_" + strings.ReplaceAll(en, " ", "_") + ".png"
+	h := fmt.Sprintf("%x", md5.Sum([]byte(file)))
+	esc := url.PathEscape(file)
+	return fmt.Sprintf("https://cdn.wikimg.net/en/splatoonwiki/images/thumb/%s/%s/%s/120px-%s", h[:1], h[:2], esc, esc)
+}
+
+func (w *Web) vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
+	v := vsPlayerView{Name: p.Name, Weapon: nameOr(n.Weapons, p.Weapon, fmt.Sprint("Arme ", p.Weapon)),
+		WeaponImg: weaponWiki(p.Weapon, nameOr(siteNames("en-US").Weapons, p.Weapon, "")),
 		Kills: p.Kills, Assists: p.Assists, Deaths: p.Deaths, Special: p.Special, Inked: p.Inked}
+	if w.app != nil && w.app.store != nil && p.Account != 0 {   // (Account: the network service account id, as rankings.go)
+		if a := w.app.store.ByNSA(fmt.Sprintf("%016x", p.Account)); a != nil {
+			v.PID = a.PID
+		}
+	}
+	return v
 }
 
 // resultMethods: the battle uploads (datastore.go) by method number (the battle kind: a catalog key, i18n.txt)
@@ -238,7 +260,7 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		}
 		rule := ruleCodes[int(v.Rule)] // (the game's rule enum: ranked.go)
 		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
-			Win: v.Win, Me: vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
+			Win: v.Win, Me: w.vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
 		if r := nameOr(names.Rules, rule, ""); r != "" {
 			view.Mode += " · " + r
 			view.Rule = r
@@ -257,10 +279,10 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		view.Me.Me = true
 		view.Team = append(view.Team, view.Me)
 		for _, p := range v.Team {
-			view.Team = append(view.Team, vsPlayerViewOf(p, names))
+			view.Team = append(view.Team, w.vsPlayerViewOf(p, names))
 		}
 		for _, p := range v.Opponents {
-			view.Opponents = append(view.Opponents, vsPlayerViewOf(p, names))
+			view.Opponents = append(view.Opponents, w.vsPlayerViewOf(p, names))
 		}
 		out = append(out, view)
 	}
