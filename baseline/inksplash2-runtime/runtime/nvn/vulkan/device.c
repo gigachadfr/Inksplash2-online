@@ -1648,10 +1648,17 @@ void backend_present(NvnTexture *t) {
             char pre[48] = "";
             if (vk_precompile_progress(&pdone, &ptotal) && ptotal)
                 snprintf(pre, sizeof pre, "  |  precompiling shaders %d %%", pdone * 100 / ptotal);
-            snprintf(title, sizeof title, "Inksplash2  |  %.1f fps  |  worst frame %.0f ms  |  %s%s", shown_n / (tn - t_from),
-                     worst * 1000.0, cap, pre);
+            char rate[64];   // with frames in between: the game's pictures, then what the window shows
+            static uint64_t fg_from;
+            uint64_t fg_now = fg_presented;
+            double game = shown_n / (tn - t_from), screen = (fg_now - fg_from) / (tn - t_from);
+            fg_from = fg_now;
+            if (fg.on == 1) snprintf(rate, sizeof rate, "game %.0f fps  |  screen %.0f fps", game, screen);
+            snprintf(title, sizeof title, "Inksplash2  |  %.1f fps  |  worst frame %.0f ms  |  %s%s", game, worst * 1000.0, cap, pre);
+            if (fg.on == 1) snprintf(title, sizeof title, "Inksplash2  |  %s  |  worst frame %.0f ms  |  %s%s", rate, worst * 1000.0, cap, pre);
+            else snprintf(rate, sizeof rate, "%.0f fps", game);
             SDL_SetWindowTitle(window, title);
-            snprintf(g_fps_text, sizeof g_fps_text, "%.0f fps  |  worst %.0f ms", shown_n / (tn - t_from), worst * 1000.0);
+            snprintf(g_fps_text, sizeof g_fps_text, "%s  |  worst %.0f ms", rate, worst * 1000.0);
             t_from = tn, shown_n = 0, worst = 0;
         }
     }

@@ -48,6 +48,7 @@ static struct {
     VkPipeline p_luma, p_flow, p_warp;
     VkSampler samp;
 } fg = {.on = -1, .mu = PTHREAD_MUTEX_INITIALIZER};
+static _Atomic uint64_t fg_presented;   // frames given to the window so far (fps readout)
 int64_t g_frame_due;   // (objects.c, render thread: game-clock time of the frame being rendered)
 extern int64_t vi_clock_ns(void);
 
@@ -544,7 +545,7 @@ static void *fg_main(void *arg) {
                                .swapchainCount = 1, .pSwapchains = &g_vk.swapchain, .pImageIndices = &img};
         r = vkQueuePresentKHR(fg.queue, &pi);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) fg.stale = true;
-        outs++; mids += mid;
+        outs++; mids += mid; fg_presented++;
         shown_a = A->t; shown_ph = ph;
         uint64_t dseq = fg.seq;
         pthread_mutex_unlock(&fg.mu);
