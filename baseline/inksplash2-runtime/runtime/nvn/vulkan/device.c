@@ -1152,7 +1152,13 @@ void backend_present(NvnTexture *t) {
                 (unsigned long long)held_sk[0], (unsigned long long)held_sk[1], (unsigned long long)held_sk[2]);
         held_run = 0;
     }
-    bool have = !held && vk_frame_begin(black);
+    extern bool g_scene_skip;
+    bool have = !held && !g_scene_skip && vk_frame_begin(black);
+    {   // INKSPLASH_STEADY_TEST_MS=<ms> (test): every shown frame costs that much more, as on a slower GPU
+        static int test_ms = -1;
+        if (test_ms < 0) { const char *e = getenv("INKSPLASH_STEADY_TEST_MS"); test_ms = e ? atoi(e) : 0; }
+        if (test_ms && have) SDL_Delay((uint32_t)test_ms);
+    }
     if (have) {
         shown_any = true;
         double ts = SDL_GetTicksNS() / 1e9;

@@ -1046,7 +1046,11 @@ NVN(nvnQueuePresentTexture) {
         }
     }
     g_presents++;
-    vi_present_pace(w->interval);
+    extern bool vi_steady_on(void), vi_steady_pace(int interval);   // (hle_vi.cpp: INKSPLASH_STEADY_SPEED)
+    if (vi_steady_on()) {
+        extern void vk_scene_skip_set(void *on);
+        backend_async_call(vk_scene_skip_set, (void *)(uintptr_t)vi_steady_pace(w->interval));   // (in order: after this present)
+    } else vi_present_pace(w->interval);
     static uint64_t n, n_last; static double t_last;    // frame pacing: one line per ~2 s of wall time
     struct timespec ts; timespec_get(&ts, TIME_UTC);
     double t = ts.tv_sec + ts.tv_nsec * 1e-9;

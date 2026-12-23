@@ -120,6 +120,42 @@ static void vfr_scan(void) {
     }
 }
 
+// ---------------------------------------------------------------- Splatoon 2: game speed kept when frames are late
+// The game advances one fixed step per frame (movement, timers and animations count frames), so below 60 fps it ran in slow
+// motion. With INKSPLASH_STEADY_SPEED=1 the presents follow a clock instead of the last present: a late frame is not waited
+// for, and once the game is a whole step behind, the next frame is a catch-up frame: the game computes and submits it as
+// usual, the renderer leaves out its screen passes (exec.c scene_skip) and does not show it. At most STEADY_MAX in a row; a lag
+// above STEADY_DROP steps (loading, a shader compile) is forgotten, not replayed. Returns true when the next frame is one.
+extern "C" bool vi_steady_on(void) {
+    static const bool on = getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"));
+    return on;
+}
+extern "C" bool vi_steady_pace(int interval) {
+    using clk = std::chrono::steady_clock;
+    enum { STEADY_MAX = 3, STEADY_DROP = 8 };
+    static clk::time_point due, t_log;   // (presents come from one thread at a time)
+    static int run;
+    static u64 frames, skipped, dropped;
+    const auto step = std::chrono::nanoseconds(1000000000ll * std::max(1, interval) / 60);
+    auto now = clk::now();
+    if (due.time_since_epoch().count() == 0) due = t_log = now;
+    due += step;
+    frames++;
+    bool skip = false;
+    if (now < due) vsync_wait_until(due);
+    else if (now - due > step * STEADY_DROP) { dropped++; due = now; }
+    else skip = now - due >= step && run < STEADY_MAX;
+    run = skip ? run + 1 : 0;
+    skipped += skip;
+    if (now - t_log >= std::chrono::seconds(10)) {
+        double s = std::chrono::duration<double>(now - t_log).count();
+        printf("[speed] %.1f game steps/s, %.1f shown (interval %d, %llu long stalls)\n", frames / s, (frames - skipped) / s, interval,
+               (unsigned long long)dropped);
+        frames = skipped = dropped = 0; t_log = now;
+    }
+    return skip;
+}
+
 extern "C" volatile int g_dpad_switch_timing;   // hle_hid.cpp: a quick menu may open (d-pad held) -> Switch timing
 extern "C" int vk_precompile_warmup_active(void);   // nvn/vulkan/exec.c: INKSPLASH_WARMUP until "play now"
 extern "C" void vi_present_pace(int interval) {

@@ -6848,7 +6848,27 @@ static bool topology(uint32_t mode, VkPrimitiveTopology *t, uint8_t *cls) {
     }
 }
 
+// Catch-up frames (hle_vi.cpp vi_steady_pace): draws and clears of the screen passes are left out. Only targets of the screen's
+// shape that the game has redrawn every frame for a while (target_state 2) qualify: ink maps, shadow maps, light bakes and
+// anything drawn once always run, since the game does not draw them again.
+bool g_scene_skip;
+static uint64_t scene_skipped, scene_skipped_at_reset;
+void vk_scene_skip_set(void *on) { g_scene_skip = on != NULL; }
+static bool scene_skip_tex(const NvnTexture *t) {
+    return t && t->width >= 640 && t->height && (uint32_t)t->width * 9 / 16 + 8 >= (uint32_t)t->height &&
+           (uint32_t)t->width * 9 / 16 <= (uint32_t)t->height + 8 && target_state(t->addr) == 2;
+}
+static bool scene_skip(void) {   // every target of the pass must qualify
+    if (!g_scene_skip) return false;
+    int n = 0;
+    for (int i = 0; i < st.rt.ncolor; i++)
+        if (st.rt.color[i]) { if (!scene_skip_tex(st.rt.color[i])) return false; n++; }
+    if (st.rt.depth) { if (!scene_skip_tex(st.rt.depth)) return false; n++; }
+    return n > 0;
+}
+
 static void draw_(CmdRec *r, bool indexed);
+extern bool vi_steady_on(void);
 static int flame_probe_x = -1, flame_probe_y;  // (LARECOMP_FLAME_AUTO: the emitter pixel the probe reads)
 static bool flame_nodepth;  // (LARECOMP_FLAME_AUTO=...,ab second capture: the torch flame draw without depth test)
 static void draw(CmdRec *r, bool indexed) {
@@ -6857,6 +6877,9 @@ static void draw(CmdRec *r, bool indexed) {
     static int null_draws = -1;
     if (null_draws < 0) null_draws = getenv("LARECOMP_NULL_DRAWS") != NULL;
     if (null_draws) { stat_skipped++; return; }
+    if (scene_skip()) { scene_skipped++; return; }
+    if (vi_steady_on())   // (the draws of async-compiled shaders keep this history too: draw_ below)
+        for (int i = 0; i <= st.rt.ncolor; i++) { NvnTexture *t = i < st.rt.ncolor ? st.rt.color[i] : st.rt.depth; if (t) target_state(t->addr); }
     PROF_T0();
     draw_(r, indexed);
     PROF_ADD(prof_draw);
@@ -8907,6 +8930,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_SET_PRIMITIVE_RESTART: st.prim_restart = r->x[0] != 0; st.restart_index = (uint32_t)r->x[1]; break;
         case CMD_SET_COPY_STRIDES: st.copy_row_stride = r->x[0]; st.copy_image_stride = r->x[1]; break;
         case CMD_CLEAR_COLOR: {
+            if (scene_skip()) break;
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
             // LARECOMP_SKIP_CCLEAR=<addr hex>:<n>[,<n>...][;<addr>:...]: skip the n-th clears (1-based, per frame) of those
@@ -8992,6 +9016,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_CLEAR_DEPTH_STENCIL:
+            if (scene_skip()) break;
             snap_reason = "clear-depth"; snapshots_invalidate(NULL);
             if (st.rt.depth) {
                 bool has_stencil = renderer_format_has_stencil(st.rt.depth->format);
@@ -9101,6 +9126,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_RESET_COUNTER:
+            if ((uint32_t)r->x[0] == 1) scene_skipped_at_reset = scene_skipped;
             if ((uint32_t)r->x[0] == 1 && occl_real()) { occl_counting = true; occl_base = occl_next; }
             if (g_debug_frame) LOG("[counter] reset type %u\n", (uint32_t)r->x[0]);
             break;
@@ -9155,6 +9181,8 @@ static void exec_list(uint64_t handle, int depth) {
             }
             double k = type < 31 && (tmask & (1u << type)) ? cscale : 1;
             uint64_t ts = frozen ? frame_ts : cbase + (uint64_t)((double)(SDL_GetTicksNS() - cbase) * k);
+            if (type == 1 && scene_skipped != scene_skipped_at_reset) break;   // (its draws were left out: the last count stays; the
+            // ink-under-the-feet queries draw into the paint map, never left out, and always report)
             if (type == 1 && occl_counting && occl_real()) occl_report(out, ts);   // (written when the GPU has counted)
             else if (out) { out[0] = v; out[1] = ts; }
             if (g_debug_frame) LOG("[counter] type %u -> %llx value %llu\n", type, (unsigned long long)r->x[1], (unsigned long long)v);
