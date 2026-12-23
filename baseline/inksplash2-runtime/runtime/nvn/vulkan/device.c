@@ -56,6 +56,7 @@ extern void vk_archive_warm_commit(uint32_t n);
 #include "../shim/las.h"  // TotK: was ../renderer.h
 
 VkG g_vk;
+static VkQueue g_queue2;   // (framegen_impl.h: its thread's own queue; null without it)
 static SDL_Window *window;
 static atomic_bool ui_ready;
 static VkDebugUtilsMessengerEXT messenger;
@@ -530,13 +531,21 @@ static void create_device(void) {
     b->shaderClipDistance = h->shaderClipDistance;
     if (!h->shaderInt64) LOG("[vk] warning: no shaderInt64 (64-bit address math in shaders)\n");
     if (!h->shaderFloat64) LOG("[vk] warning: no shaderFloat64 (double-precision 'material' vertex shaders will not build)\n");
-    float prio = 1.0f;
+    float prio[2] = {1.0f, 1.0f};
+    uint32_t nqf = 0;
+    VkQueueFamilyProperties qfp[16];
+    vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nqf, NULL);
+    if (nqf > 16) nqf = 16;
+    vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nqf, qfp);
+    extern double vi_framegen_fps(void);
+    uint32_t nq = vi_framegen_fps() != 0 && g_vk.qfam < nqf && qfp[g_vk.qfam].queueCount > 1 ? 2 : 1;   // (framegen_impl.h's own queue)
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
-                                  .queueCount = 1, .pQueuePriorities = &prio};
+                                  .queueCount = nq, .pQueuePriorities = prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
+    if (nq > 1) vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 1, &g_queue2);
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
                                  .vulkanApiVersion = VK_API_VERSION_1_3};
@@ -839,6 +848,11 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, V
 
 typedef struct { uint32_t image; VkSemaphore acquired; bool ok; } Frame;
 static Frame cur_frame;
+void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
+void renderer_submit(void);
+#include "framegen_impl.h"
+static VkImage cur_img(void) { return fg.on == 1 ? fg.s[cur_frame.image].img : g_vk.sc_images[cur_frame.image]; }
+static VkImageView cur_view(void) { return fg.on == 1 ? fg.s[cur_frame.image].view : g_vk.sc_views[cur_frame.image]; }
 
 // Acquire the next window image and begin rendering into it (cleared to `clear`). Returns false when there is
 // nothing to draw into (minimised window).
@@ -847,6 +861,13 @@ bool vk_frame_begin(const float clear[4]) {
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     if (!w || !h) { atomic_store(&g_last_frame_ns, SDL_GetTicksNS()); return false; }  // minimised (not a hang)
+    if (fg_on()) {
+        int k = fg_acquire();
+        if (k < 0) return false;
+        cur_frame.image = (uint32_t)k;
+        cur_frame.acquired = VK_NULL_HANDLE;
+        goto begin;
+    }
     if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain();
     if (!g_vk.swapchain) return false;
     static int trace = -1;
@@ -871,9 +892,10 @@ bool vk_frame_begin(const float clear[4]) {
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { LOG("[vk] acquire failed: %d\n", r); return false; }
     cur_frame.acquired = acquire_sem[slot];
     slot_seq[slot] = vk_pending_seq();
+begin:;
     VkCommandBuffer cb = vk_cmd();
-    image_barrier(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_vk.sc_views[cur_frame.image],
+    image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = cur_view(),
                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
                                     .clearValue.color.float32 = {clear[0], clear[1], clear[2], clear[3]}};
@@ -897,7 +919,7 @@ void vk_frame_suspend(void) {
 void vk_frame_resume(void) {
     if (!cur_frame.ok) return;
     VkCommandBuffer cb = vk_cmd();
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_vk.sc_views[cur_frame.image],
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = cur_view(),
                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, g_vk.sc_extent}, .layerCount = 1,
@@ -916,11 +938,11 @@ void *vk_frame_cmd(void) { return (void *)vk_cmd(); }
 static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
     uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
     *out = vk_readback((uint64_t)w * h * 4);
-    image_barrier(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy rg = {.bufferOffset = out->off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .imageExtent = {w, h, 1}};
-    vkCmdCopyImageToBuffer(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out->buf, 1, &rg);
-    image_barrier(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    vkCmdCopyImageToBuffer(cb, cur_img(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out->buf, 1, &rg);
+    image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
 // Copies a BGRA text block (hle_osd.cpp) into the window image at (x, y); skipped when it does not fit.
@@ -930,7 +952,7 @@ static void osd_blit(VkCommandBuffer cb, const uint32_t *px, int bw, int bh, int
     if (g_vk.sc_format != VK_FORMAT_B8G8R8A8_UNORM && g_vk.sc_format != VK_FORMAT_B8G8R8A8_SRGB)
         for (uint32_t *q = (uint32_t *)s.ptr, *e = q + (size_t)bw * bh; q < e; q++)   // RGBA window image
             *q = (*q & 0xff00ff00u) | (*q >> 16 & 0xffu) | (*q & 0xffu) << 16;
-    VkImage im = g_vk.sc_images[cur_frame.image];
+    VkImage im = cur_img();
     image_barrier(cb, im, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy rg = {.bufferOffset = s.off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .imageOffset = {x, y, 0}, .imageExtent = {(uint32_t)bw, (uint32_t)bh, 1}};
@@ -940,6 +962,15 @@ static void osd_blit(VkCommandBuffer cb, const uint32_t *px, int bw, int bh, int
 float g_present_rect[4] = {0, 0, 1, 1};   // (backend_present: game picture in the window, fractions)
 static char g_fps_text[96];   // backend_present's 0.5 s fps line (window title + fps readout)
 
+static void shot_save(const char *shot_path, const VkSpan *shot, uint64_t seq) {
+    vk_wait_seq(seq);
+    uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
+    uint8_t *px = shot->ptr;
+    bool bgr = g_vk.sc_format == VK_FORMAT_B8G8R8A8_UNORM || g_vk.sc_format == VK_FORMAT_B8G8R8A8_SRGB;
+    for (uint64_t i = 0; bgr && i < (uint64_t)w * h; i++) { uint8_t t = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = t; }
+    for (uint64_t i = 0; i < (uint64_t)w * h; i++) px[i * 4 + 3] = 255;
+    vk_save_png(shot_path, px, w, h);
+}
 // End rendering into the window image and present it. shot_path: also save the window image as PNG.
 void vk_frame_end(const char *shot_path) {
     if (!cur_frame.ok) return;
@@ -966,8 +997,17 @@ void vk_frame_end(const char *shot_path) {
     }
     VkSpan shot = {0};
     if (shot_path) save_window_image(cb, &shot);
-    image_barrier(cb, g_vk.sc_images[cur_frame.image], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     uint32_t img = cur_frame.image;
+    if (fg.on == 1) {   // (framegen_impl.h: its thread shows the picture)
+        image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        uint64_t seq = vk_pending_seq();
+        renderer_submit();
+        fg_queue((int)img, seq);
+        cur_frame.ok = false;
+        if (shot_path) shot_save(shot_path, &shot, seq);
+        return;
+    }
+    image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     if (!done_sem[img]) done_sem[img] = binary_semaphore();
     uint64_t seq = vk_pending_seq();
     vk_submit_extra(cur_frame.acquired, done_sem[img], VK_NULL_HANDLE);
@@ -978,15 +1018,7 @@ void vk_frame_end(const char *shot_path) {
     g_rt_op = NULL;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) recreate_swapchain();
     cur_frame.ok = false;
-    if (shot_path) {
-        vk_wait_seq(seq);
-        uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
-        uint8_t *px = shot.ptr;
-        bool bgr = g_vk.sc_format == VK_FORMAT_B8G8R8A8_UNORM || g_vk.sc_format == VK_FORMAT_B8G8R8A8_SRGB;
-        for (uint64_t i = 0; bgr && i < (uint64_t)w * h; i++) { uint8_t t = px[i * 4]; px[i * 4] = px[i * 4 + 2]; px[i * 4 + 2] = t; }
-        for (uint64_t i = 0; i < (uint64_t)w * h; i++) px[i * 4 + 3] = 255;
-        vk_save_png(shot_path, px, w, h);
-    }
+    if (shot_path) shot_save(shot_path, &shot, seq);
 }
 
 void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {

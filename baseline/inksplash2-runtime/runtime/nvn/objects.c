@@ -1046,7 +1046,8 @@ NVN(nvnQueuePresentTexture) {
         }
     }
     g_presents++;
-    extern bool vi_steady_on(void), vi_steady_pace(int interval);   // (hle_vi.cpp: INKSPLASH_STEADY_SPEED)
+    extern bool vi_steady_on(void);
+    extern uint64_t vi_steady_pace(int interval);   // (hle_vi.cpp: INKSPLASH_STEADY_SPEED)
     if (vi_steady_on()) {
         extern void vk_scene_skip_set(void *on);
         backend_async_call(vk_scene_skip_set, (void *)(uintptr_t)vi_steady_pace(w->interval));   // (in order: after this present)

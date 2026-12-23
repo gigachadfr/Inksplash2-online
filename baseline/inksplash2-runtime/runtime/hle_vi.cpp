@@ -125,12 +125,24 @@ static void vfr_scan(void) {
 // motion. With INKSPLASH_STEADY_SPEED=1 the presents follow a clock instead of the last present: a late frame is not waited
 // for, and once the game is a whole step behind, the next frame is a catch-up frame: the game computes and submits it as
 // usual, the renderer leaves out its screen passes (exec.c scene_skip) and does not show it. At most STEADY_MAX in a row; a lag
-// above STEADY_DROP steps (loading, a shader compile) is forgotten, not replayed. Returns true when the next frame is one.
+// above STEADY_DROP steps (loading, a shader compile) is forgotten, not replayed. Returns the next frame's time on that clock
+// (ns), with bit 0 set when it is a catch-up frame.
+// INKSPLASH_FRAMEGEN=<fps> | auto: frames in between (nvn/vulkan/framegen_impl.h). 0 = off, < 0 = the display's rate.
+extern "C" double vi_framegen_fps(void) {
+    static const double fps = [] {
+        const char* e = getenv("INKSPLASH_FRAMEGEN");
+        return !e || !*e ? 0.0 : !strcmp(e, "auto") ? -1.0 : std::max(0.0, atof(e));
+    }();
+    return fps;
+}
+extern "C" int64_t vi_clock_ns(void) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 extern "C" bool vi_steady_on(void) {
-    static const bool on = getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"));
+    static const bool on = (getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"))) || vi_framegen_fps() != 0;
     return on;
 }
-extern "C" bool vi_steady_pace(int interval) {
+extern "C" u64 vi_steady_pace(int interval) {
     using clk = std::chrono::steady_clock;
     enum { STEADY_MAX = 3, STEADY_DROP = 8 };
     static clk::time_point due, t_log;   // (presents come from one thread at a time)
@@ -153,7 +165,7 @@ extern "C" bool vi_steady_pace(int interval) {
                (unsigned long long)dropped);
         frames = skipped = dropped = 0; t_log = now;
     }
-    return skip;
+    return ((u64)std::chrono::duration_cast<std::chrono::nanoseconds>(due.time_since_epoch()).count() & ~1ull) | (skip ? 1 : 0);
 }
 
 extern "C" volatile int g_dpad_switch_timing;   // hle_hid.cpp: a quick menu may open (d-pad held) -> Switch timing

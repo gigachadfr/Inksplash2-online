@@ -6853,7 +6853,8 @@ static bool topology(uint32_t mode, VkPrimitiveTopology *t, uint8_t *cls) {
 // anything drawn once always run, since the game does not draw them again.
 bool g_scene_skip;
 static uint64_t scene_skipped, scene_skipped_at_reset;
-void vk_scene_skip_set(void *on) { g_scene_skip = on != NULL; }
+extern int64_t g_frame_due;   // (device.c framegen_impl.h)
+void vk_scene_skip_set(void *v) { g_scene_skip = (uintptr_t)v & 1; g_frame_due = (int64_t)((uintptr_t)v & ~(uintptr_t)1); }   // (due time | skip)
 static bool scene_skip_tex(const NvnTexture *t) {
     return t && t->width >= 640 && t->height && (uint32_t)t->width * 9 / 16 + 8 >= (uint32_t)t->height &&
            (uint32_t)t->width * 9 / 16 <= (uint32_t)t->height + 8 && target_state(t->addr) == 2;
