@@ -31,6 +31,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/prctl.h>
 #include <sys/ioctl.h>
 #include <linux/fs.h>
@@ -247,6 +248,124 @@ int rt_ww_native(void) {
     }();
     return on;
 }
+
+// ---- sparse heap. The game takes a 3.25 GB heap at start and fills part of it (1.8 GB empty in the tutorial, 1.1 GB in a match,
+// 2026-12-23), but importing it to the GPU pins, so allocates, every page. Here the heap is a memfd (pages exist once written) and
+// what gets imported is a second mapping of it, where the 2 MB chunks nothing was written to all show the same small piece of zeros.
+// Before the GPU gets new work the chunks written since are found (fstat, then SEEK_DATA); a thread imports a new view with them
+// (exec.c gmem_refresh), and work that uses a range the current view does not show waits for it (rt_heap_sparse_need).
+// INKSPLASH_HEAP_SPARSE=0: off.
+static const size_t kChunk = 2u << 20, kHole = 8u << 20;
+static int g_sp_fd = -1, g_sp_hole = -1;
+static uintptr_t g_sp_base;
+static size_t g_sp_size;
+static std::vector<uint8_t> g_sp_open, g_sp_shown;   // per chunk: in use / in the view the GPU uses
+static std::map<void*, std::vector<uint8_t>> g_sp_views;   // what each view shows
+static std::atomic<size_t> g_sp_nopen{0};
+static blkcnt_t g_sp_blocks;
+static std::mutex g_sp_mu;
+
+int rt_heap_sparse_map(void* addr, size_t size) {
+    const char* e = getenv("INKSPLASH_HEAP_SPARSE");
+    if ((e && *e == '0') || !rt_ww_native() || g_sp_fd >= 0 || (uintptr_t)addr % kChunk || size % kChunk) return 0;
+    std::lock_guard<std::mutex> l(g_vm_mu);
+    Resv* r = resv_of((uintptr_t)addr);
+    if (!r || r->base != (uintptr_t)addr || r->size != size || !r->uffd) return 0;
+    int fd = memfd_create("guest-heap", MFD_CLOEXEC), hole = memfd_create("guest-heap-holes", MFD_CLOEXEC);
+    if (fd < 0 || hole < 0 || ftruncate(fd, (off_t)size) != 0 || ftruncate(hole, kHole) != 0 ||
+        mmap(addr, size, PROT_NONE, MAP_SHARED | MAP_FIXED | MAP_NORESERVE, fd, 0) == MAP_FAILED) {
+        if (fd >= 0) close(fd);
+        if (hole >= 0) close(hole);
+        return 0;
+    }
+    if (!uffd_track(r->base, size)) {   // (no tracking on shared memory: back to private pages)
+        mmap(addr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        r->uffd = uffd_track(r->base, size);
+        close(fd); close(hole);
+        return 0;
+    }
+    madvise(addr, size, MADV_HUGEPAGE);
+    {   // the zeros in huge pages too: the driver walks every page of the view at each import
+        size_t len = kHole + kChunk;
+        void* t = mmap(nullptr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (t != MAP_FAILED) {
+            void* h = mmap((void*)round_up((uintptr_t)t, kChunk), kHole, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, hole, 0);
+            if (h != MAP_FAILED) { madvise(h, kHole, MADV_HUGEPAGE); memset(h, 0, kHole); }
+            munmap(t, len);
+        }
+    }
+    g_sp_fd = fd; g_sp_hole = hole; g_sp_base = r->base; g_sp_size = size;
+    g_sp_open.assign(size / kChunk, 0);
+    g_sp_shown = g_sp_open;
+    return 1;
+}
+int rt_heap_sparse_poll(void) {
+    if (g_sp_fd < 0) return 0;
+    std::lock_guard<std::mutex> l(g_sp_mu);
+    struct stat st;
+    if (fstat(g_sp_fd, &st) != 0 || st.st_blocks == g_sp_blocks) return 0;
+    g_sp_blocks = st.st_blocks;   // (read before the scan: a page written during it changes the count again)
+    int n = 0;
+    for (size_t c = 0, nc = g_sp_open.size(); c < nc;) {
+        if (g_sp_open[c]) { c++; continue; }
+        off_t d = lseek(g_sp_fd, (off_t)(c * kChunk), SEEK_DATA);
+        if (d < 0) break;   // (ENXIO: nothing more)
+        size_t dc = (size_t)d / kChunk;
+        if (!g_sp_open[dc]) { g_sp_open[dc] = 1; g_sp_nopen++; n++; }
+        c = dc + 1;
+    }
+    return n;
+}
+int rt_heap_sparse_need(unsigned long long addr, size_t size) {   // (g_sp_shown: the render thread's, as adopt)
+    if (g_sp_fd < 0 || !size || addr < g_sp_base || addr + size > g_sp_base + g_sp_size) return 0;
+    size_t c0 = (addr - g_sp_base) / kChunk, c1 = (addr + size - 1 - g_sp_base) / kChunk, c = c0;
+    while (c <= c1 && g_sp_shown[c]) c++;
+    if (c > c1) return 0;
+    std::lock_guard<std::mutex> l(g_sp_mu);
+    for (c = c0; c <= c1; c++) if (!g_sp_open[c]) { g_sp_open[c] = 1; g_sp_nopen++; }
+    return 1;
+}
+void rt_heap_sparse_adopt(void* view) {
+    std::lock_guard<std::mutex> l(g_sp_mu);
+    g_sp_shown = g_sp_views[view];
+}
+void* rt_heap_sparse_view(unsigned long long base, size_t size) {
+    if (g_sp_fd < 0 || base != g_sp_base || size > g_sp_size) return nullptr;
+    std::lock_guard<std::mutex> l(g_sp_mu);
+    char* v = (char*)mmap(nullptr, size + kChunk, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (v == MAP_FAILED) return nullptr;
+    char* a = (char*)round_up((uintptr_t)v, kChunk);
+    if (a > v) munmap(v, (size_t)(a - v));
+    if (a < v + kChunk) munmap(a + size, (size_t)(v + kChunk - a));
+    for (size_t o = 0; o < size;) {
+        size_t c = o / kChunk, e = c;
+        bool op = g_sp_open[c];
+        while (e * kChunk < size && (bool)g_sp_open[e] == op) e++;
+        size_t end = std::min(e * kChunk, size);
+        for (; o < end;) {
+            size_t len = op ? end - o : std::min(end - o, kHole);
+            if (mmap(a + o, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, op ? g_sp_fd : g_sp_hole, op ? (off_t)o : 0) == MAP_FAILED) {
+                munmap(a, size);
+                return nullptr;
+            }
+            o += len;
+        }
+    }
+    madvise(a, size, MADV_HUGEPAGE);
+    g_sp_views[a] = g_sp_open;
+    return a;
+}
+void rt_heap_sparse_unview(void* view, size_t size) {
+    { std::lock_guard<std::mutex> l(g_sp_mu); g_sp_views.erase(view); }
+    munmap(view, size);
+}
+int rt_heap_sparse_empty(const void* page) {
+    uintptr_t a = (uintptr_t)page;
+    if (g_sp_fd < 0 || a < g_sp_base || a >= g_sp_base + g_sp_size) return 0;
+    std::lock_guard<std::mutex> l(g_sp_mu);
+    return !g_sp_open[(a - g_sp_base) / kChunk];
+}
+unsigned long long rt_heap_sparse_open_bytes(void) { return g_sp_nopen.load() * kChunk; }
 
 BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
     std::lock_guard<std::mutex> l(g_vm_mu);

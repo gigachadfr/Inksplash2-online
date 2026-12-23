@@ -16,6 +16,8 @@
 extern "C" int rt_gpu_bo_map(void* addr, size_t size, int prot);
 extern "C" int rt_gpu_bo_available(void);
 extern "C" int rt_ww_native(void);
+extern "C" int rt_heap_sparse_map(void* addr, size_t size);
+extern "C" int rt_heap_sparse_empty(const void* page);
 #endif
 
 // ---- process memory model (Switch application pool ~3.25 GB)
@@ -169,6 +171,9 @@ static void heap_scan_thread(int every) {
             if (p < n) {
                 const u64* w = (const u64*)(base + (p << 12));
                 z = true;
+#ifndef _WIN32
+                if (rt_heap_sparse_empty(w)) { zero++; never += !ever[p]; run++; continue; }   // (reading would give it memory)
+#endif
                 for (int i = 0; z && i < 512; i += 8) z = !(w[i] | w[i+1] | w[i+2] | w[i+3] | w[i+4] | w[i+5] | w[i+6] | w[i+7]);
                 if (!z) ever[p] = true;
                 zero += z; never += !ever[p];
@@ -228,6 +233,7 @@ HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
             printf("[os] heap write watch off: the heap is not a driver-owned GPU buffer\n");
         }
         printf("[os] heap write watch %s\n", g_heap_ww ? "on" : "off");
+        if (g_heap_ww && rt_heap_sparse_map((void*)g_heap_base, size)) printf("[os] heap: takes RAM as the game fills it\n");
 #endif
     }
     printf("[os] SetMemoryHeapSize(%llx) -> heap %llx\n", size, g_heap_base);

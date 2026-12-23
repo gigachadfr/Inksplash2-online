@@ -25,6 +25,15 @@ int rt_gpu_bo_available(void);   // 1 = rt_gpu_bo_map can work here (one render 
 // dma-buf fd of the block that starts at addr and covers size bytes (its size in *block_size), or -1
 int rt_gpu_bo_find(unsigned long long addr, unsigned long long size, unsigned long long* block_size);
 // number of write-watch faults handled / mprotect failures (stats line)
+// Guest heap that only takes the RAM it uses while the GPU sees all of it (NVIDIA; see "sparse heap" in plat_posix.cpp)
+int rt_heap_sparse_map(void* addr, size_t size);         // right after the heap is reserved: 1 = done
+int rt_heap_sparse_poll(void);                           // chunks the game started to use since the last call are opened: how many
+int rt_heap_sparse_need(unsigned long long addr, size_t size);   // the GPU will use this range: 1 = the view in use does not show all of it (now open)
+void* rt_heap_sparse_view(unsigned long long base, size_t size); // a mapping to import: open chunks, one shared piece of zeros elsewhere
+void rt_heap_sparse_adopt(void* view);                    // the GPU uses this view from now on
+void rt_heap_sparse_unview(void* view, size_t size);
+int rt_heap_sparse_empty(const void* page);              // 1 = page of a closed chunk (reading it would give it memory)
+unsigned long long rt_heap_sparse_open_bytes(void);
 int rt_ww_native(void);          // 1 = MEM_WRITE_WATCH regions are tracked by the kernel (userfaultfd), on by default
 unsigned long long rt_ww_faults(void);
 #ifdef __cplusplus

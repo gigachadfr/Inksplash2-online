@@ -4840,6 +4840,7 @@ static void cbdump_write(int stage, int k, const void *p, uint64_t size) {
 // inline UpdateUniformBuffer (CMD_UPDATE_UNIFORM_BUFFER, writes guest memory mid-list) turns it off for the rest of the run.
 static VkBuffer gmem_buf;
 static uint64_t gmem_size;
+static void gmem_need(uint64_t addr, uint64_t size);
 static VkDescriptorBufferInfo gmem_info(void);
 static int ubo_zc = -1;
 static uint64_t stat_ubo_zc, stat_ubo_copy;
@@ -4876,6 +4877,7 @@ static bool ubo_zc_span(uint64_t addr, uint64_t size, VkSpan *out) {
         *out = (VkSpan){b, o, NULL};
         return true;
     }
+    gmem_need(addr, size);
     *out = (VkSpan){gmem_buf, addr - HEAP_BASE, NULL};
     rc_record(0, addr, size);
     return true;
@@ -5084,9 +5086,164 @@ static bool host_import(uint64_t base, uint64_t size, uint64_t *got, VkBuffer *p
     return true;
 }
 
+// Sparse heap (Linux / NVIDIA, runtime/linux/plat_posix.cpp): the import is a view of the heap where the parts the game never wrote
+// share one piece of zeros. When the game starts to use more, a new view is imported (tens of ms, whatever its size) on a thread and
+// replaces the import before a later command list. Every range the GPU uses in place passes gmem_need, which waits for that if the
+// current view does not show it. The open chunks are the same physical pages in every view, so work recorded with an older import stays
+// right; that one is destroyed, on the thread too, once the GPU is done with it.
+#ifndef _WIN32
+int rt_heap_sparse_poll(void);
+int rt_heap_sparse_need(unsigned long long addr, size_t size);
+void *rt_heap_sparse_view(unsigned long long base, size_t size);
+void rt_heap_sparse_adopt(void *view);
+void rt_heap_sparse_unview(void *view, size_t size);
+unsigned long long rt_heap_sparse_open_bytes(void);
+typedef struct GmemImp { VkBuffer buf; VkDeviceMemory mem; void *view; uint64_t size, seq; struct GmemImp *next; } GmemImp;
+static void *gmem_view;
+static GmemImp *gmem_old;   // replaced, maybe still used by the GPU (render thread)
+static pthread_mutex_t gi_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gi_cv = PTHREAD_COND_INITIALIZER;
+static enum { GI_IDLE, GI_ASKED, GI_READY, GI_FAILED } gi_state;   // (gi_mu, as the next ones)
+static GmemImp gi_new, *gi_dead;
+static uint64_t gi_size;
+static bool gmem_want;      // chunks were opened since the last view was asked for
+static uint64_t gmem_asked_ns, gmem_waits, gmem_wait_ns;
+
+static _Atomic float gi_ms;   // how long the last import took
+static bool gi_make(uint64_t size, GmemImp *o) {
+    uint64_t t0 = SDL_GetTicksNS();
+    *o = (GmemImp){.view = rt_heap_sparse_view(HEAP_BASE, size), .size = size};
+    if (!o->view) return false;
+    if (host_import((uint64_t)(uintptr_t)o->view, size, NULL, &o->buf, &o->mem)) {
+        gi_ms = (SDL_GetTicksNS() - t0) / 1e6f;
+        return true;
+    }
+    rt_heap_sparse_unview(o->view, size);
+    o->view = NULL;
+    return false;
+}
+static void gi_free(GmemImp *l) {
+    while (l) {
+        GmemImp *n = l->next;
+        vkDestroyBuffer(g_vk.dev, l->buf, NULL);
+        vkFreeMemory(g_vk.dev, l->mem, NULL);
+        rt_heap_sparse_unview(l->view, l->size);
+        free(l);
+        l = n;
+    }
+}
+static void *gi_thread(void *arg) {
+    (void)arg;
+    { extern int pthread_setname_np(pthread_t, const char *); pthread_setname_np(pthread_self(), "vk-heap-import"); }
+    pthread_mutex_lock(&gi_mu);
+    for (;;) {
+        while (gi_state != GI_ASKED && !gi_dead) pthread_cond_wait(&gi_cv, &gi_mu);
+        if (gi_state == GI_ASKED) {
+            uint64_t size = gi_size;
+            pthread_mutex_unlock(&gi_mu);
+            GmemImp o;
+            bool ok = gi_make(size, &o);
+            pthread_mutex_lock(&gi_mu);
+            gi_new = o;
+            gi_state = ok ? GI_READY : GI_FAILED;
+            pthread_cond_broadcast(&gi_cv);
+            continue;
+        }
+        GmemImp *d = gi_dead;
+        gi_dead = NULL;
+        pthread_mutex_unlock(&gi_mu);
+        gi_free(d);
+        pthread_mutex_lock(&gi_mu);
+    }
+    return NULL;
+}
+static void gmem_adopt(const GmemImp *o) {
+    if (gmem_buf) {
+        GmemImp *q = malloc(sizeof *q);
+        *q = (GmemImp){gmem_buf, gmem_mem, gmem_view, gmem_size, submit_seq + 1, gmem_old};
+        gmem_old = q;
+    }
+    gmem_buf = o->buf; gmem_mem = o->mem; gmem_view = o->view; gmem_size = o->size;
+    rt_heap_sparse_adopt(gmem_view);
+    static int n;
+    if (++n <= 20 || n % 20 == 0)
+        LOG("[vk] guest heap: %llu of %llu MB in RAM (update %d, %.0f ms; the renderer waited for %llu of them, %.0f ms)\n", rt_heap_sparse_open_bytes() >> 20,
+            (unsigned long long)(gmem_size >> 20), n, (double)gi_ms, (unsigned long long)gmem_waits, gmem_wait_ns / 1e6);
+}
+// 1 imported, 0 not a sparse heap (or no view of it: the old whole import)
+static int gmem_import_sparse(uint64_t size) {
+    GmemImp o;
+    rt_heap_sparse_poll();
+    if (!gi_make(size, &o)) return 0;
+    if (!gmem_view) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, gi_thread, NULL) == 0) pthread_detach(t);
+    }
+    gmem_adopt(&o);
+    return 1;
+}
+static void gmem_ask(void) {   // (gi_mu held, state GI_IDLE)
+    gi_size = gmem_size;
+    gi_state = GI_ASKED;
+    gmem_want = false;
+    gmem_asked_ns = SDL_GetTicksNS();
+    pthread_cond_broadcast(&gi_cv);
+}
+static void gmem_take(void) {   // (gi_mu held) the finished view, if there is one
+    if (gi_state == GI_READY) gmem_adopt(&gi_new);
+    else if (gi_state == GI_FAILED) {
+        static int nlog;
+        if (nlog++ < 4) LOG("[vk] guest heap: import of a new view failed, tried again\n");
+        gmem_want = true;
+    } else return;
+    gi_state = GI_IDLE;
+}
+static void gmem_refresh(void) {
+    if (!gmem_view) return;
+    if (rt_heap_sparse_poll()) gmem_want = true;
+    pthread_mutex_lock(&gi_mu);
+    gmem_take();
+    if (gmem_want && gi_state == GI_IDLE && SDL_GetTicksNS() - gmem_asked_ns > 500000000ull) gmem_ask();
+    if (gmem_old) {
+        uint64_t done = vk_completed_seq();
+        for (GmemImp **p = &gmem_old; *p;) {
+            GmemImp *o = *p;
+            if (o->seq > done) { p = &o->next; continue; }
+            *p = o->next;
+            o->next = gi_dead;
+            gi_dead = o;
+            pthread_cond_broadcast(&gi_cv);
+        }
+    }
+    pthread_mutex_unlock(&gi_mu);
+}
+static void gmem_need(uint64_t addr, uint64_t size) {   // before the GPU reads or writes [addr, addr + size) in place
+    if (!gmem_view || !rt_heap_sparse_need(addr, size)) return;
+    uint64_t t0 = SDL_GetTicksNS();
+    gmem_waits++;
+    pthread_mutex_lock(&gi_mu);
+    for (int i = 0; i < 4 && rt_heap_sparse_need(addr, size); i++) {   // (a view already on its way may miss it: then one more)
+        if (gi_state == GI_IDLE) gmem_ask();
+        while (gi_state == GI_ASKED) pthread_cond_wait(&gi_cv, &gi_mu);
+        gmem_take();
+    }
+    pthread_mutex_unlock(&gi_mu);
+    gmem_wait_ns += SDL_GetTicksNS() - t0;
+    static int nlog;
+    if (nlog++ < 20) LOG("[vk] guest heap: %llx +%llx not shown to the GPU yet, waited %.0f ms\n", (unsigned long long)addr, (unsigned long long)size, (SDL_GetTicksNS() - t0) / 1e6);
+}
+#else
+static void gmem_refresh(void) {}
+static void gmem_need(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
+#endif
+
 static bool gmem_import(uint64_t size) {
     VkBuffer buf;
     VkDeviceMemory mem;
+#ifndef _WIN32
+    int sp = gmem_import_sparse(size);
+    if (sp) return true;
+#endif
     if (!host_import(HEAP_BASE, size, &size, &buf, &mem)) return false;
     if (gmem_buf) {  // the heap grew: the old import may still be in use by submitted work
         vk_wait_seq(submit_seq);
@@ -5220,8 +5377,8 @@ static bool wb_init(void) {
                                       .layout = wb_layout};
     VK_CHECK(vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1, &ci, NULL, &wb_pipe));
     vkDestroyShaderModule(g_vk.dev, m, NULL);
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * 64};
-    VkDescriptorPoolCreateInfo dp = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 64, .poolSizeCount = 1, .pPoolSizes = &ps};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * 1024};   // (one set per heap import: gmem_refresh)
+    VkDescriptorPoolCreateInfo dp = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1024, .poolSizeCount = 1, .pPoolSizes = &ps};
     VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &dp, NULL, &wb_pool));
     wb_mode = 1;
     LOG("[vk] device window: diff copy-back (only the words the GPU changed go back to host memory)\n");
@@ -5357,6 +5514,7 @@ static uint64_t gdev_map(uint64_t addr, uint64_t size, bool write) {
         }
     }
     if (!addr || !size || addr < HEAP_BASE || addr + size > HEAP_BASE + gmem_size || !gdev_ready()) return addr;
+    gmem_need(addr, size);
     if (gdev_host_rule(addr, size)) return addr;
     uint64_t cur = submit_seq + 1;
     GdevRegion *r = gdev_find(addr, size);
@@ -5876,7 +6034,7 @@ static bool heap_mirror(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSiz
                         iv[j][0] = iv[m][0] < iv[j][0] ? iv[m][0] : iv[j][0]; iv[j][1] = iv[m][1] > iv[j][1] ? iv[m][1] : iv[j][1];
                         iv[m][0] = iv[--ni][0]; iv[m][1] = iv[ni][1]; m = j;
                     }
-            if (nb + ni + (int)(np - i - 1) > 512) { bc[nb++] = (VkBufferCopy){o, o - hbase, l}; n3++; continue; }   // (room: 1 per page left)
+            if (nb + ni + (int)(np - i - 1) > 512) { gmem_need(HEAP_BASE + o, l); bc[nb++] = (VkBufferCopy){o, o - hbase, l}; n3++; continue; }   // (room: 1 per page left)
             for (int j = 0; j < ni; j++) bc[nb++] = (VkBufferCopy){iv[j][0], iv[j][0] - hbase, iv[j][1] - iv[j][0]};
             n3 += ni;
         }
@@ -5978,6 +6136,7 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
         if (!live) return false;
         prof_vx_inflight++;
     }
+    gmem_need(addr, size);
     *buf = gmem_buf;
     *off = addr - HEAP_BASE;
     rc_record(1, addr, size);
@@ -6026,6 +6185,10 @@ void vk_exec_reset(void) {
         vkFreeMemory(g_vk.dev, gmem_mem, NULL);
         gmem_buf = VK_NULL_HANDLE;
         gmem_mem = VK_NULL_HANDLE;
+#ifndef _WIN32
+        if (gmem_view) rt_heap_sparse_unview(gmem_view, gmem_size);
+        gmem_view = NULL;   // (gmem_old: collected after the next import)
+#endif
     }
     gmem_size = gmem_tried = 0;
     if (alias_buf) {
@@ -9036,6 +9199,7 @@ static void backend_execute_now(uint64_t handle) {
     backend_exec_lock();
     alias_epoch++;
     exec_start_seq = vk_pending_seq();
+    gmem_refresh();
     if (chunk_ab > 0) {
         extern uint64_t renderer_present_count(void);
         chunk_ab_on = (renderer_present_count() / (uint64_t)chunk_ab) % 2 == 0;
