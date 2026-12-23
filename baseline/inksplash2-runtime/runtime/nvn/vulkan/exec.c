@@ -6869,7 +6869,34 @@ static bool scene_skip(void) {   // every target of the pass must qualify
 }
 
 static void draw_(CmdRec *r, bool indexed);
-extern bool vi_steady_on(void);
+extern bool vi_steady_on(void), vi_framegen_on(void);
+// Frames in between (framegen_geo.h): the scene pass (R11G11B10F, 16:9, depth) binds the camera block in VS slot 0 (0x920 bytes: view
+// rows 0-2, projection rows 7-10, picture size in row 18). The tone map then draws into an RGB10A2 target with that depth bound, and
+// the HUD goes on top of it without: at that change the picture is the finished scene.
+void fg_scene(TexBackend *c, TexBackend *d, const float *u);
+void fg_scene_reset(void);
+static void framegen_watch(void) {
+    static uint64_t frame;
+    static float u[0x920 / 4];
+    static NvnTexture *depth, *tone;
+    static bool done;
+    uint64_t f = renderer_present_count() + 1;
+    if (f != frame) { frame = f; depth = tone = NULL; done = false; fg_scene_reset(); }
+    NvnTexture *c = st.rt.color[0];
+    if (done || !c || st.rt.ncolor != 1 || c->width < 1280 || (uint32_t)c->width * 9 != (uint32_t)c->height * 16) return;
+    if (!depth) {
+        if (c->format != 0x3f || !st.rt.depth || !st.ubuf[0][0].addr || st.ubuf[0][0].size != 0x920) return;
+        memcpy(u, (const void *)(uintptr_t)st.ubuf[0][0].addr, sizeof u);
+        float l = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], x = u[0] * u[4] + u[1] * u[5] + u[2] * u[6];
+        if (fabsf(l - 1) < 0.01f && fabsf(x) < 0.01f && u[10 * 4 + 2] == -1.0f && u[18 * 4] == (float)c->width && u[18 * 4 + 1] == (float)c->height &&
+            u[7 * 4] > 0 && u[8 * 4 + 1] > 0) depth = st.rt.depth;
+    } else if (c->format == 0x3d && st.rt.depth) tone = c;
+    else if (c == tone && !st.rt.depth) {
+        done = true;
+        fg_scene(tone->backend, depth->backend, u);
+        st.rt_dirty = true;
+    }
+}
 static int flame_probe_x = -1, flame_probe_y;  // (LARECOMP_FLAME_AUTO: the emitter pixel the probe reads)
 static bool flame_nodepth;  // (LARECOMP_FLAME_AUTO=...,ab second capture: the torch flame draw without depth test)
 static void draw(CmdRec *r, bool indexed) {
@@ -6879,6 +6906,7 @@ static void draw(CmdRec *r, bool indexed) {
     if (null_draws < 0) null_draws = getenv("LARECOMP_NULL_DRAWS") != NULL;
     if (null_draws) { stat_skipped++; return; }
     if (scene_skip()) { scene_skipped++; return; }
+    if (vi_framegen_on()) framegen_watch();
     if (vi_steady_on())   // (the draws of async-compiled shaders keep this history too: draw_ below)
         for (int i = 0; i <= st.rt.ncolor; i++) { NvnTexture *t = i < st.rt.ncolor ? st.rt.color[i] : st.rt.depth; if (t) target_state(t->addr); }
     PROF_T0();

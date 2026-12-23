@@ -135,6 +135,7 @@ extern "C" double vi_framegen_fps(void) {
     }();
     return fps;
 }
+extern "C" bool vi_framegen_on(void) { static int on = -1; if (on < 0) on = vi_framegen_fps() != 0; return on; }
 extern "C" int64_t vi_clock_ns(void) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }

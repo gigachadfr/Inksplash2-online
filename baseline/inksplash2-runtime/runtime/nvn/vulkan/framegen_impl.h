@@ -7,6 +7,7 @@
 // moment between them: per pair, hierarchical block matching on the luma finds each spot's motion around the middle moment
 // (compute, a few 1/10 ms), and per tick the window pass follows it back into the older picture and on into the newer one.
 // Late or left-out pictures only make a pair longer. A cut (matching fails over the whole screen) shows the nearer picture.
+// That is for pictures without a 3D scene (menus, loading); with one, framegen_geo.h computes the scenery from camera and depth.
 // The latency follows what the last frames needed (one game step + the time the renderer takes).
 //
 // Rules: fg.mu guards everything shared; queue2 is used under fg.mu only; the thread calls the real vkCmd* (parenthesised), the
@@ -140,7 +141,7 @@ static const char *fg_warp_src =
     "  ivec2 px = ivec2(gl_FragCoord.xy); float t = pc.b.x;\n"
     "  if (pc.b.y > 0.5 || t <= 0.001) { o = vec4(texelFetch(A, px, 0).rgb, 1.0); return; }\n"
     "  if (t >= 0.999) { o = vec4(texelFetch(B, px, 0).rgb, 1.0); return; }\n"
-    "  if (float(e.err) * pc.a.z * pc.a.w / 1024.0 > 0.075) { o = vec4(t < 0.5 ? texelFetch(A, px, 0).rgb : texelFetch(B, px, 0).rgb, 1.0); return; }\n"
+    "  if (float(e.err) * pc.a.z * pc.a.w / 1024.0 > 0.03) { o = vec4(t < 0.5 ? texelFetch(A, px, 0).rgb : texelFetch(B, px, 0).rgb, 1.0); return; }\n"
     "  vec2 uv = gl_FragCoord.xy * pc.a.xy, v = vec2(0.0);\n"
     "  float m = diff(uv, uv) - 0.012;\n"                             // (HUD and still scenery keep every pixel)
     "  for (int i = 0; i < 9 && m > 0.0; i++) {\n"
@@ -188,6 +189,7 @@ static void fg_image(VkFormat f, uint32_t w, uint32_t h, uint32_t mips, VkImageU
     VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, im, mem, NULL));
 }
 static uint32_t fg_lw(int l) { uint32_t v = fg.base.width >> l; return v ? v : 1; }
+static void fg_geo_resize(void);
 static uint32_t fg_lh(int l) { uint32_t v = fg.base.height >> l; return v ? v : 1; }
 
 // Images of the window's size (render thread, fg.mu held, device idle)
@@ -221,13 +223,14 @@ static void fg_resize(void) {
         fg_image(VK_FORMAT_R16G16_SFLOAT, fg_lw(l), fg_lh(l), 1, VK_IMAGE_USAGE_STORAGE_BIT, &fg.flow[l], &fg.flow_mem[l]);
         fg.flow_v[l] = fg_view(fg.flow[l], VK_FORMAT_R16G16_SFLOAT, 0);
     }
+    fg_geo_resize();
     fg.stale = false;
 }
 
-static VkPipeline fg_compute(const char *src, const char *name) {
+static VkPipeline fg_compute(const char *src, const char *name, VkPipelineLayout pl) {
     VkShaderModule m = vk_compile_glsl(src, STAGE_COMPUTE, name);
     if (!m) FATAL("%s failed to compile\n", name);
-    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = fg.pl,
+    VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl,
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}};
     VkPipeline p;
     VK_CHECK(vkCreateComputePipelines(g_vk.dev, VK_NULL_HANDLE, 1, &ci, NULL, &p));
@@ -235,6 +238,82 @@ static VkPipeline fg_compute(const char *src, const char *name) {
     return p;
 }
 static void *fg_main(void *arg);
+static VkPipeline fg_window_pipe(const char *src, const char *name, VkPipelineLayout pl) {   // one triangle over the window
+    VkPipeline p;
+    VkShaderModule vs = vk_compile_glsl(fg_vert_src, STAGE_VERTEX, "framegen_vert"), fs = vk_compile_glsl(src, STAGE_FRAGMENT, name);
+    if (!vs || !fs) FATAL("framegen shaders failed to compile\n");
+    VkPipelineShaderStageCreateInfo ss[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = 15};
+    VkPipelineColorBlendStateCreateInfo bs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
+    VkDynamicState ds[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = ds};
+    VkPipelineRenderingCreateInfo rc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &g_vk.sc_format};
+    VkGraphicsPipelineCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rc, .stageCount = 2, .pStages = ss,
+                                       .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
+                                       .pMultisampleState = &ms, .pColorBlendState = &bs, .pDynamicState = &dy, .layout = pl};
+    VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &gi, NULL, &p));
+    vkDestroyShaderModule(g_vk.dev, vs, NULL);
+    vkDestroyShaderModule(g_vk.dev, fs, NULL);
+    return p;
+}
+static void fg_barrier(VkCommandBuffer cb) {
+    VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &m};
+    (vkCmdPipelineBarrier2)(cb, &di);
+}
+static void fg_layout(VkCommandBuffer cb, VkImage im, uint32_t mips, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier2 b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, .oldLayout = from, .newLayout = to,
+                               .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = im,
+                               .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1}};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b};
+    (vkCmdPipelineBarrier2)(cb, &di);
+}
+static void fg_bind(VkCommandBuffer cb, int ring, VkPipelineBindPoint bp, VkImageView a, VkImageView b, VkImageView c, VkImageView dst, const float pc[8]) {
+    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = fg.dp[ring],
+                                      .descriptorSetCount = 1, .pSetLayouts = &fg.sl};
+    VkDescriptorSet ds;
+    VK_CHECK(vkAllocateDescriptorSets(g_vk.dev, &ai, &ds));
+    VkDescriptorImageInfo ii[4] = {{fg.samp, a, VK_IMAGE_LAYOUT_GENERAL}, {fg.samp, b, VK_IMAGE_LAYOUT_GENERAL},
+                                   {fg.samp, c, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, dst, VK_IMAGE_LAYOUT_GENERAL}};
+    VkDescriptorBufferInfo bi = {fg.err, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet w[5];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 5; i++) {
+        if (i == 3 && !dst) continue;
+        w[n++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = i, .descriptorCount = 1,
+                                        .descriptorType = i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE :
+                                                          VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pImageInfo = i < 4 ? &ii[i] : NULL,
+                                        .pBufferInfo = i == 4 ? &bi : NULL};
+    }
+    vkUpdateDescriptorSets(g_vk.dev, n, w, 0, NULL);
+    (vkCmdBindDescriptorSets)(cb, bp, fg.pl, 0, 1, &ds, 0, NULL);
+    (vkCmdPushConstants)(cb, fg.pl, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
+}
+static void fg_luma(VkCommandBuffer cb, int ring, FgSlot *s, VkImageView from) {
+    fg_layout(cb, s->luma, FG_LV, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, fg.p_luma);
+    for (int l = 0; l < FG_LV; l++) {
+        uint32_t w = fg_lw(l), h = fg_lh(l);
+        float pc[8] = {(float)w, (float)h, 1.0f / w, 1.0f / h, l == 0};
+        VkImageView src = l ? s->luma_mip[l - 1] : from;
+        fg_bind(cb, ring, VK_PIPELINE_BIND_POINT_COMPUTE, src, src, src, s->luma_mip[l], pc);
+        (vkCmdDispatch)(cb, (w + 7) / 8, (h + 7) / 8, 1);
+        fg_barrier(cb);
+    }
+    s->has_luma = true;
+}
+#include "framegen_geo.h"
 static void fg_start(void) {   // (render thread, once, swapchain made)
     fg.started = true;
     VkSamplerCreateInfo sa = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
@@ -252,29 +331,10 @@ static void fg_start(void) {   // (render thread, once, swapchain made)
     VkPipelineLayoutCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &fg.sl,
                                      .pushConstantRangeCount = 1, .pPushConstantRanges = &pr};
     VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &pi, NULL, &fg.pl));
-    fg.p_luma = fg_compute(fg_luma_src, "framegen_luma");
-    fg.p_flow = fg_compute(fg_flow_src, "framegen_flow");
-    VkShaderModule vs = vk_compile_glsl(fg_vert_src, STAGE_VERTEX, "framegen_vert"), fs = vk_compile_glsl(fg_warp_src, STAGE_FRAGMENT, "framegen_warp");
-    if (!vs || !fs) FATAL("framegen shaders failed to compile\n");
-    VkPipelineShaderStageCreateInfo ss[2] = {
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main"}};
-    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-    VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
-    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
-    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = 15};
-    VkPipelineColorBlendStateCreateInfo bs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
-    VkDynamicState ds[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = ds};
-    VkPipelineRenderingCreateInfo rc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &g_vk.sc_format};
-    VkGraphicsPipelineCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rc, .stageCount = 2, .pStages = ss,
-                                       .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
-                                       .pMultisampleState = &ms, .pColorBlendState = &bs, .pDynamicState = &dy, .layout = fg.pl};
-    VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &gi, NULL, &fg.p_warp));
-    vkDestroyShaderModule(g_vk.dev, vs, NULL);
-    vkDestroyShaderModule(g_vk.dev, fs, NULL);
+    fg.p_luma = fg_compute(fg_luma_src, "framegen_luma", fg.pl);
+    fg.p_flow = fg_compute(fg_flow_src, "framegen_flow", fg.pl);
+    fg.p_warp = fg_window_pipe(fg_warp_src, "framegen_warp", fg.pl);
+    fg_geo_start();
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 16, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &ai, &fg.err, &fg.err_mem, NULL));
@@ -288,8 +348,8 @@ static void fg_start(void) {   // (render thread, once, swapchain made)
                                       .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = FG_RING};
     VK_CHECK(vkAllocateCommandBuffers(g_vk.dev, &ca, fg.cb));
     for (int i = 0; i < FG_RING; i++) {
-        VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 60}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 20}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20}};
-        VkDescriptorPoolCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 20, .poolSizeCount = 3, .pPoolSizes = ps};
+        VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 240}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 100}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 100}};
+        VkDescriptorPoolCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 48, .poolSizeCount = 3, .pPoolSizes = ps};
         VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &di, NULL, &fg.dp[i]));
         fg.acq[i] = binary_semaphore();
     }
@@ -334,65 +394,16 @@ static void fg_queue(int k, uint64_t seq) {
     s->seq = seq;
     s->t = g_frame_due ? g_frame_due : vi_clock_ns();
     if (fg.nq && s->t <= fg.s[fg.q[fg.nq - 1]].t) s->t = fg.s[fg.q[fg.nq - 1]].t + 1000;
+    fg_scene_give(k);
     fg.q[fg.nq++] = k;
     pthread_mutex_unlock(&fg.mu);
 }
 
 // ---- framegen thread
-static void fg_barrier(VkCommandBuffer cb) {
-    VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                          .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                          .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
-    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &m};
-    (vkCmdPipelineBarrier2)(cb, &di);
-}
-static void fg_layout(VkCommandBuffer cb, VkImage im, uint32_t mips, VkImageLayout from, VkImageLayout to) {
-    VkImageMemoryBarrier2 b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                               .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                               .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, .oldLayout = from, .newLayout = to,
-                               .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = im,
-                               .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1}};
-    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b};
-    (vkCmdPipelineBarrier2)(cb, &di);
-}
-static void fg_bind(VkCommandBuffer cb, int ring, VkPipelineBindPoint bp, VkImageView a, VkImageView b, VkImageView c, VkImageView dst, const float pc[8]) {
-    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = fg.dp[ring],
-                                      .descriptorSetCount = 1, .pSetLayouts = &fg.sl};
-    VkDescriptorSet ds;
-    VK_CHECK(vkAllocateDescriptorSets(g_vk.dev, &ai, &ds));
-    VkDescriptorImageInfo ii[4] = {{fg.samp, a, VK_IMAGE_LAYOUT_GENERAL}, {fg.samp, b, VK_IMAGE_LAYOUT_GENERAL},
-                                   {fg.samp, c, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, dst, VK_IMAGE_LAYOUT_GENERAL}};
-    VkDescriptorBufferInfo bi = {fg.err, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet w[5];
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < 5; i++) {
-        if (i == 3 && !dst) continue;
-        w[n++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = i, .descriptorCount = 1,
-                                        .descriptorType = i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE :
-                                                          VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pImageInfo = i < 4 ? &ii[i] : NULL,
-                                        .pBufferInfo = i == 4 ? &bi : NULL};
-    }
-    vkUpdateDescriptorSets(g_vk.dev, n, w, 0, NULL);
-    (vkCmdBindDescriptorSets)(cb, bp, fg.pl, 0, 1, &ds, 0, NULL);
-    (vkCmdPushConstants)(cb, fg.pl, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
-}
-static void fg_luma(VkCommandBuffer cb, int ring, FgSlot *s) {
-    fg_layout(cb, s->luma, FG_LV, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, fg.p_luma);
-    for (int l = 0; l < FG_LV; l++) {
-        uint32_t w = fg_lw(l), h = fg_lh(l);
-        float pc[8] = {(float)w, (float)h, 1.0f / w, 1.0f / h, l == 0};
-        VkImageView src = l ? s->luma_mip[l - 1] : s->view;
-        fg_bind(cb, ring, VK_PIPELINE_BIND_POINT_COMPUTE, src, src, src, s->luma_mip[l], pc);
-        (vkCmdDispatch)(cb, (w + 7) / 8, (h + 7) / 8, 1);
-        fg_barrier(cb);
-    }
-    s->has_luma = true;
-}
 static void fg_flow(VkCommandBuffer cb, int ring, FgSlot *a, FgSlot *b) {
     fg_barrier(cb);
-    if (!a->has_luma) fg_luma(cb, ring, a);
-    if (!b->has_luma) fg_luma(cb, ring, b);
+    if (!a->has_luma) fg_luma(cb, ring, a, a->view);
+    if (!b->has_luma) fg_luma(cb, ring, b, b->view);
     vkCmdFillBuffer(cb, fg.err, 0, VK_WHOLE_SIZE, 0);
     fg_barrier(cb);
     (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, fg.p_flow);
@@ -424,6 +435,9 @@ static void *fg_main(void *arg) {
     float shown_ph = -1;
     uint64_t outs = 0, pairs = 0, mids = 0, late = 0, fails = 0;
     long nsrc = 0;
+    int geo = 0;                          // the pair: 1 camera and distances known, 0 pictures only, -1 a cut
+    float turn[3] = {0};
+    uint64_t geos = 0;
     { const char *e = getenv("INKSPLASH_FRAMEGEN_DUMP"); fgd.at = e ? atol(e) : 0; }
     for (;;) {
         next += period;
@@ -434,9 +448,9 @@ static void *fg_main(void *arg) {
         now = vi_clock_ns();
         if (now - t_log > 10000000000ll) {
             double s = (now - t_log) / 1e9;
-            LOG("[framegen] %.1f fps in the window (%.1f in between), %.1f game pictures/s, latency %.1f ms, %llu ticks without a new moment\n",
-                outs / s, mids / s, pairs / s, lat / 1e6, (unsigned long long)late);
-            outs = mids = pairs = late = 0; t_log = now;
+            LOG("[framegen] %.1f fps in the window (%.1f in between, %.1f with the camera), %.1f game pictures/s, latency %.1f ms, %llu ticks without a new moment\n",
+                outs / s, mids / s, geos / s, pairs / s, lat / 1e6, (unsigned long long)late);
+            outs = mids = geos = pairs = late = 0; t_log = now;
         }
         if (!g_vk.swapchain || fg.stale || !fg.nq) { pthread_mutex_unlock(&fg.mu); continue; }
         uint64_t rdone = 0;
@@ -489,9 +503,15 @@ static void *fg_main(void *arg) {
         VK_CHECK((vkBeginCommandBuffer)(cb, &bi));
         bool mid = B && ph > 0.001f && ph < 0.999f;
         if (mid && !(pa == ia && pb == ib && pat == A->t && pbt == B->t)) {
-            fg_flow(cb, ring, A, B);
+            geo = 0;
+            if (fgg.s[ia].valid && fgg.s[ib].valid) {
+                geo = fg_turn(fgg.s[ia].cam, fgg.s[ib].cam, turn) ? 1 : -1;   // (-1: a cut)
+                if (geo > 0) fg_geo_pair(cb, ring, ia, ib);
+            } else fg_flow(cb, ring, A, B);
             pa = ia; pb = ib; pat = A->t; pbt = B->t;
         }
+        float cam[4][4];
+        if (mid && geo > 0) { geos++; fg_cam_at(fgg.s[ia].cam, fgg.s[ib].cam, turn, ph, cam); fg_geo_tick(cb, ring, ia, ib, ph, cam); }
         fg_layout(cb, g_vk.sc_images[img], 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_vk.sc_views[img],
                                         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -503,9 +523,16 @@ static void *fg_main(void *arg) {
         VkRect2D sc = {{0, 0}, fg.ext};
         (vkCmdSetViewport)(cb, 0, 1, &vp);
         (vkCmdSetScissor)(cb, 0, 1, &sc);
-        (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fg.p_warp);
-        float pc[8] = {1.0f / fg.ext.width, 1.0f / fg.ext.height, 1.0f / fg.base.width, 1.0f / fg.base.height, ph, !B};
-        fg_bind(cb, ring, VK_PIPELINE_BIND_POINT_GRAPHICS, A->view, B ? B->view : A->view, mid ? fg.flow_v[0] : A->view, VK_NULL_HANDLE, pc);
+        if (mid && geo > 0) {
+            fg_geo_bind(cb, ring, VK_PIPELINE_BIND_POINT_GRAPHICS, fgg.p_show, 6, (VkImageView[]){fgg.world[ia].view, fgg.world[ib].view, fgg.where[1].view,
+                        fgg.whz[1].view, A->view, B->view}, 0xc, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, cam,
+                        (float[8]){1.0f / fg.ext.width, 1.0f / fg.ext.height, 0, 0, 0, ph, 0, 0});
+        } else {
+            (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fg.p_warp);
+            float t = mid && geo < 0 ? (ph < 0.5f ? 0.0f : 1.0f) : ph;
+            float pc[8] = {1.0f / fg.ext.width, 1.0f / fg.ext.height, 1.0f / fg.base.width, 1.0f / fg.base.height, t, !B};
+            fg_bind(cb, ring, VK_PIPELINE_BIND_POINT_GRAPHICS, A->view, B ? B->view : A->view, mid && !geo ? fg.flow_v[0] : A->view, VK_NULL_HANDLE, pc);
+        }
         (vkCmdDraw)(cb, 3, 1, 0, 0);
         (vkCmdEndRendering)(cb);
         int dn = -1;
