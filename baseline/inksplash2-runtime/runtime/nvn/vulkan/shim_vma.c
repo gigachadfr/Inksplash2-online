@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
 #include <vma/vk_mem_alloc.h>
 
 struct VmaAllocator_T {
@@ -12,7 +13,9 @@ struct VmaAllocator_T {
     _Atomic uint64_t budget_cap;   // that limit, in terms of our own live bytes (heap_bytes), refreshed by budget_limit()
     _Atomic uint64_t budget_at_ms;
 };
-struct VmaAllocation_T { VkDeviceMemory mem; void *mapped; uint32_t type; VkDeviceSize size; uint32_t tag; };
+struct Block;
+struct VmaAllocation_T { VkDeviceMemory mem; void *mapped; uint32_t type; VkDeviceSize size; uint32_t tag;
+                         struct Block *blk; VkDeviceSize off, held; bool dirty; };   // (blk: a part of a shared block, below)
 // Live bytes per caller tag (Deck d16 2026-10-16: 3 GB asked for in a 1 GB VRAM carve-out; which kind of image holds it?).
 // The caller sets vma_shim_tag around a create (textures.c: 1 ASTC decoded to RGBA8, 2 other texture images, 3 block shadows).
 _Thread_local int vma_shim_tag;
@@ -49,6 +52,7 @@ VkResult vmaCreateAllocator(const VmaAllocatorCreateInfo *ci, VmaAllocator *out)
             a->vram_heap = h, a->vram_cap = 1;
     uint64_t hs = a->vram_cap ? a->mp.memoryHeaps[a->vram_heap].size : 0, cap = 0;
     a->phys = ci->physicalDevice;
+    fprintf(stderr, "[vma] the driver allows %u memory allocations\n", pp.limits.maxMemoryAllocationCount);
     const char *e = getenv("LARECOMP_VRAM_CAP_MB");
     if (e) cap = strtoull(e, NULL, 0) << 20;
     else if (pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && hs) cap = hs - (hs / 2 < (384ull << 20) ? hs / 2 : 384ull << 20);
@@ -194,17 +198,139 @@ VkResult vmaCreateBuffer(VmaAllocator a, const VkBufferCreateInfo *bi, const Vma
     if ((r = alloc_for(a, req, ai, alloc, info)) != VK_SUCCESS) { vkDestroyBuffer(a->dev, *buf, NULL); return r; }
     return vkBindBufferMemory(a->dev, *buf, (*alloc)->mem, 0);
 }
+// ---- shared blocks for images. One vkAllocateMemory per image gave 4000-5300 live allocations (reports of 2026-12-06); drivers on
+// Windows usually allow 4096 (maxMemoryAllocationCount; Linux: no real limit), past it anything may happen, and each one is an
+// object the Windows memory manager has to make resident at every submission. Images up to 16 MB now share 64 MB blocks (first
+// fit). Only optimal-tiling images live there, so bufferImageGranularity does not matter.
+// LARECOMP_VMA_BLOCK_MB=<n>: block size, 0 = one allocation per image (the old way).
+typedef struct Region { struct Region *next; VkDeviceSize off, size; } Region;   // free ranges, by offset, never touching
+typedef struct Block { struct Block *next; VmaAllocation al; Region *free; VkDeviceSize size, avail, high; } Block;   // high: end of the part ever used
+static Block *blocks;
+static pthread_mutex_t blocks_mu = PTHREAD_MUTEX_INITIALIZER;
+static VkDeviceSize block_size(void) {
+    static int64_t v = -1;
+    if (v < 0) { const char *e = getenv("LARECOMP_VMA_BLOCK_MB"); v = (int64_t)(e ? strtoull(e, NULL, 0) : 64) << 20; }
+    return (VkDeviceSize)v;
+}
+bool vma_shim_dirty(VmaAllocation al) { return al && al->dirty; }   // the memory held another image before (new allocations read as zero)
+uint32_t vma_shim_blocks(uint64_t *bytes, uint64_t *avail) {   // (device.c "[vram]" line)
+    uint32_t n = 0;
+    *bytes = *avail = 0;
+    pthread_mutex_lock(&blocks_mu);
+    for (Block *b = blocks; b; b = b->next) n++, *bytes += b->size, *avail += b->avail;
+    pthread_mutex_unlock(&blocks_mu);
+    return n;
+}
+static VmaAllocation block_take(Block *b, VkDeviceSize size, VkDeviceSize align) {   // (blocks_mu held)
+    if (b->avail < size) return NULL;
+    for (Region **p = &b->free; *p; p = &(*p)->next) {
+        Region *f = *p;
+        VkDeviceSize off = (f->off + align - 1) / align * align, pad = off - f->off;
+        if (f->size < pad + size) continue;
+        VmaAllocation al = calloc(1, sizeof *al);
+        // the padding goes with the allocation: `off` is where the image is bound, [f->off, off + size) what comes back
+        *al = (struct VmaAllocation_T){.mem = b->al->mem, .type = b->al->type, .size = size, .blk = b, .off = off, .held = pad + size, .dirty = f->off < b->high};
+        if (off + size > b->high) b->high = off + size;
+        b->avail -= pad + size;
+        f->off += pad + size;
+        f->size -= pad + size;
+        if (!f->size) { *p = f->next; free(f); }
+        return al;
+    }
+    return NULL;
+}
+static void free_alloc(VmaAllocator a, VmaAllocation al);
+static void block_give(VmaAllocator a, VmaAllocation al) {
+    pthread_mutex_lock(&blocks_mu);
+    Block *b = al->blk;
+    VkDeviceSize start = al->off + al->size - al->held, end = al->off + al->size;
+    b->avail += al->held;
+    Region **p = &b->free, *prev = NULL;
+    while (*p && (*p)->off < start) { prev = *p; p = &(*p)->next; }
+    Region *n = *p;
+    if (prev && prev->off + prev->size == start) {
+        prev->size += end - start;
+        if (n && n->off == end) { prev->size += n->size; prev->next = n->next; free(n); }
+    } else if (n && n->off == end) n->off = start, n->size += end - start;
+    else { Region *f = malloc(sizeof *f); *f = (Region){n, start, end - start}; *p = f; }
+    VmaAllocation drop = NULL;
+    if (b->avail == b->size) {   // empty: one per memory type is kept for the next images, the others go back
+        for (Block *o = blocks; o; o = o->next)
+            if (o != b && o->avail == o->size && o->al->type == b->al->type) { drop = b->al; break; }
+        if (drop) {
+            for (Block **q = &blocks; *q; q = &(*q)->next) if (*q == b) { *q = b->next; break; }
+            free(b->free);
+            free(b);
+        }
+    }
+    pthread_mutex_unlock(&blocks_mu);
+    free(al);
+    if (drop) free_alloc(a, drop);
+}
+void vma_shim_trim(VmaAllocator a) {   // (out of memory) the kept empty blocks go too
+    for (;;) {
+        VmaAllocation drop = NULL;
+        pthread_mutex_lock(&blocks_mu);
+        for (Block **q = &blocks; *q; q = &(*q)->next)
+            if ((*q)->avail == (*q)->size) { Block *b = *q; *q = b->next; drop = b->al; free(b->free); free(b); break; }
+        pthread_mutex_unlock(&blocks_mu);
+        if (!drop) return;
+        free_alloc(a, drop);
+    }
+}
+static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req, bool vram) {   // (blocks_mu held)
+    for (Block *b = blocks; b; b = b->next) {
+        if (!(req->memoryTypeBits & (1u << b->al->type)) || (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) != vram) continue;
+        VmaAllocation al = block_take(b, req->size, req->alignment);
+        if (al) return al;
+    }
+    return NULL;
+}
+static VkResult block_alloc(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out) {
+    VkDeviceSize bs = block_size();
+    pthread_mutex_lock(&blocks_mu);
+    VmaAllocation al = block_find(a, &req, true);
+    if (!al && a->vram_cap && heap_bytes[a->vram_heap] + bs > vram_limit(a)) al = block_find(a, &req, false);
+    VkResult r = VK_SUCCESS;
+    if (!al) {
+        VkMemoryRequirements br = req;
+        br.size = bs;
+        VmaAllocation mem;
+        int tag = vma_shim_tag;
+        vma_shim_tag = 0;   // (the images are counted per tag, not the block)
+        r = alloc_for(a, br, ai, &mem, NULL);
+        vma_shim_tag = tag;
+        if (r == VK_SUCCESS) {
+            Block *b = calloc(1, sizeof *b);
+            b->al = mem; b->size = b->avail = bs;
+            b->free = malloc(sizeof *b->free);
+            *b->free = (Region){NULL, 0, bs};
+            b->next = blocks;
+            blocks = b;
+            al = block_take(b, req.size, req.alignment);
+        } else al = block_find(a, &req, false);   // (no room for a block: whatever is left in the others)
+    }
+    pthread_mutex_unlock(&blocks_mu);
+    if (!al) return r;
+    al->tag = (uint32_t)vma_shim_tag & 7;
+    tag_bytes[al->tag] += al->size; tag_count[al->tag]++;
+    *out = al;
+    return VK_SUCCESS;
+}
 VkResult vmaCreateImage(VmaAllocator a, const VkImageCreateInfo *ii, const VmaAllocationCreateInfo *ai, VkImage *img,
                         VmaAllocation *alloc, VmaAllocationInfo *info) {
     VkResult r = vkCreateImage(a->dev, ii, NULL, img);
     if (r != VK_SUCCESS) return r;
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(a->dev, *img, &req);
-    if ((r = alloc_for(a, req, ai, alloc, info)) != VK_SUCCESS) { vkDestroyImage(a->dev, *img, NULL); return r; }
-    return vkBindImageMemory(a->dev, *img, (*alloc)->mem, 0);
+    bool share = !info && !ai->flags && ii->tiling == VK_IMAGE_TILING_OPTIMAL && req.size <= (16u << 20) && req.size * 4 <= block_size();
+    if (!share || block_alloc(a, req, ai, alloc) != VK_SUCCESS)
+        if ((r = alloc_for(a, req, ai, alloc, info)) != VK_SUCCESS) { vkDestroyImage(a->dev, *img, NULL); return r; }
+    return vkBindImageMemory(a->dev, *img, (*alloc)->mem, (*alloc)->off);
 }
 static void free_alloc(VmaAllocator a, VmaAllocation al) {
     if (!al) return;
+    if (al->blk) { tag_bytes[al->tag] -= al->size; tag_count[al->tag]--; block_give(a, al); return; }
     heap_bytes[a->mp.memoryTypes[al->type].heapIndex] -= al->size;
     heap_count[a->mp.memoryTypes[al->type].heapIndex]--;
     tag_bytes[al->tag] -= al->size; tag_count[al->tag]--;

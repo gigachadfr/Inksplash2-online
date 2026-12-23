@@ -507,7 +507,12 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
             r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
         }
     }
-    if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY && vk_release_for_alloc()) r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    // (a driver may hand freed memory back a little later than the free call - Windows' memory manager does: a few tries)
+    for (int i = 0; i < 6 && (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY); i++) {
+        vk_release_for_alloc();
+        if (i) SDL_Delay(20u << i);
+        r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    }
     if (r != VK_SUCCESS) {
         LOG("[vk] image creation failed (%d): nvn fmt %#x %ux%ux%u target %u\n", r, t->format, t->width, t->height, t->depth, t->target);
         ci.format = vf = VK_FORMAT_R8G8B8A8_UNORM;
@@ -528,6 +533,19 @@ static void create_image_(NvnTexture *t, TexBackend *b) {
                  : t->target == 8 ? VK_IMAGE_VIEW_TYPE_CUBE : t->target == 9 ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
                  : layers > 1 || t->target == 4 || t->target == 6 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     vk_image_init_layout(vk_upload_cmd(), b->image, b->aspect);
+    bool vma_shim_dirty(VmaAllocation al);
+    if (!depthfmt && vma_shim_dirty(b->mem) && (b->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+        // memory another image used before (shim_vma.c shared blocks): zero, as a fresh allocation reads
+        VkCommandBuffer cb = vk_upload_cmd();
+        VkClearColorValue zero = {0};
+        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        vkCmdClearColorImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &rg);
+        VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+        VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+        vkCmdPipelineBarrier2(cb, &di);
+    }
     if (depthfmt) {
         // New depth / stencil images start zeroed (as fresh memory reads on Apple GPUs). The game builds its depth
         // pyramid with depth-only copies, so the stencil of those images was never written: whatever the memory
@@ -692,9 +710,9 @@ static int recycle_off(void) {
     return off;
 }
 static void free_backend(TexBackend *b) { destroy_image(b); free(b->pending_rgba); free(b); }
-static bool g_mem_pressure;   // (vk_release_for_alloc: a device allocation failed once: no more pooling this session)
+static bool g_mem_pressure;   // (vk_release_for_alloc: a device allocation failed once: a small pool and quick reaping from then on)
 static bool recycle_put(NvnTexture *t, TexBackend *b) {
-    if (recycle_off() || g_mem_pressure || !b->image || b->pending_rgba) return false;
+    if (recycle_off() || !b->image || b->pending_rgba) return false;
     extern uint32_t vk_view_gen;
     vk_view_gen++;   // exec.c's per-frame view memo is keyed by the NvnTexture pointer, which the guest may reuse
     // Byte cap (run574: the pool held up to 993 MB of 3200x1800 targets, many of sizes the game's dynamic resolution had
@@ -702,11 +720,15 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
     // LARECOMP_VK_RECYCLE_MB=<n> (default 512; 0 = no cap).
     static int64_t cap = -1;
     if (cap < 0) { const char *e = getenv("LARECOMP_VK_RECYCLE_MB"); cap = (int64_t)(e ? atol(e) : 512) << 20; }
+    // (never off: Splatoon 2's dynamic resolution makes ~16 images a frame, and without a pool each one is a new allocation
+    // while the old ones still wait for the GPU - reports of 2026-12-11: fatal soon after the pool went off)
+    uint64_t lim = (uint64_t)cap;
+    if (g_mem_pressure && (!lim || lim > 128u << 20)) lim = 128u << 20;
     TexBackend *evict[8];
     int nev = 0;
     pthread_mutex_lock(&g_recycle_lock);
     g_recycle_bytes += vma_shim_size(b->mem);
-    while (g_nrecycle && nev < 8 && (g_nrecycle == RECYCLE_MAX || (cap && g_recycle_bytes > (uint64_t)cap))) {
+    while (g_nrecycle && nev < 8 && (g_nrecycle == RECYCLE_MAX || (lim && g_recycle_bytes > lim))) {
         evict[nev] = g_recycle[0].b;
         memmove(g_recycle, g_recycle + 1, (size_t)(g_nrecycle - 1) * sizeof *g_recycle);
         g_nrecycle--;
@@ -721,11 +743,12 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
 // Out of device memory (player 2026-12-06, RTX 4060 Ti 8 GB on Windows: the credits stopped on a fatal image creation,
 // "memory type 0 (heap 1) full ... memory type 1 (heap 0) full", ~8.6 GB of our allocations in 3-4 thousand pieces): give
 // back what we hold for speed, then the caller retries. The pooled images nobody has used since the GPU passed their
-// submission are destroyed at once (the generic destroy list waits two frames, too late for this allocation); pooling
-// stays off for the rest of the session. Returns the bytes freed.
+// submission are destroyed at once (the generic destroy list waits two frames, too late for this allocation), and the
+// destroy list's finished entries too; the pool stays small for the rest of the session. Returns the pooled bytes freed.
 static uint64_t vk_release_for_alloc(void) {
     extern void renderer_sync(void);
     renderer_sync();   // (the work already submitted: the pool entries it used become free)
+    vk_collect_dead();
     uint64_t done = vk_completed_seq(), freed = 0;
     TexBackend *now[RECYCLE_MAX];
     int nnow = 0, kept = 0;
@@ -748,12 +771,14 @@ static uint64_t vk_release_for_alloc(void) {
         free(b->pending_rgba);
         free(b);
     }
+    void vma_shim_trim(VmaAllocator a);
+    vma_shim_trim(g_vk.vma);
     bool first = !g_mem_pressure;
     g_mem_pressure = true;
     static int nlog;
     if (nlog++ < 8 || first)
         LOG("[vk] out of device memory: %d pooled images freed now (%llu MB), %d still in use%s\n", nnow,
-            (unsigned long long)(freed >> 20), kept, first ? "; image pooling off for this session" : "");
+            (unsigned long long)(freed >> 20), kept, first ? "; image pool limited to 128 MB for this session" : "");
     return freed;
 }
 
@@ -837,6 +862,7 @@ bool tex_watched(uint64_t addr);
 static TexBackend *tex_backend(NvnTexture *t) {
     TexBackend *b = t->backend;
     if (b) {
+        b->used_frame = renderer_present_count();
         if (b->scalable && (b->sx != kind_sx(b->scale_kind) || b->sy != kind_sy(b->scale_kind))) {  // output resolution changed: reallocate
             destroy_image(b);
             create_image(t, b);
@@ -854,6 +880,7 @@ static TexBackend *tex_backend(NvnTexture *t) {
         create_image(t, b);
     }
     t->backend = b;
+    b->used_frame = renderer_present_count();
     live_add(t, b);
     extern bool g_debug_frame;
     if (g_debug_frame || tex_watched(t->addr))
@@ -942,6 +969,44 @@ void backend_texture_destroyed(NvnTexture *t) {
         if (!recycle_put(t, b)) free_backend(b);
     }
     t->backend = NULL;
+}
+
+// A texture the game finalized while a texture-pool slot still names it (objects.c texture_finalize_locked, "object kept")
+// gives its image back at once, but sampling its slot again makes a new one (texture_info -> vk_view -> tex_backend), which
+// then stayed until the slot was re-registered, ~6000 textures later: an image per kept object (AMD tester 2026-12-06: 5293
+// images = 14 GB on the title screen for 6283 kept objects; out-of-memory crashes on 8 GB cards, 2026-12-11). Images of
+// kept objects nobody used for ZOMBIE_IDLE presented frames are destroyed; a later use makes them again, as before. Not
+// pooled: recycle_get prefers the newest image of an address, and this one is stale. LARECOMP_ZOMBIE_REAP=0: off (old).
+#define ZOMBIE_IDLE 60
+static uint64_t g_reaped;
+uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped) {   // (device.c "[vram]" line) device memory of kept objects' images
+    uint64_t bytes = 0;
+    uint32_t n = 0;
+    for (int i = 0; i < g_nlive; i++) {
+        const TexBackend *b = g_live[i]->zombie ? (const TexBackend *)g_live[i]->backend : NULL;
+        if (b && b->mem) { n++; bytes += vma_shim_size(b->mem); }
+    }
+    *count = n;
+    *reaped = g_reaped;
+    return bytes;
+}
+void vk_zombies_reap(void) {   // (render thread, exec lock held, once per presented frame)
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_ZOMBIE_REAP"); on = !(e && *e == '0'); }
+    uint64_t now = renderer_present_count();
+    if (!on || now % 15) return;
+    for (int i = g_nlive - 1; i >= 0; i--) {   // (backwards: live_remove moves the last entry into the freed place)
+        NvnTexture *t = g_live[i];
+        TexBackend *b = t->backend;
+        if (!t->zombie || !b || b->presented || b->pending_rgba || b->used_frame + (g_mem_pressure ? 10 : ZOMBIE_IDLE) > now) continue;
+        if (b->gpu_owned) t->zombie_gpu = true;   // (rendered after the finalize: its texels are nowhere else)
+        alias_forget(t);
+        wb_forget(t);
+        live_remove(b);
+        t->backend = NULL;
+        free_backend(b);
+        g_reaped++;
+    }
 }
 
 // Reboot (device.c backend_reset; GPU idle): every game texture and its views go.

@@ -1039,7 +1039,9 @@ NVN(nvnQueuePresentTexture) {
             // the destroy list = the NVIDIA crashes at 0x1c7 / 0x1c8 in vkQueueSubmit2 / vk_collect_dead (2026-12-03: "[vk]
             // destroy list used by two threads at once" in a tester's log, then the crash)
             backend_exec_lock();
+            extern void vk_zombies_reap(void);
             backend_present(HOST(NvnTexture, w->textures[i]));
+            vk_zombies_reap();   // (under the lock)
             backend_exec_unlock();
         }
     }

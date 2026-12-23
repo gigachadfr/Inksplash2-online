@@ -82,6 +82,7 @@ typedef struct TexBackend {
     bool scalable, presented;
     uint8_t scale_kind;  // (scalable) 1 = 16:9 target (INKSPLASH_RES_SCALE), 2 = square depth target = shadow map (INKSPLASH_SHADOW_SCALE)
     uint64_t touched_frame, frame_cleared;
+    uint64_t used_frame;  // presented frame it was last drawn to / sampled in (textures.c vk_zombies_reap)
     uint32_t level_gen;
     float sx, sy;
     void *pending_rgba;  // host-produced pixels (video) waiting to be uploaded on the render thread

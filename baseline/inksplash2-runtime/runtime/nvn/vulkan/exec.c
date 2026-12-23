@@ -2526,8 +2526,9 @@ static bool gpl_shared(void) {
     if (v < 0) { const char *e = getenv("LARECOMP_GPL_SHARED"); v = g_vk.gpl && !(e && *e == '0'); }
     return v;
 }
+static bool cs_plain(void);
 static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, VkShaderStageFlags s1) {
-    make_dynamic_ubos(p);
+    if (nsets > 1 || !cs_plain()) make_dynamic_ubos(p);   // (one set = compute: plain, see build_compute)
     p->set_layout[0] = vk_set_layout(p->binds, p->nbinds, 0, s0);
     if (nsets > 1) p->set_layout[1] = vk_set_layout(p->binds, p->nbinds, 1, s1);
     bool ind = nsets == 2 && gpl_shared();
@@ -6358,11 +6359,46 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
 // ================================================================== compute
 typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; } CsProg;
 
+// The workgroup size as plain numbers in the SPIR-V. The translated GLSL declares it by specialization constants
+// (local_size_x_id: OpExecutionModeId LocalSizeId + OpSpecConstant SpecId 0..2), and each CsProg is built for one size
+// anyway. AMD on Windows (RX 7900 GRE, driver 26.11.2, 2026-12-06): the first game dispatch of the session read an invalid
+// address = device lost, while our own compute pass (gdev_copy_back: same buffers, literal size, plain descriptors) runs
+// there every frame; RADV and NVIDIA run both. The cause inside the driver is not proven: this removes the two differences
+// (this one and the dynamic uniform buffer, make_layout). LARECOMP_CS_SPEC_SIZE=1: the old form.
+static bool cs_plain(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_CS_SPEC_SIZE"); on = !(e && *e == '1'); }
+    return on;
+}
+static bool spirv_literal_local_size(uint32_t *w, size_t n, const uint32_t local[3]) {
+    enum { OP_EXECUTION_MODE = 16, OP_SPEC_CONSTANT = 50, OP_DECORATE_ = 71, OP_EXECUTION_MODE_ID = 331, MODE_LOCAL_SIZE = 17, MODE_LOCAL_SIZE_ID = 38 };
+    uint32_t id[16][2];   // {result id of a constant decorated SpecId k, k}
+    int nid = 0;
+    bool done = false;
+    for (size_t i = 5; i < n;) {   // (decorations come before the constants)
+        uint32_t wc = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (!wc || i + wc > n) return false;
+        if (op == OP_DECORATE_ && wc == 4 && w[i + 2] == 1 /* SpecId */ && w[i + 3] < 3 && nid < 16) { id[nid][0] = w[i + 1]; id[nid++][1] = w[i + 3]; }
+        else if (op == OP_SPEC_CONSTANT && wc == 4) {
+            for (int k = 0; k < nid; k++) if (id[k][0] == w[i + 2]) w[i + 3] = local[id[k][1]];   // (gl_WorkGroupSize reads these)
+        } else if (op == OP_EXECUTION_MODE_ID && wc == 6 && w[i + 2] == MODE_LOCAL_SIZE_ID) {   // (same length as OpExecutionMode LocalSize x y z)
+            w[i] = 6u << 16 | OP_EXECUTION_MODE;
+            w[i + 2] = MODE_LOCAL_SIZE;
+            for (int k = 0; k < 3; k++) w[i + 3 + k] = local[k];
+            done = true;
+        }
+        i += wc;
+    }
+    return done;
+}
 static void build_compute(void *arg) {
     CsProg *cp = arg;
     size_t n = 0;
     uint32_t *spv = vk_glsl_to_spirv(cp->si->msl, STAGE_COMPUTE, "cs", &n);
     if (!spv) { atomic_store(&cp->p.state, 2); return; }
+    bool lit = cs_plain() && spirv_literal_local_size(spv, n, cp->local);
+    static _Atomic int told;
+    if (!atomic_exchange(&told, 1)) LOG("[compute] workgroup size: %s\n", lit ? "literal, plain uniform buffers" : "specialization constants");
     cp->p.nbinds = vk_reflect(spv, n, cp->p.binds, MAX_BIND);
     VkShaderModule m = vk_module(spv, n);
     free(spv);
@@ -6372,7 +6408,7 @@ static void build_compute(void *arg) {
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                                       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
-                                                .pSpecializationInfo = &spec},
+                                                .pSpecializationInfo = lit ? NULL : &spec},
                                       .layout = cp->p.layout};
     VkResult r = timed_cp(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
     vk_note_compile_progress();
@@ -6522,6 +6558,29 @@ static CsProg *compute_program(NvnProgram *np) {
     return cp;
 }
 
+// The last dispatches' guest-side inputs, for the device-lost report (a GPU page fault inside a dispatch names no resource).
+typedef struct { uint64_t cs, op, seq, src[16], size[16]; uint32_t g[3], ntex; bool wr; } CsNote;
+static CsNote cs_notes[8];
+static uint64_t cs_nnote;
+static void cs_note(const CsProg *cp, uint32_t gx, uint32_t gy, uint32_t gz) {
+    CsNote *c = &cs_notes[cs_nnote++ & 7];
+    c->cs = st.program->stages[5].code_addr; c->op = hang_n; c->seq = vk_pending_seq();
+    c->g[0] = gx; c->g[1] = gy; c->g[2] = gz; c->ntex = (uint32_t)cp->si->ntex; c->wr = cp->si->writes_gmem;
+    for (int i = 0; i < 16; i++) { c->src[i] = st.sbuf[5][i].addr; c->size[i] = st.sbuf[5][i].size; }
+}
+void vk_compute_notes(void) {   // (device.c vk_device_fault_report)
+    for (uint64_t k = cs_nnote > 8 ? cs_nnote - 8 : 0; k < cs_nnote; k++) {
+        const CsNote *c = &cs_notes[k & 7];
+        char l[900];
+        int o = 0;
+        l[0] = 0;
+        for (int i = 0; i < 16 && o < (int)sizeof l - 60; i++)
+            if (c->src[i]) o += snprintf(l + o, sizeof l - o, " #%d %llx +%llx", i, (unsigned long long)c->src[i], (unsigned long long)c->size[i]);
+        LOG("[vk]   dispatch #%llu submission %llu cs %llx %ux%ux%u textures %u %s, storage buffers:%s\n", (unsigned long long)c->op,
+            (unsigned long long)c->seq, (unsigned long long)c->cs, c->g[0], c->g[1], c->g[2], c->ntex, c->wr ? "writes" : "reads", l);
+    }
+}
+
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
     if (!st.program || !gx || !gy || !gz) return;
@@ -6541,14 +6600,17 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         return;
     }
     vk_end_pass();
+    // The descriptors before the command buffer is taken: resolving them can upload, end a pass or wait for the GPU.
+    nfeedback = 0;
+    uint32_t cdyn[MAX_BIND], ncdyn = 0;
+    VkDescriptorSet ds = stage_set(&cp->p, cp->p.set_layout[0], 0, 5, cp->si, NULL, NULL, gx, gy, gz, NULL, cdyn, &ncdyn);
+    cs_note(cp, gx, gy, gz);
+    vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     hang_op(cb, HOP_DISPATCH, st.program->stages[5].code_addr, threads, gx, gy, gz);
     vk_full_barrier(cb);
     gp_mark(cb, "dispatch %ux%ux%u (local %ux%ux%u)", gx, gy, gz, cp->local[0], cp->local[1], cp->local[2]);
     dl_note("dispatch %ux%ux%u cs %llx gmem %d", gx, gy, gz, (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
-    nfeedback = 0;
-    uint32_t cdyn[MAX_BIND], ncdyn = 0;
-    VkDescriptorSet ds = stage_set(&cp->p, cp->p.set_layout[0], 0, 5, cp->si, NULL, NULL, gx, gy, gz, NULL, cdyn, &ncdyn);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, cp->pipe);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, cp->p.layout, 0, 1, &ds, ncdyn, cdyn);
     vkCmdDispatch(cb, gx, gy, gz);
@@ -9039,7 +9101,12 @@ static void *async_main(void *arg) {
             s->signaled = 1;
             break;
         }
-        case AOP_PRESENT: backend_present((NvnTexture *)op.p); break;
+        case AOP_PRESENT: {
+            extern void vk_zombies_reap(void);
+            backend_present((NvnTexture *)op.p);
+            backend_exec_lock(); vk_zombies_reap(); backend_exec_unlock();
+            break;
+        }
         case AOP_CALL: backend_exec_lock(); op.fn(op.p); backend_exec_unlock(); break;
         }
         pthread_mutex_lock(&aq_mu);

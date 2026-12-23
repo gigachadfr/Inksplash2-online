@@ -28,3 +28,4 @@ uint64_t plat_now_ns(void) {
 }
 // main thread parks here (rt_main.cpp); the boot watcher thread ends the process when nnMain returns
 int ui_run(void) { for (;;) Sleep(1000); }
+void vk_zombies_reap(void) {}

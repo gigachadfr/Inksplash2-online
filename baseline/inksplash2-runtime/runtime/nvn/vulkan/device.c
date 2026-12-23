@@ -73,6 +73,73 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 }
 
 // LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
+// ---- which object is at a faulting GPU address (AMD testers 2026-12-06: "read invalid 0x1a7e1c000" and nothing to say what lived
+// there). VK_EXT_device_address_binding_report: the driver calls back at every bind / unbind of GPU memory; the last 128 K events
+// stay in a ring, and fault_info looks the address up. AMD only (LARECOMP_ADDR_REPORT=1: any GPU, 0: off).
+typedef struct { uint64_t base, size, handle, frame; uint32_t type; bool unbind, internal; } AddrEvent;
+enum { ADDR_EVENTS = 1 << 17 };
+static AddrEvent *addr_ev;
+static _Atomic uint64_t addr_n;
+static bool g_debug_utils;
+static int addr_env(void) { const char *e = getenv("LARECOMP_ADDR_REPORT"); return e ? atoi(e) != 0 : -1; }
+static VKAPI_ATTR VkBool32 VKAPI_CALL addr_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
+                                              const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
+    (void)sev; (void)type; (void)user;
+    for (const VkBaseInStructure *p = d->pNext; p; p = p->pNext) {
+        if (p->sType != VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) continue;
+        const VkDeviceAddressBindingCallbackDataEXT *a = (const void *)p;
+        addr_ev[atomic_fetch_add(&addr_n, 1) & (ADDR_EVENTS - 1)] = (AddrEvent){
+            a->baseAddress, a->size, d->objectCount ? d->pObjects[0].objectHandle : 0, renderer_present_count(),
+            d->objectCount ? (uint32_t)d->pObjects[0].objectType : 0, a->bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT,
+            (a->flags & VK_DEVICE_ADDRESS_BINDING_INTERNAL_OBJECT_BIT_EXT) != 0};
+    }
+    return VK_FALSE;
+}
+static void addr_lookup(uint64_t at, uint64_t prec) {   // (device lost: the callbacks have stopped)
+    if (!addr_ev) return;
+    uint64_t n = addr_n, lo = n > ADDR_EVENTS ? n - ADDR_EVENTS : 0, below = 0, above = ~0ull;
+    if (prec > 1) at &= ~(prec - 1);
+    uint64_t end = at + (prec > 1 ? prec : 1);
+    int hits = 0;
+    uint64_t lb = 0, ls = 0;   // (images sharing a block: some drivers report the whole block for each, one line is enough)
+    bool lu = false;
+    for (uint64_t i = n; i-- > lo && hits < 10;) {   // newest first
+        const AddrEvent *e = &addr_ev[i & (ADDR_EVENTS - 1)];
+        if (e->base < end && e->base + e->size > at) {
+            if (hits && e->base == lb && e->size == ls && e->unbind == lu) continue;
+            lb = e->base; ls = e->size; lu = e->unbind;
+            const char *t = e->type == VK_OBJECT_TYPE_IMAGE ? "image" : e->type == VK_OBJECT_TYPE_BUFFER ? "buffer" :
+                            e->type == VK_OBJECT_TYPE_DEVICE_MEMORY ? "memory" : e->type == VK_OBJECT_TYPE_PIPELINE ? "pipeline" :
+                            e->type == VK_OBJECT_TYPE_DESCRIPTOR_POOL ? "descriptor pool" : e->type == VK_OBJECT_TYPE_COMMAND_BUFFER ? "command buffer" :
+                            e->type == VK_OBJECT_TYPE_COMMAND_POOL ? "command pool" : e->type == VK_OBJECT_TYPE_QUERY_POOL ? "query pool" : "object";
+            LOG("[vk]     %s %s (type %u) %#llx%s: %#llx +%#llx, frame %llu (now %llu)\n", e->unbind ? "UNBOUND" : "bound", t, e->type,
+                (unsigned long long)e->handle, e->internal ? " internal" : "", (unsigned long long)e->base, (unsigned long long)e->size,
+                (unsigned long long)e->frame, (unsigned long long)renderer_present_count());
+            hits++;
+        } else if (e->base + e->size <= at) { if (e->base + e->size > below) below = e->base + e->size; }
+        else if (e->base < above) above = e->base;
+    }
+    if (!hits) LOG("[vk]     nothing was ever bound there (%llu events); nearest range ends at %#llx, next starts at %#llx\n",
+                   (unsigned long long)(n - lo), (unsigned long long)below, (unsigned long long)above);
+}
+void vk_addr_selftest(void) {   // LARECOMP_ADDR_REPORT=1 (test): the newest event's address must be found again
+    uint64_t n = addr_n;
+    if (!addr_ev || !n) { LOG("[vk] address map: no events\n"); return; }
+    const AddrEvent *e = &addr_ev[(n - 1) & (ADDR_EVENTS - 1)];
+    LOG("[vk] address map: %llu events; lookup of %#llx:\n", (unsigned long long)n, (unsigned long long)(e->base + e->size / 2));
+    addr_lookup(e->base + e->size / 2, 1);
+}
+static void addr_report_start(void) {   // (after the device choice, before vkCreateDevice)
+    PFN_vkCreateDebugUtilsMessengerEXT f = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.inst, "vkCreateDebugUtilsMessengerEXT");
+    VkDebugUtilsMessengerCreateInfoEXT mi = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT, .pfnUserCallback = addr_cb};
+    static VkDebugUtilsMessengerEXT m;
+    addr_ev = calloc(ADDR_EVENTS, sizeof *addr_ev);
+    if (!f || !addr_ev || f(g_vk.inst, &mi, NULL, &m) != VK_SUCCESS) { free(addr_ev); addr_ev = NULL; }
+}
 static void create_instance(void) {
     Uint32 n_sdl = 0;
     const char *const *sdl_ext = SDL_Vulkan_GetInstanceExtensions(&n_sdl);
@@ -81,6 +148,15 @@ static void create_instance(void) {
     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
     bool validate = getenv("LARECOMP_VK_VALIDATION") != NULL;
     if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    if (!validate && addr_env() != 0) {   // (addr_report_start: the messenger itself only where it is used)
+        uint32_t n = 0;
+        vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
+        VkExtensionProperties *ie = calloc(n ? n : 1, sizeof *ie);
+        vkEnumerateInstanceExtensionProperties(NULL, &n, ie);
+        for (uint32_t i = 0; i < n; i++) if (!strcmp(ie[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) g_debug_utils = true;
+        free(ie);
+        if (g_debug_utils) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    }
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LARecomp",
                              .pEngineName = "LARecomp", .apiVersion = VK_API_VERSION_1_3};
@@ -216,6 +292,8 @@ void vk_device_fault_report(void) {
     static int once;
     if (once++) return;
     if (g_fault_ext) fault_info();
+    extern void vk_compute_notes(void);
+    vk_compute_notes();
     save_log_copy();
 }
 static void fault_info(void) {
@@ -243,9 +321,11 @@ static void fault_info(void) {
     free(bin);
     LOG("[vk] device fault: %s\n", info.description);
     static const char *const kind[] = {"none", "read invalid", "write invalid", "execute invalid", "ip unknown", "ip invalid", "ip valid"};
-    for (uint32_t i = 0; i < c.addressInfoCount; i++)
+    for (uint32_t i = 0; i < c.addressInfoCount; i++) {
         LOG("[vk]   address %s %#llx (precision %#llx)\n", addr[i].addressType < 7 ? kind[addr[i].addressType] : "?",
             (unsigned long long)addr[i].reportedAddress, (unsigned long long)addr[i].addressPrecision);
+        if (addr[i].reportedAddress) addr_lookup(addr[i].reportedAddress, addr[i].addressPrecision);
+    }
     for (uint32_t i = 0; i < c.vendorInfoCount; i++)
         LOG("[vk]   vendor: %s (code %#llx data %#llx)\n", vend[i].description, (unsigned long long)vend[i].vendorFaultCode,
             (unsigned long long)vend[i].vendorFaultData);
@@ -257,7 +337,7 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[24];
+    const char *ext[32];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -355,6 +435,15 @@ static void create_device(void) {
     }
     if (maint5) ext[n_ext++] = VK_KHR_MAINTENANCE_5_EXTENSION_NAME;
     LOG("[vk] maintenance5 (default point size 1): %s\n", maint5 ? "on" : "off");
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT abr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT};
+    if (g_debug_utils && (addr_env() == 1 || g_vk.props.vendorID == 0x1002) && has_ext(ep, ne, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &abr};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+        abr.pNext = NULL;
+        if (abr.reportAddressBinding) addr_report_start();
+        if (addr_ev) ext[n_ext++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
+    }
+    LOG("[vk] GPU address map for fault reports: %s\n", addr_ev ? "on" : "off");
     free(ep);
 
     // features the backend relies on (all present on current desktop drivers)
@@ -387,6 +476,7 @@ static void create_device(void) {
     if (vk_dyn_clamp) { eds3f.pNext = f13.pNext; f13.pNext = &eds3f; }
     VkPhysicalDeviceMaintenance5FeaturesKHR m5f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR, .maintenance5 = VK_TRUE};
     if (maint5) { m5f.pNext = f13.pNext; f13.pNext = &m5f; }
+    if (addr_ev) { abr.pNext = f13.pNext; f13.pNext = &abr; }
     // robustness2 on AMD (tester 2026-12-06: "GPU page fault, address read invalid" in the tutorial, device lost; the same
     // frame runs on NVIDIA): out-of-bounds buffer / image reads return zero and null descriptors read zero instead of
     // faulting. LARECOMP_ROBUST2=0: off, =1: on any GPU.
@@ -394,7 +484,7 @@ static void create_device(void) {
     {
         const char *e = getenv("LARECOMP_ROBUST2");
         bool want = e ? atoi(e) != 0 : g_vk.props.vendorID == 0x1002;
-        if (want && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) && n_ext < 24) {
+        if (want && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) && n_ext < 32) {
             VkPhysicalDeviceRobustness2FeaturesEXT q2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
             VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &q2};
             vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
@@ -1488,6 +1578,13 @@ void backend_present(NvnTexture *t) {
             LOG("[vram] ours: astc->rgba8 %llu MB (%u), other images %llu MB (%u) of which recycle pool %llu MB (%d), block shadows "
                 "%llu MB (%u), heap mirror %llu MB, alias mirror %llu MB\n", (unsigned long long)(b1 >> 20), c1, (unsigned long long)(b2 >> 20), c2,
                 (unsigned long long)(rec >> 20), nrec, (unsigned long long)(b3 >> 20), c3, (unsigned long long)(hm >> 20), (unsigned long long)(al >> 20));
+            if (addr_env() == 1) vk_addr_selftest();
+            extern uint32_t vma_shim_blocks(uint64_t *bytes, uint64_t *avail);
+            uint64_t bb, ba; uint32_t bn = vma_shim_blocks(&bb, &ba);
+            LOG("[vram] shared image blocks: %u, %llu MB, %llu MB of it free\n", bn, (unsigned long long)(bb >> 20), (unsigned long long)(ba >> 20));
+            extern uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped);
+            uint32_t zn; uint64_t zr, zb = vk_zombie_images(&zn, &zr);
+            LOG("[vram] images held by finalized textures: %llu MB (%u); %llu released so far\n", (unsigned long long)(zb >> 20), zn, (unsigned long long)zr);
         }
         max_gap = 0;
         g_held_window = 0;
@@ -1521,16 +1618,17 @@ static void *hang_watch(void *arg) {
     bool reported = false;
     for (;;) {
         SDL_Delay(500);
-        uint64_t now = SDL_GetTicksNS(), x = atomic_load(&g_exit_req_ns);
-        if (x && now - x > 10000000000ull) {
+        // The clock is read after the two times it is compared with: read first, a frame shown in between made `now - last`
+        // negative = "no frame for 18446744073.7 s", and the game was closed while it ran (tester report 2026-12-04, Wine 2026-12-23).
+        uint64_t x = atomic_load(&g_exit_req_ns), last = atomic_load(&g_last_frame_ns), now = SDL_GetTicksNS();
+        if (x && now > x && now - x > 10000000000ull) {
             LOG("[hang] the game has been closing for 10 s (waiting for the GPU): ending it now\n");
             fflush(stdout);
             fflush(stderr);
             _exit(76);
         }
-        uint64_t last = atomic_load(&g_last_frame_ns);
         if (!last || x) continue;
-        double idle = (now - last) / 1e9;
+        double idle = now > last ? (now - last) / 1e9 : 0;
         if (idle < report_s) {
             if (reported) LOG("[hang] frames again\n");
             reported = false;
