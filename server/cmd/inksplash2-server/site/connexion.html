@@ -7,6 +7,7 @@
     <form action="/connexion"><input type="hidden" name="next" value="{{.Data.next}}"><label>{{t "login.dev_name"}} <input name="name" maxlength="10" required></label> <button class="btn">OK</button></form>
   {{else}}
     <a class="btn discord big" href="/connexion?next={{.Data.next}}">{{t "login.discord"}}</a>
+    {{if .Data.friends}}<p class="muted">{{t "login.friends"}}</p>{{end}}
   {{end}}
 </section>
 {{end}}

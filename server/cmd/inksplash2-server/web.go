@@ -201,7 +201,11 @@ func (w *Web) loginPage(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	L := langOf(r)
-	page(rw, L, "Inksplash2", "<p>"+html.EscapeString(tr(L, "page.connect"))+`</p>
+	note := ""
+	if discordFriendsOn() {
+		note = "<p>" + html.EscapeString(tr(L, "login.friends")) + "</p>"
+	}
+	page(rw, L, "Inksplash2", "<p>"+html.EscapeString(tr(L, "page.connect"))+"</p>"+note+`
 <a class="btn" href="/auth/discord/start?device=`+url.QueryEscape(code)+`">`+html.EscapeString(tr(L, "login.discord"))+`</a>`)
 }
 
@@ -214,7 +218,7 @@ func (w *Web) state(code string) string {
 
 func (w *Web) discordStart(rw http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("device")
-	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {"identify"},
+	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {discordScope()},
 		"redirect_uri": {w.baseURL + "/auth/discord/callback"}, "state": {w.state(code)}, "prompt": {"none"}}
 	http.Redirect(rw, r, "https://discord.com/oauth2/authorize?"+q.Encode(), http.StatusFound)
 }
@@ -241,7 +245,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 		pageMsg(rw, r, "page.cancelled", "page.cancelled_text")
 		return
 	}
-	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
+	id, name, avatar, token, err := w.discordUser(r.URL.Query().Get("code"))
 	if err != nil {
 		log.Printf("[web] discord login failed: %v", err)
 		pageMsg(rw, r, "page.error", "page.discord_failed")
@@ -257,6 +261,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	d.name = acc.Name
 	w.mu.Unlock()
 	go w.refreshAvatar(*acc) // (the picture may have changed)
+	go w.syncDiscordFriends(*acc, token)
 	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
 	pageMsg(rw, r, "page.ok", "page.ok_text", acc.Name)
 }
@@ -299,13 +304,13 @@ func gameName(s string) string {
 	return s
 }
 
-func (w *Web) discordUser(code string) (id, name, avatar string, err error) {
+func (w *Web) discordUser(code string) (id, name, avatar, token string, err error) {
 	form := url.Values{"client_id": {w.clientID}, "client_secret": {w.secret}, "grant_type": {"authorization_code"},
 		"code": {code}, "redirect_uri": {w.baseURL + "/auth/discord/callback"}}
 	cl := &http.Client{Timeout: 15 * time.Second}
 	resp, err := cl.PostForm("https://discord.com/api/oauth2/token", form)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	defer resp.Body.Close()
 	var tok struct {
@@ -313,13 +318,13 @@ func (w *Web) discordUser(code string) (id, name, avatar string, err error) {
 		TokenType   string `json:"token_type"`
 	}
 	if b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16)); resp.StatusCode != 200 || json.Unmarshal(b, &tok) != nil || tok.AccessToken == "" {
-		return "", "", "", fmt.Errorf("token exchange: HTTP %d", resp.StatusCode)
+		return "", "", "", "", fmt.Errorf("token exchange: HTTP %d", resp.StatusCode)
 	}
 	req, _ := http.NewRequest("GET", "https://discord.com/api/users/@me", nil)
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	resp2, err := cl.Do(req)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	defer resp2.Body.Close()
 	var u struct {
@@ -329,13 +334,13 @@ func (w *Web) discordUser(code string) (id, name, avatar string, err error) {
 		Avatar     string `json:"avatar"`
 	}
 	if b, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<16)); resp2.StatusCode != 200 || json.Unmarshal(b, &u) != nil || u.ID == "" {
-		return "", "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
+		return "", "", "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
 	}
 	name = u.GlobalName
 	if name == "" {
 		name = u.Username
 	}
-	return u.ID, name, u.Avatar, nil
+	return u.ID, name, u.Avatar, tok.AccessToken, nil
 }
 
 // ---- game tokens

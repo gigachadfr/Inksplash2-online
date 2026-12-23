@@ -280,7 +280,7 @@ func siteHeaders(rw http.ResponseWriter) {
 func (w *Web) signedIn(rw http.ResponseWriter, r *http.Request) *Account {
 	a, _ := w.sessionAccount(r)
 	if a == nil {
-		w.render(rw, r, "connexion", "nav.login", "", map[string]string{"next": r.URL.Path})
+		w.render(rw, r, "connexion", "nav.login", "", map[string]any{"next": r.URL.Path, "friends": discordFriendsOn()})
 	}
 	return a
 }
@@ -408,7 +408,7 @@ func (w *Web) webLogin(rw http.ResponseWriter, r *http.Request) {
 	}
 	nonce := randCode(18)
 	w.setCookie(rw, "isw_state", nonce+"|"+next, 10*time.Minute)
-	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {"identify"},
+	q := url.Values{"client_id": {w.clientID}, "response_type": {"code"}, "scope": {discordScope()},
 		"redirect_uri": {w.baseURL + "/auth/discord/callback"}, "state": {w.webState(nonce)}, "prompt": {"none"}}
 	http.Redirect(rw, r, "https://discord.com/oauth2/authorize?"+q.Encode(), http.StatusFound)
 }
@@ -435,7 +435,7 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 		http.Redirect(rw, r, "/", http.StatusSeeOther)
 		return
 	}
-	id, name, avatar, err := w.discordUser(r.URL.Query().Get("code"))
+	id, name, avatar, token, err := w.discordUser(r.URL.Query().Get("code"))
 	if err != nil {
 		log.Printf("[site] discord sign-in failed: %v", err)
 		L := langOf(r)
@@ -449,6 +449,7 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 		return
 	}
 	go w.refreshAvatar(*acc)
+	go w.syncDiscordFriends(*acc, token)
 	log.Printf("[site] %s signed in on the website (pid %d)", acc.Name, acc.PID)
 	w.setCookie(rw, "isw", w.sessionValue(acc.PID, time.Now().Add(sessionTTL)), sessionTTL)
 	http.Redirect(rw, r, next, http.StatusSeeOther)

@@ -38,6 +38,7 @@ type friendGraph struct {
 	path     string
 	Pairs    []friendPair `json:"pairs"`
 	Requests []friendReq  `json:"requests"`
+	Removed  []friendPair `json:"removed,omitempty"` // undone by a player: not added again from Discord
 }
 
 // (French: the bot's replies; the website shows friendErrText's translation)
@@ -138,6 +139,9 @@ func (g *friendGraph) acceptLocked(from, to uint64, i int) error {
 	if g.countLocked(from) >= maxFriends || g.countLocked(to) >= maxFriends {
 		return errFriendFull
 	}
+	if j := g.removedIndex(from, to); j >= 0 {
+		g.Removed = append(g.Removed[:j], g.Removed[j+1:]...)
+	}
 	g.Requests = append(g.Requests[:i], g.Requests[i+1:]...)
 	if j := g.reqIndex(to, from); j >= 0 {
 		g.Requests = append(g.Requests[:j], g.Requests[j+1:]...)
@@ -162,7 +166,9 @@ func (g *friendGraph) Decline(me, other uint64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	i := g.reqIndex(other, me)
-	if i < 0 {
+	if i >= 0 {
+		g.markRemoved(me, other)
+	} else {
 		i = g.reqIndex(me, other)
 	}
 	if i < 0 {
@@ -180,6 +186,7 @@ func (g *friendGraph) Remove(me, other uint64) error {
 		return errFriendNotFound
 	}
 	g.Pairs = append(g.Pairs[:i], g.Pairs[i+1:]...)
+	g.markRemoved(me, other)
 	return g.saveLocked()
 }
 
@@ -229,6 +236,13 @@ func (g *friendGraph) Forget(pid uint64) error {
 		}
 	}
 	g.Pairs = pairs
+	removed := g.Removed[:0]
+	for _, p := range g.Removed {
+		if p.A != pid && p.B != pid {
+			removed = append(removed, p)
+		}
+	}
+	g.Removed = removed
 	reqs := g.Requests[:0]
 	for _, r := range g.Requests {
 		if r.From != pid && r.To != pid {

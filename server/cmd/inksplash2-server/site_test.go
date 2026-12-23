@@ -47,7 +47,7 @@ func TestSiteTemplates(t *testing.T) {
 			{Key: "rank.week"}, {Key: "rank.all"}}}},
 			League: []leagueView{{ID: "L1", Updated: now, Teams: []leagueTeamView{{Pos: 1, Point: 1800, Members: []string{"A", "B"}}}}}},
 		"classements2": rankingsData{},
-		"connexion":    map[string]any{"next": "/amis", "dev": false},
+		"connexion":    map[string]any{"next": "/amis", "dev": false, "friends": true},
 	}
 	for _, l := range siteLangs {
 		for _, state := range []string{"announced", "running", "counting", "results", "past"} {
