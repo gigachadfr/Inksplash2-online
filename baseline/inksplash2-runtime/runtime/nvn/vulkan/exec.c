@@ -2934,6 +2934,7 @@ static bool pc_on(void);
 static void pc_start(void);
 static uint64_t pc_prog_key(const NvnProgram *np, const ShaderKey *vkey, const ShaderKey *fkey, uint64_t code_hash[2], uint64_t cmax[2]);
 static Prog *pc_claim_prog(uint64_t ckey, Prog *fresh);
+static void pc_note_used(uint64_t ckey);
 static void pc_record_prog(const Prog *p, const uint64_t code_hash[2]);
 
 // Per-draw memos (render thread only): consecutive draws mostly repeat the previous draw's program and pipeline
@@ -2989,6 +2990,7 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
             bool q_c1 = q->csize[0] || q->csize[1], p_c1 = p->csize[0] || p->csize[1];
             if (!q_c1 && p_c1) pc_record_prog(p, chash);
             bool blind = !q_c1 && p_c1 && atomic_load(&q->state) == 1 && ((q->vi && q->vi->brx_blind) || (q->fi && q->fi->brx_blind));
+            pc_note_used(ck);
             if (!blind) { free(p); prog_tab[slot].key = h; prog_tab[slot].prog = q; return q; }
             LOG("[precompile] program %016llx: precompiled without constants, BRX blind -> translated again\n", (unsigned long long)ck);
         } else pc_record_prog(p, chash);
@@ -3583,6 +3585,16 @@ static Prog *pc_claim_prog(uint64_t ckey, Prog *fresh) {   // the program alread
     else if (!pc_ctab[i].key) { pc_ctab[i].key = ckey; pc_ctab[i].prog = fresh; }
     pthread_mutex_unlock(&pc_mu);
     return r;
+}
+static void pc_note_used(uint64_t ckey) {   // (log) how many of the prebuilt programs a session really uses: they hold ~2 GB of driver memory
+    static uint64_t seen[PC_CTAB];
+    static int n;
+    uint32_t i = (uint32_t)(ckey ^ (ckey >> 29)) & (PC_CTAB - 1);
+    int probes = 0;
+    while (seen[i] && seen[i] != ckey && probes++ < PC_CTAB) i = (i + 1) & (PC_CTAB - 1);
+    if (seen[i]) return;
+    seen[i] = ckey;
+    if (++n % 200 == 0) LOG("[precompile] the game has used %d of the %d recorded programs\n", n, pc_nprogs);
 }
 static Prog *pc_find_prog(uint64_t ckey) {
     pthread_mutex_lock(&pc_mu);

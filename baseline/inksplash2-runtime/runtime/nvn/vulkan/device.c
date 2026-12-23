@@ -5,6 +5,9 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -46,6 +49,7 @@ static const char *pcache_file(void) {
     return e && !strcmp(e, "0") ? "cache/vk_pipelines.bin" : "cache/vk_pipelines_dynubo.bin";
 }
 static size_t pcache_saved;  // size of the last file written / loaded (an unchanged 1.8 GB cache was rewritten every boot)
+static void *pcache_read(size_t *size);
 size_t g_vk_pcache_loaded;   // bytes of cache/vk_pipelines.bin the driver accepted (0: started empty; exec.c pa_warm_load)
 extern uint32_t vk_archive_warm_snapshot(void);
 extern void vk_archive_warm_commit(uint32_t n);
@@ -557,27 +561,7 @@ static void create_device(void) {
         remove(pcache_file());     // (dead weight; this session's saves replace it)
         vk_archive_warm_reset();   // so the next launch loads what this session saves
     }
-    FILE *fp = stale ? NULL : fopen(pcache_file(), "rb");
-    if (fp) {
-        // 64-bit size: with the effect shaders warmed the cache passed 2 GB (2.6 GB after run354) and ftell's 32-bit
-        // long made every later boot die here (runs 355/356 exit 127 one second in; run357 without the file ran).
-#ifdef _WIN32
-        _fseeki64(fp, 0, SEEK_END);
-        long long end = _ftelli64(fp);
-        _fseeki64(fp, 0, SEEK_SET);
-#else
-        fseeko(fp, 0, SEEK_END);
-        long long end = (long long)ftello(fp);
-        fseeko(fp, 0, SEEK_SET);
-#endif
-        sz = end > 0 ? (size_t)end : 0;
-        data = sz ? malloc(sz) : NULL;
-        if (!data || fread(data, 1, sz, fp) != sz) {
-            if (sz) LOG("[vk] pipeline cache: %s (%lld bytes) not read: starting empty\n", pcache_file(), end);
-            sz = 0;
-        }
-        fclose(fp);
-    }
+    if (!stale) data = pcache_read(&sz);
     VkPipelineCacheCreateInfo pc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = sz,
                                     .pInitialData = data};
     if (vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache) != VK_SUCCESS) {
@@ -600,19 +584,108 @@ static void create_device(void) {
     pthread_detach(watch);
 }
 
+static void *pcache_read(size_t *size) {   // the file's bytes (malloc), NULL + 0: none
+    size_t sz = 0;
+    void *data = NULL;
+    FILE *fp = fopen(pcache_file(), "rb");
+    if (fp) {
+        // 64-bit size: with the effect shaders warmed the cache passed 2 GB (2.6 GB after run354) and ftell's 32-bit
+        // long made every later boot die here (runs 355/356 exit 127 one second in; run357 without the file ran).
+#ifdef _WIN32
+        _fseeki64(fp, 0, SEEK_END);
+        long long end = _ftelli64(fp);
+        _fseeki64(fp, 0, SEEK_SET);
+#else
+        fseeko(fp, 0, SEEK_END);
+        long long end = (long long)ftello(fp);
+        fseeko(fp, 0, SEEK_SET);
+#endif
+        sz = end > 0 ? (size_t)end : 0;
+        data = sz ? malloc(sz) : NULL;
+        if (!data || fread(data, 1, sz, fp) != sz) {
+            if (sz) LOG("[vk] pipeline cache: %s (%lld bytes) not read: starting empty\n", pcache_file(), end);
+            free(data);
+            data = NULL;
+            sz = 0;
+        }
+        fclose(fp);
+    }
+    *size = sz;
+    return data;
+}
+
 static pthread_mutex_t pcache_save_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// "[mem] C heap": NVIDIA's driver keeps pipelines and the pipeline cache in malloc memory (2026-12-23: 3.4 GB with the user's
+// 8261 programs built, 0.6 GB of it only the cache's own copy of what the file holds).
+static void heap_note(const char *when) {
+#ifdef __GLIBC__   // (mallinfo2: glibc 2.33+)
+    malloc_trim(0);   // (freed blocks stay in glibc's arenas otherwise)
+    struct mallinfo2 a = mallinfo2();
+    LOG("[mem] C heap %s: %zu MB in use, %zu MB kept free\n", when, (a.uordblks + a.hblkhd) >> 20, a.fordblks >> 20);
+#else
+    (void)when;
+#endif
+}
+// Once everything recorded is built and the cache is on disk, new pipelines go to a fresh, small cache and the loaded one is
+// destroyed (its entries were for the builds just done). Saves then merge the session's cache into the file's. (Freeing the unused
+// pipeline libraries too would give 2 GB more, but the pipelines linked from them then crash inside the driver, 620.85.02.)
+// LARECOMP_PCACHE_RELEASE=0/1 (default: NVIDIA only).
+static VkPipelineCache pcache_old;   // replaced, destroyed a minute later (a build may still be using it)
+static bool pcache_split;            // g_vk.pcache holds only what was built since the release (pcache_save_lock)
+static size_t pcache_split_saved;    // its size when last merged into the file
+static void pcache_release(void) {
+    const char *e = getenv("LARECOMP_PCACHE_RELEASE");
+    if ((e ? *e == '0' : g_vk.props.vendorID != 0x10DE) || pcache_split) return;
+    struct stat sb;
+    VkPipelineCache fresh;
+    VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    pthread_mutex_lock(&pcache_save_lock);
+    // (only when the file really holds this cache: a failed save keeps it in memory)
+    if (pcache_saved && stat(pcache_file(), &sb) == 0 && (uint64_t)sb.st_size == pcache_saved &&
+        vkCreatePipelineCache(g_vk.dev, &ci, NULL, &fresh) == VK_SUCCESS) {
+        pcache_old = g_vk.pcache;
+        g_vk.pcache = fresh;
+        vkGetPipelineCacheData(g_vk.dev, fresh, &pcache_split_saved, NULL);
+        pcache_split = true;
+    }
+    pthread_mutex_unlock(&pcache_save_lock);
+}
 
 void vk_pipeline_cache_save(void) {
     pthread_mutex_lock(&pcache_save_lock);
     size_t sz = 0;
     uint32_t warm_n = vk_archive_warm_snapshot();   // archive programs warmed so far: inside the data read below
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) != VK_SUCCESS || !sz || sz == pcache_saved) {
+    VkPipelineCache src = g_vk.pcache, merged = VK_NULL_HANDLE;
+    size_t own = 0;
+    if (pcache_split) {
+        if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &own, NULL) != VK_SUCCESS || own <= pcache_split_saved) {
+            pthread_mutex_unlock(&pcache_save_lock);
+            return;
+        }
+        size_t fsz = 0;
+        void *fd = pcache_read(&fsz);
+        VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = fsz, .pInitialData = fd};
+        bool ok = fd && vkCreatePipelineCache(g_vk.dev, &ci, NULL, &merged) == VK_SUCCESS &&
+                  vkMergePipelineCaches(g_vk.dev, merged, 1, &g_vk.pcache) == VK_SUCCESS;
+        free(fd);
+        size_t msz = 0;   // (never a smaller file than the one there: it would drop what earlier sessions compiled)
+        if (!ok || vkGetPipelineCacheData(g_vk.dev, merged, &msz, NULL) != VK_SUCCESS || msz < pcache_saved) {
+            LOG("[vk] pipeline cache: merge with the file failed (%zu KB, file %zu KB), file kept\n", msz >> 10, pcache_saved >> 10);
+            if (merged) vkDestroyPipelineCache(g_vk.dev, merged, NULL);
+            pthread_mutex_unlock(&pcache_save_lock);
+            return;
+        }
+        src = merged;
+    }
+    if (vkGetPipelineCacheData(g_vk.dev, src, &sz, NULL) != VK_SUCCESS || !sz || sz == pcache_saved) {
+        if (merged) { vkDestroyPipelineCache(g_vk.dev, merged, NULL); pcache_split_saved = own; }
         if (sz && sz == pcache_saved && pcache_saved) vk_archive_warm_commit(warm_n);   // unchanged since the file
         pthread_mutex_unlock(&pcache_save_lock);
         return;
     }
     void *data = malloc(sz);
-    if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, data) == VK_SUCCESS) {
+    if (data && vkGetPipelineCacheData(g_vk.dev, src, &sz, data) == VK_SUCCESS) {
         mkdir("cache", 0755);
         char tmp[96];
         snprintf(tmp, sizeof tmp, "%s.tmp", pcache_file());
@@ -621,12 +694,13 @@ void vk_pipeline_cache_save(void) {
             bool ok = fwrite(data, 1, sz, f) == sz;
             fclose(f);
             if (ok) { remove(pcache_file()); ok = rename(tmp, pcache_file()) == 0; }
-            if (ok) { pcache_saved = sz; vk_archive_warm_commit(warm_n); }
+            if (ok) { pcache_saved = sz; if (merged) pcache_split_saved = own; vk_archive_warm_commit(warm_n); }
             static int nlog;
             if (nlog++ < 8) LOG("[vk] pipeline cache saved: %zu KB%s\n", sz >> 10, ok ? "" : " (FAILED)");
         }
     }
     free(data);
+    if (merged) { vkDestroyPipelineCache(g_vk.dev, merged, NULL); heap_note("after merging the pipeline cache"); }
     pthread_mutex_unlock(&pcache_save_lock);
 }
 
@@ -651,11 +725,23 @@ static void *pcache_saver(void *arg) {
             if (n % 18 == 17) vk_pipeline_cache_save();
             continue;
         }
-        if (was_running) { was_running = false; vk_pipeline_cache_save(); since = 0; continue; }
+        if (was_running) { 
+            was_running = false;
+            vk_pipeline_cache_save();
+            pcache_release();
+            since = 0;
+            continue;
+        }
+        if (pcache_old && since >= 5) {
+            vkDestroyPipelineCache(g_vk.dev, pcache_old, NULL);
+            pcache_old = VK_NULL_HANDLE;
+            heap_note("after releasing the loaded pipeline cache");
+        }
         if (++since < 12) continue;
         size_t sz = 0;
         if (vkGetPipelineCacheData(g_vk.dev, g_vk.pcache, &sz, NULL) != VK_SUCCESS) continue;
-        if (sz >= pcache_saved + ((size_t)16 << 20) || (sz != pcache_saved && since >= 60)) { vk_pipeline_cache_save(); since = 0; }
+        size_t was = pcache_split ? pcache_split_saved : pcache_saved;
+        if (sz >= was + ((size_t)16 << 20) || (sz != was && since >= 60)) { vk_pipeline_cache_save(); since = 0; }
     }
     return NULL;
 }
