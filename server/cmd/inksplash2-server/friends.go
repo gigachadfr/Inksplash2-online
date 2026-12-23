@@ -11,20 +11,12 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/hex"
 	"fmt"
-	"hash/fnv"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/jpeg"
-	_ "image/png"
 	"io"
 	"log"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,18 +131,7 @@ func (s *Store) All() []Account {
 	return out
 }
 
-// ---- profile images: the game asks the friends service for each friend's (Friend::GetProfileImage: a JPEG). The
-// player's Discord avatar (the default Discord avatar without one; a plain colour for local accounts), 256x256, cached.
-type avatarCache struct {
-	mu sync.Mutex
-	m  map[string]avatarEntry
-}
-type avatarEntry struct {
-	jpg []byte
-	at  time.Time
-}
-
-var avatars = avatarCache{m: map[string]avatarEntry{}}
+// ---- profile images: avatars.go
 
 func (w *Web) avatar(rw http.ResponseWriter, r *http.Request) {
 	if w.gameAccount(rw, r) == nil {
@@ -169,58 +150,7 @@ func (w *Web) avatar(rw http.ResponseWriter, r *http.Request) {
 		http.NotFound(rw, r)
 		return
 	}
-	avatars.mu.Lock()
-	e, ok := avatars.m[nsa]
-	avatars.mu.Unlock()
-	if !ok || time.Since(e.at) > time.Hour {
-		e = avatarEntry{jpg: makeAvatar(acc), at: time.Now()}
-		avatars.mu.Lock()
-		avatars.m[nsa] = e
-		avatars.mu.Unlock()
-	}
+	jpg := w.avatarJPEG(acc)
 	rw.Header().Set("Content-Type", "image/jpeg")
-	rw.Write(e.jpg)
-}
-
-func makeAvatar(a *Account) []byte {
-	var src image.Image
-	if id, ok := strings.CutPrefix(a.DiscordID, "discord:"); ok {
-		u := ""
-		if a.Avatar != "" {
-			u = "https://cdn.discordapp.com/avatars/" + id + "/" + a.Avatar + ".png?size=256"
-		} else if n, err := strconv.ParseUint(id, 10, 64); err == nil {
-			u = fmt.Sprintf("https://cdn.discordapp.com/embed/avatars/%d.png", (n>>22)%6)
-		}
-		if u != "" {
-			cl := &http.Client{Timeout: 10 * time.Second}
-			if resp, err := cl.Get(u); err == nil {
-				if resp.StatusCode == 200 {
-					src, _, _ = image.Decode(io.LimitReader(resp.Body, 4<<20))
-				}
-				resp.Body.Close()
-			}
-		}
-	}
-	const S = 256
-	dst := image.NewRGBA(image.Rect(0, 0, S, S))
-	if src != nil {
-		b := src.Bounds()
-		for y := 0; y < S; y++ {
-			for x := 0; x < S; x++ {
-				c := color.RGBAModel.Convert(src.At(b.Min.X+x*b.Dx()/S, b.Min.Y+y*b.Dy()/S)).(color.RGBA)
-				// transparent pixels (round avatars) over white
-				a := uint32(c.A)
-				c = color.RGBA{uint8((uint32(c.R)*255 + 255*(255-a)) / 255), uint8((uint32(c.G)*255 + 255*(255-a)) / 255), uint8((uint32(c.B)*255 + 255*(255-a)) / 255), 255}
-				dst.Set(x, y, c)
-			}
-		}
-	} else {
-		h := fnv.New32a()
-		h.Write([]byte(a.NSAID))
-		v := h.Sum32()
-		draw.Draw(dst, dst.Bounds(), &image.Uniform{color.RGBA{uint8(v), uint8(v >> 8), uint8(v >> 16), 255}}, image.Point{}, draw.Src)
-	}
-	var buf bytes.Buffer
-	jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 88})
-	return buf.Bytes()
+	rw.Write(jpg)
 }

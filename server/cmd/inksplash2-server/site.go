@@ -448,9 +448,7 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "err.server"))+"</p>")
 		return
 	}
-	avatars.mu.Lock()
-	delete(avatars.m, acc.NSAID)
-	avatars.mu.Unlock()
+	go w.refreshAvatar(*acc)
 	log.Printf("[site] %s signed in on the website (pid %d)", acc.Name, acc.PID)
 	w.setCookie(rw, "isw", w.sessionValue(acc.PID, time.Now().Add(sessionTTL)), sessionTTL)
 	http.Redirect(rw, r, next, http.StatusSeeOther)

@@ -256,9 +256,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	d.credential = w.store.IssueCredential(acc, credentialTTL)
 	d.name = acc.Name
 	w.mu.Unlock()
-	avatars.mu.Lock()
-	delete(avatars.m, acc.NSAID) // (the picture may have changed)
-	avatars.mu.Unlock()
+	go w.refreshAvatar(*acc) // (the picture may have changed)
 	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
 	pageMsg(rw, r, "page.ok", "page.ok_text", acc.Name)
 }

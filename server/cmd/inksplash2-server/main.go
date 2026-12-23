@@ -103,6 +103,7 @@ func main() {
 		*natAltPub = *natAlt
 	}
 	web := newWeb(store, *natPub, *natAltPub)
+	go web.avatarLoop()
 	web.proxy = *behindProxy
 	web.app = app
 	web.posts = posts
