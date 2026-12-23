@@ -790,6 +790,8 @@ static bool recycle_shape(const Recycled *r, const NvnTexture *t, bool sc) {
            r->levels == t->levels && r->samples == t->samples && r->scalable == sc &&
            (!sc || (r->sx == kind_sx(tex_scale_kind(t)) && r->sy == kind_sy(tex_scale_kind(t))));
 }
+bool vma_shim_in_sys(VmaAllocation al);
+bool vma_shim_room(VmaAllocator a, uint64_t size);
 static TexBackend *recycle_get(NvnTexture *t) {
     if (recycle_off()) return NULL;
     // Same storage first: an NVN texture is a view of pool memory, so a new object over the storage of a finalized one
@@ -815,6 +817,7 @@ static TexBackend *recycle_get(NvnTexture *t) {
         for (int k = 0; k < g_nrecycle; k++) {
             int i = any ? g_nrecycle - 1 - k : k;   // (old behaviour: newest first)
             Recycled *r = &g_recycle[i];
+            if (vma_shim_in_sys(r->b->mem) && vma_shim_room(g_vk.vma, vma_shim_size(r->b->mem))) continue;   // (a new one goes to VRAM)
             if (!recycle_shape(r, t, sc) ||
                 r->seq >= cur)   // finalized in the open submission: its last uses may still be recorded after our uploads run
                 continue;
@@ -979,6 +982,8 @@ void backend_texture_destroyed(NvnTexture *t) {
 // images = 14 GB on the title screen for 6283 kept objects; out-of-memory crashes on 8 GB cards, 2026-12-11). Images of
 // kept objects nobody used for ZOMBIE_IDLE presented frames are destroyed; a later use makes them again, as before. Not
 // pooled: recycle_get prefers the newest image of an address, and this one is stale. LARECOMP_ZOMBIE_REAP=0: off (old).
+// At the VRAM limit: 12 frames for targets of 1 MB and more (a target finalized while named each frame, 8 MB x 60 frames = 620 MB
+// held in the session of 2026-12-23, while the targets in use went to system memory).
 #define ZOMBIE_IDLE 60
 static uint64_t g_reaped;
 uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped) {   // (device.c "[vram]" line) device memory of kept objects' images
@@ -992,15 +997,30 @@ uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped) {   // (device.c "[
     *reaped = g_reaped;
     return bytes;
 }
+void vk_sys_targets_log(void) {   // (device.c "[vram]" line) the largest drawable images in system memory used in the last frames
+    uint64_t now = renderer_present_count();
+    char s[400]; int n = 0, k = 0;
+    s[0] = 0;
+    for (int i = 0; i < g_nlive; i++) {
+        const NvnTexture *t = g_live[i];
+        const TexBackend *b = t->backend;
+        if (!b || !vma_shim_in_sys(b->mem) || b->used_frame + 3 < now || vma_shim_size(b->mem) < 1u << 20) continue;
+        if (k++ < 10 && n < 340) n += snprintf(s + n, sizeof s - n, " %ux%u f%#x%s", t->width, t->height, t->format, b->gpu_owned ? "*" : "");
+    }
+    if (k) LOG("[vram] in use from system memory (*: drawn): %d:%s\n", k, s);
+}
 void vk_zombies_reap(void) {   // (render thread, exec lock held, once per presented frame)
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_ZOMBIE_REAP"); on = !(e && *e == '0'); }
     uint64_t now = renderer_present_count();
-    if (!on || now % 15) return;
+    if (!on || now % 5) return;
+    extern bool vma_shim_tight(VmaAllocator a);
+    bool tight = vma_shim_tight(g_vk.vma);
+    if (!tight && now % 15) return;
     for (int i = g_nlive - 1; i >= 0; i--) {   // (backwards: live_remove moves the last entry into the freed place)
         NvnTexture *t = g_live[i];
         TexBackend *b = t->backend;
-        if (!t->zombie || !b || b->presented || b->pending_rgba || b->used_frame + (g_mem_pressure ? 10 : ZOMBIE_IDLE) > now) continue;
+        if (!t->zombie || !b || b->presented || b->pending_rgba || b->used_frame + (g_mem_pressure ? 10 : tight && vma_shim_size(b->mem) >= 1u << 20 ? 12 : ZOMBIE_IDLE) > now) continue;
         if (b->gpu_owned) t->zombie_gpu = true;   // (rendered after the finalize: its texels are nowhere else)
         alias_forget(t);
         wb_forget(t);

@@ -25,6 +25,7 @@ static _Atomic uint32_t tag_count[8];
 uint64_t vma_shim_tag_bytes(int tag, uint32_t *count) { if (count) *count = tag_count[tag & 7]; return tag_bytes[tag & 7]; }
 // Images a pass can draw to that ended up in system memory: the GPU then draws across PCIe (session of 2026-12-23, VRAM shared with a
 // screen share: ~30 fps in matches, ~20 ms of GPU wait per frame). They get VRAM first, compressed textures go to the other heap.
+static _Thread_local bool want_tex;   // (vmaCreateImage) any other image
 static _Thread_local bool want_att;   // (vmaCreateImage) the image being created is one
 static _Atomic uint64_t att_sys_bytes;
 uint64_t vma_shim_att_sys(void) { return att_sys_bytes; }
@@ -125,8 +126,12 @@ static uint64_t vram_limit(VmaAllocator a) {
 static bool over_limit(VmaAllocator a, uint64_t size) {
     if (!a->vram_cap) return false;
     uint64_t lim = vram_limit(a);
-    return heap_bytes[a->vram_heap] + size > lim + (want_att ? a->att_extra : 0);
+    if (want_att) lim += a->att_extra;
+    else if (want_tex && a->budget) lim = lim > (256ull << 20) ? lim - (256ull << 20) : 0;   // (textures stop earlier: room for the targets)
+    return heap_bytes[a->vram_heap] + size > lim;
 }
+bool vma_shim_in_sys(VmaAllocation al) { return al && al->att_sys; }
+bool vma_shim_room(VmaAllocator a, uint64_t size) { return !a->vram_cap || heap_bytes[a->vram_heap] + size + (64ull << 20) <= vram_limit(a) + a->att_extra; }
 bool vma_shim_tight(VmaAllocator a) { return a->budget && heap_bytes[a->vram_heap] + (64ull << 20) > vram_limit(a); }
 
 static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out,
@@ -221,7 +226,7 @@ VkResult vmaCreateBuffer(VmaAllocator a, const VkBufferCreateInfo *bi, const Vma
 // fit). Only optimal-tiling images live there, so bufferImageGranularity does not matter.
 // LARECOMP_VMA_BLOCK_MB=<n>: block size, 0 = one allocation per image (the old way).
 typedef struct Region { struct Region *next; VkDeviceSize off, size; } Region;   // free ranges, by offset, never touching
-typedef struct Block { struct Block *next; VmaAllocation al; Region *free; VkDeviceSize size, avail, high; } Block;   // high: end of the part ever used
+typedef struct Block { bool att; struct Block *next; VmaAllocation al; Region *free; VkDeviceSize size, avail, high; } Block;   // high: end of the part ever used
 static Block *blocks;
 static pthread_mutex_t blocks_mu = PTHREAD_MUTEX_INITIALIZER;
 static VkDeviceSize block_size(void) {
@@ -273,7 +278,7 @@ static void block_give(VmaAllocator a, VmaAllocation al) {
     VmaAllocation drop = NULL;
     if (b->avail == b->size) {   // empty: one per memory type is kept for the next images, the others go back
         for (Block *o = blocks; o; o = o->next)
-            if (o != b && o->avail == o->size && o->al->type == b->al->type) { drop = b->al; break; }
+            if (o != b && o->att == b->att && o->avail == o->size && o->al->type == b->al->type) { drop = b->al; break; }
         if (drop) {
             for (Block **q = &blocks; *q; q = &(*q)->next) if (*q == b) { *q = b->next; break; }
             free(b->free);
@@ -295,18 +300,20 @@ void vma_shim_trim(VmaAllocator a) {   // (out of memory) the kept empty blocks 
         free_alloc(a, drop);
     }
 }
-static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req, bool vram) {   // (blocks_mu held)
+// Render targets (re-made all the time) and textures (kept for a whole scene) have their own blocks: mixed, a third of the blocks'
+// memory was holes too small for a target (session of 2026-12-23: 916 of 2496 MB). cls: 0 / 1 textures / targets, -1 any block.
+static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req, bool vram, int cls) {   // (blocks_mu held)
     // The fullest block with room, so the others drain and go back to the driver. (First fit from the newest block spread the
     // images thin: after a 24 min session, 2026-12-23, 47 blocks = 3 GB were held with 1.2-1.6 GB of them free.)
     VkDeviceSize floor = 0;   // blocks with this much free or less were tried
     for (;;) {
         VkDeviceSize best = ~0ull;
         for (Block *b = blocks; b; b = b->next)
-            if (b->avail >= req->size && b->avail > floor && b->avail < best && (req->memoryTypeBits & (1u << b->al->type)) &&
+            if ((cls < 0 || b->att == cls) && b->avail >= req->size && b->avail > floor && b->avail < best && (req->memoryTypeBits & (1u << b->al->type)) &&
                 (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) == vram) best = b->avail;
         if (best == ~0ull) return NULL;
         for (Block *b = blocks; b; b = b->next) {
-            if (b->avail != best || !(req->memoryTypeBits & (1u << b->al->type)) ||
+            if ((cls >= 0 && b->att != cls) || b->avail != best || !(req->memoryTypeBits & (1u << b->al->type)) ||
                 (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) != vram) continue;
             VmaAllocation al = block_take(b, req->size, req->alignment);
             if (al) return al;
@@ -317,8 +324,11 @@ static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req,
 static VkResult block_alloc(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out) {
     VkDeviceSize bs = block_size();
     pthread_mutex_lock(&blocks_mu);
-    VmaAllocation al = block_find(a, &req, true);
-    if (!al && over_limit(a, bs)) al = block_find(a, &req, false);
+    VmaAllocation al = block_find(a, &req, true, want_att);
+    if (!al && over_limit(a, bs)) {
+        al = block_find(a, &req, true, -1);
+        if (!al) al = block_find(a, &req, false, -1);
+    }
     VkResult r = VK_SUCCESS;
     if (!al) {
         VkMemoryRequirements br = req;
@@ -330,13 +340,14 @@ static VkResult block_alloc(VmaAllocator a, VkMemoryRequirements req, const VmaA
         vma_shim_tag = tag;
         if (r == VK_SUCCESS) {
             Block *b = calloc(1, sizeof *b);
+            b->att = want_att;
             b->al = mem; b->size = b->avail = bs;
             b->free = malloc(sizeof *b->free);
             *b->free = (Region){NULL, 0, bs};
             b->next = blocks;
             blocks = b;
             al = block_take(b, req.size, req.alignment);
-        } else al = block_find(a, &req, false);   // (no room for a block: whatever is left in the others)
+        } else al = block_find(a, &req, false, -1);   // (no room for a block: whatever is left in the others)
     }
     pthread_mutex_unlock(&blocks_mu);
     if (!al) return r;
@@ -352,10 +363,12 @@ VkResult vmaCreateImage(VmaAllocator a, const VkImageCreateInfo *ii, const VmaAl
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(a->dev, *img, &req);
     bool share = !info && !ai->flags && ii->tiling == VK_IMAGE_TILING_OPTIMAL && req.size <= (16u << 20) && req.size * 4 <= block_size();
-    want_att = ii->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    want_att = (ii->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
+               ((ii->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && ii->mipLevels == 1 && ii->extent.width * ii->extent.height >= 64 * 64);
+    want_tex = !want_att;
     if (!share || block_alloc(a, req, ai, alloc) != VK_SUCCESS) r = alloc_for(a, req, ai, alloc, info);
     bool att = want_att;
-    want_att = false;
+    want_att = want_tex = false;
     if (r != VK_SUCCESS) { vkDestroyImage(a->dev, *img, NULL); return r; }
     if (att && a->mp.memoryTypes[(*alloc)->type].heapIndex != a->vram_heap) { (*alloc)->att_sys = true; att_sys_bytes += (*alloc)->size; }
     return vkBindImageMemory(a->dev, *img, (*alloc)->mem, (*alloc)->off);

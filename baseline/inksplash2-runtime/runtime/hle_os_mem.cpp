@@ -162,6 +162,7 @@ static void heap_scan_thread(int every) {
         { std::lock_guard<std::mutex> l(g_heap_mtx); base = g_heap_base; used = g_heap_used; size = g_heap_size; }
         const u64 n = used >> 12;
         if (ever.size() < n) ever.resize(n);
+        char holes[400]; int hn = 0; holes[0] = 0;   // the big ones, "from+size" in MB
         u64 zero = 0, never = 0, run = 0, in64k = 0, in2m = 0;
         for (u64 p = 0; p <= n; p++) {
             bool z = false;
@@ -176,10 +177,11 @@ static void heap_scan_thread(int every) {
             if (z) { run++; continue; }
             if (run >= 16) in64k += run;
             if (run >= 512) in2m += run;
+            if (run >= 16 << 8 && hn < 370) hn += snprintf(holes + hn, sizeof holes - hn, " %llu+%llu", (p - run) >> 8, run >> 8);
             run = 0;
         }
-        printf("[mem] game heap: %llu MB (%llu MB given to the game), only zeros %llu MB (in holes of 64 KB+ %llu MB, of 2 MB+ %llu MB), never seen in use %llu MB\n",
-               size >> 20, used >> 20, zero >> 8, in64k >> 8, in2m >> 8, never >> 8);
+        printf("[mem] game heap: %llu MB (%llu MB given to the game), only zeros %llu MB (in holes of 64 KB+ %llu MB, of 2 MB+ %llu MB), never seen in use %llu MB; holes of 16 MB+:%s\n",
+               size >> 20, used >> 20, zero >> 8, in64k >> 8, in2m >> 8, never >> 8, holes);
     }
 }
 HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
