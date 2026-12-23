@@ -17,6 +17,9 @@
 // mprotect per run of re-armed pages; a scan is a byte loop over `st` (2 GiB window = 512 KiB of states). Pages that were never
 // queried are never protected, so ordinary heap writes outside textures / alias windows do not fault.
 // Kernel writes (read(2) into a guest buffer) get EFAULT on an ARMED page: hle_fs.cpp calls rt_ww_prepare_kernel_write first.
+// Kernels with asynchronous userfaultfd write-protection (UFFD_FEATURE_WP_ASYNC + PAGEMAP_SCAN, Linux 6.7+) do the same in the page
+// tables, per range: no signal (~0.5 us per first-written page, 0.6 ms per GB scanned clean) and kernel writes just work. Used for
+// every region it can be registered on (Resv::uffd) when rt_ww_native() says so; the states below are then unused.
 // If mprotect fails (vm.max_map_count exhausted by fragmentation) the tracker switches itself off for good: every region is made
 // writable, GetWriteWatch fails (callers copy / hash everything, as with INKSPLASH_HEAP_WW=0 / INKSPLASH_ALIAS_NO_WATCH).
 #ifndef _WIN32
@@ -30,6 +33,8 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/ioctl.h>
+#include <linux/fs.h>
+#include <linux/userfaultfd.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
@@ -63,6 +68,7 @@ struct Resv {
     uintptr_t base; size_t size;
     bool ww;
     uint8_t *st, *com;      // ww only: per page state / committed
+    bool uffd = false;      // ww only: tracked by the kernel (userfaultfd), st unused
 };
 std::mutex g_vm_mu;
 std::map<uintptr_t, Resv*> g_resv;
@@ -84,13 +90,59 @@ Resv* ww_find(uintptr_t a) {   // lock-free (signal handler)
     return nullptr;
 }
 
+// ---- kernel write tracking (see the top)
+#if defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC) && defined(UFFD_USER_MODE_ONLY)
+int g_uffd = -1, g_pagemap = -1;
+bool uffd_open() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        int fd = (int)syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
+        if (fd < 0) return;
+        struct uffdio_api api = {};
+        api.api = UFFD_API; api.features = UFFD_FEATURE_WP_ASYNC;
+        int pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+        if (ioctl(fd, UFFDIO_API, &api) != 0 || pm < 0) { close(fd); if (pm >= 0) close(pm); return; }
+        g_uffd = fd; g_pagemap = pm;
+    });
+    return g_uffd >= 0;
+}
+bool uffd_track(uintptr_t a, size_t n) {
+    struct uffdio_register r = {};
+    r.range.start = a; r.range.len = n; r.mode = UFFDIO_REGISTER_MODE_WP;
+    return uffd_open() && ioctl(g_uffd, UFFDIO_REGISTER, &r) == 0;
+}
+// Written pages of [lo, hi), protected again when `reset`; addrs null: only the reset. False: the scan failed.
+bool uffd_scan(uintptr_t lo, uintptr_t hi, bool reset, PVOID* addrs, size_t cap, size_t* n) {
+    struct page_region v[256];
+    while (lo < hi && (!addrs || *n < cap)) {
+        struct pm_scan_arg s = {};
+        s.size = sizeof s;
+        s.flags = PM_SCAN_CHECK_WPASYNC | (reset ? PM_SCAN_WP_MATCHING : 0);
+        s.start = lo; s.end = hi; s.vec = (uintptr_t)v; s.vec_len = 256;
+        s.max_pages = addrs ? cap - *n : 0;
+        s.category_mask = s.return_mask = PAGE_IS_WRITTEN;
+        long r = ioctl(g_pagemap, PAGEMAP_SCAN, &s);
+        if (r < 0) { if (errno == EINTR) continue; return false; }
+        for (long i = 0; addrs && i < r; i++)
+            for (uintptr_t a = v[i].start; a < v[i].end && *n < cap; a += kPg) addrs[(*n)++] = (PVOID)a;
+        if (s.walk_end <= lo) return false;
+        lo = s.walk_end;
+    }
+    return true;
+}
+#else
+bool uffd_open() { return false; }
+bool uffd_track(uintptr_t, size_t) { return false; }
+bool uffd_scan(uintptr_t, uintptr_t, bool, PVOID*, size_t, size_t*) { return false; }
+#endif
+
 // Tracking failed (mprotect ENOMEM): make every tracked region writable and stop answering.
 void ww_panic() {
     if (g_ww_off.exchange(true)) return;
     int n = g_wwn.load(std::memory_order_acquire);
     for (int i = 0; i < n; i++) {
         Resv* r = g_wwtab[i];
-        if (!r || !r->size) continue;
+        if (!r || !r->size || r->uffd) continue;
         size_t np = r->size / kPg;
         for (size_t p = 0; p < np;) {
             if (!r->com[p]) { p++; continue; }
@@ -107,7 +159,7 @@ bool ww_fault(uintptr_t addr) {   // signal handler: true = handled, retry the f
     Resv* r = ww_find(addr);
     if (!r) return false;
     size_t i = (addr - r->base) / kPg;
-    if (!r->com[i]) return false;
+    if (r->uffd || !r->com[i]) return false;
     uint8_t exp = W_ARMED;
     if (__atomic_compare_exchange_n(&r->st[i], &exp, W_PENDING, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         if (mprotect((void*)(r->base + i * kPg), kPg, PROT_READ | PROT_WRITE) != 0) { g_ww_arm_fail++; ww_panic(); return true; }
@@ -154,6 +206,7 @@ LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot) {
             if (mprotect(p, sz, PROT_READ | PROT_WRITE) != 0) { munmap(p, sz); delete r; return nullptr; }
             if (r->ww) memset(r->com, 1, sz / kPg);
         }
+        if (r->ww && rt_ww_native()) r->uffd = uffd_track(r->base, sz);
         {
             std::lock_guard<std::mutex> l(g_vm_mu);
             g_resv[r->base] = r;
@@ -184,6 +237,17 @@ LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot) {
     return addr;
 }
 
+// Kernel write tracking usable by default: the kernel has it and the GPU driver is NVIDIA's (it pins host-pointer imports; amdgpu
+// revalidates its userptr imports after every page table change, and its driver-owned heap cannot be registered). INKSPLASH_WW_NATIVE=0/1.
+int rt_ww_native(void) {
+    static const int on = [] {
+        const char* e = getenv("INKSPLASH_WW_NATIVE");
+        if (e ? *e != '1' : (rt_gpu_bo_available() || access("/proc/driver/nvidia/version", F_OK) != 0)) return 0;
+        return uffd_open() ? 1 : 0;
+    }();
+    return on;
+}
+
 BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
     std::lock_guard<std::mutex> l(g_vm_mu);
     uintptr_t a = (uintptr_t)addr;
@@ -207,10 +271,16 @@ BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
 }
 
 UINT GetWriteWatch(DWORD flags, PVOID base, SIZE_T size, PVOID* addrs, ULONG_PTR* count, DWORD* gran) {
-    if (g_ww_off.load()) return 87;
     uintptr_t b = (uintptr_t)base;
     Resv* r = ww_find(b);
     if (!r || !size || b + size > r->base + r->size) return 87;   // ERROR_INVALID_PARAMETER
+    if (r->uffd) {
+        size_t n = 0;
+        if (!uffd_scan(b & ~(kPg - 1), round_up(b + size, kPg), (flags & WRITE_WATCH_FLAG_RESET) != 0, addrs, (size_t)*count, &n)) return 87;
+        *count = n; *gran = (DWORD)kPg;
+        return 0;
+    }
+    if (g_ww_off.load()) return 87;
     size_t p0 = (b - r->base) / kPg, p1 = (b + size - 1 - r->base) / kPg + 1, cap = (size_t)*count, n = 0;
     bool reset = (flags & WRITE_WATCH_FLAG_RESET) != 0;
     std::lock_guard<std::mutex> ql(g_ww_query_mu);
@@ -237,10 +307,11 @@ UINT GetWriteWatch(DWORD flags, PVOID base, SIZE_T size, PVOID* addrs, ULONG_PTR
 }
 
 UINT ResetWriteWatch(PVOID base, SIZE_T size) {
-    if (g_ww_off.load()) return 87;
     uintptr_t b = (uintptr_t)base;
     Resv* r = ww_find(b);
     if (!r || !size || b + size > r->base + r->size) return 87;
+    if (r->uffd) { size_t n = 0; return uffd_scan(b & ~(kPg - 1), round_up(b + size, kPg), true, nullptr, 0, &n) ? 0 : 87; }
+    if (g_ww_off.load()) return 87;
     size_t p0 = (b - r->base) / kPg, p1 = (b + size - 1 - r->base) / kPg + 1;
     std::lock_guard<std::mutex> ql(g_ww_query_mu);
     for (size_t p = p0; p < p1;) {
@@ -256,7 +327,7 @@ UINT ResetWriteWatch(PVOID base, SIZE_T size) {
 void rt_ww_prepare_kernel_write(const void* ptr, size_t len) {
     uintptr_t b = (uintptr_t)ptr;
     Resv* r = len ? ww_find(b) : nullptr;
-    if (!r || g_ww_off.load()) return;
+    if (!r || r->uffd || g_ww_off.load()) return;
     uintptr_t end = b + len;
     if (end > r->base + r->size) end = r->base + r->size;
     size_t p0 = (b - r->base) / kPg, p1 = (end - 1 - r->base) / kPg + 1;

@@ -5302,6 +5302,10 @@ static bool gdev_host_rule(uint64_t addr, uint64_t size) {
 #define GDEV_SH 12
 #define GDEV_BLKS ((4ull << 30) >> GDEV_SH)
 static uint64_t gdev_blk[GDEV_BLKS];
+int vk_shader_wrote_page(uint64_t addr) {   // (hle_os_mem.cpp, INKSPLASH_WW_VERIFY)
+    uint64_t b = (addr - HEAP_BASE) >> GDEV_SH;
+    return addr >= HEAP_BASE && b < GDEV_BLKS && gdev_blk[b] != 0;
+}
 // The exact storage buffer ranges bound for writing shaders, with the submission whose end puts them in host memory (carried
 // with chunked submissions, gdev_carry). gdev_blk's 4 KB pages swept the game's CPU-written dynamic vertex data in with small
 // shader-written buffers sharing its pages (Deck RACECHECK R4: 1010ef2e20 +2c0 bound in place, ~20 changes per 600

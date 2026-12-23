@@ -25,6 +25,7 @@ int rt_gpu_bo_available(void);   // 1 = rt_gpu_bo_map can work here (one render 
 // dma-buf fd of the block that starts at addr and covers size bytes (its size in *block_size), or -1
 int rt_gpu_bo_find(unsigned long long addr, unsigned long long size, unsigned long long* block_size);
 // number of write-watch faults handled / mprotect failures (stats line)
+int rt_ww_native(void);          // 1 = MEM_WRITE_WATCH regions are tracked by the kernel (userfaultfd), on by default
 unsigned long long rt_ww_faults(void);
 #ifdef __cplusplus
 }

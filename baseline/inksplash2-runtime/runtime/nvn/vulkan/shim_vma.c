@@ -279,12 +279,23 @@ void vma_shim_trim(VmaAllocator a) {   // (out of memory) the kept empty blocks 
     }
 }
 static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req, bool vram) {   // (blocks_mu held)
-    for (Block *b = blocks; b; b = b->next) {
-        if (!(req->memoryTypeBits & (1u << b->al->type)) || (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) != vram) continue;
-        VmaAllocation al = block_take(b, req->size, req->alignment);
-        if (al) return al;
+    // The fullest block with room, so the others drain and go back to the driver. (First fit from the newest block spread the
+    // images thin: after a 24 min session, 2026-12-23, 47 blocks = 3 GB were held with 1.2-1.6 GB of them free.)
+    VkDeviceSize floor = 0;   // blocks with this much free or less were tried
+    for (;;) {
+        VkDeviceSize best = ~0ull;
+        for (Block *b = blocks; b; b = b->next)
+            if (b->avail >= req->size && b->avail > floor && b->avail < best && (req->memoryTypeBits & (1u << b->al->type)) &&
+                (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) == vram) best = b->avail;
+        if (best == ~0ull) return NULL;
+        for (Block *b = blocks; b; b = b->next) {
+            if (b->avail != best || !(req->memoryTypeBits & (1u << b->al->type)) ||
+                (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) != vram) continue;
+            VmaAllocation al = block_take(b, req->size, req->alignment);
+            if (al) return al;
+        }
+        floor = best;
     }
-    return NULL;
 }
 static VkResult block_alloc(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out) {
     VkDeviceSize bs = block_size();

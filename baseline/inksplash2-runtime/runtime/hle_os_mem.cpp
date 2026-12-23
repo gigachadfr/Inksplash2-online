@@ -13,6 +13,7 @@
 // runtime/linux/plat_posix.cpp: the range in a driver-owned GTT buffer (amdgpu) instead of host memory the GPU imports as userptr
 extern "C" int rt_gpu_bo_map(void* addr, size_t size, int prot);
 extern "C" int rt_gpu_bo_available(void);
+extern "C" int rt_ww_native(void);
 #endif
 
 // ---- process memory model (Switch application pool ~3.25 GB)
@@ -40,7 +41,8 @@ HLE_AS(os_QueryMemoryInfo, "_ZN2nn2os15QueryMemoryInfoEPNS0_10MemoryInfoE") {
     mi[5] = g_heap_size;
     c->x[0] = 0;
 }
-// Write watch default. Windows: on. Linux: OFF (INKSPLASH_WW=1 turns it on). There it is mprotect + SIGSEGV (runtime/linux/plat_posix.cpp), and
+// Write watch default. Windows: on. Linux: on with the kernel's own tracking on NVIDIA (rt_ww_native, plat_posix.cpp), else OFF
+// (INKSPLASH_WW=1 turns it on). There it is mprotect + SIGSEGV (runtime/linux/plat_posix.cpp), and
 // protecting pages that the Vulkan backend has imported as GPU buffers (VK_EXT_external_memory_host: the guest heap for shader global
 // memory, the alias window for vertex / index data) is hostile to amdgpu: a host-pointer import is a userptr BO that is revalidated with
 // write access after every PTE change in its range, which fails (EPERM / EFAULT) on read-only pages and costs a walk of the whole range
@@ -51,7 +53,7 @@ static bool ww_default() {
     return true;
 #else
     const char* e = getenv("INKSPLASH_WW");
-    return e && *e == '1';
+    return e ? *e == '1' : rt_ww_native() != 0;
 #endif
 }
 static bool g_heap_ww;
@@ -88,6 +90,7 @@ extern "C" int heap_ww_changed(u64 addr, u64 size, u64* seen) {
 // copied them, or never copied, as (offset from the heap base, length) runs, and marks them copied. Shares the page
 // epochs with heap_ww_changed, so neither caller's GetWriteWatch reset hides a write from the other. -1: no write watch
 // or outside the committed heap. len 0: probe. CPU writes only (exec.c tracks GPU writes itself).
+extern "C" int vk_shader_wrote_page(u64 addr);   // exec.c
 static std::vector<u32> g_mirror_epoch;   // per page: 0 never copied, else g_ww_epoch + 1 when copied
 extern "C" int heap_mirror_take(u64 addr, u64 len, u64* offs, u64* lens, int max, u64* bytes) {
     *bytes = 0;
@@ -109,11 +112,34 @@ extern "C" int heap_mirror_take(u64 addr, u64 len, u64* offs, u64* lens, int max
         ++g_ww_epoch;
         for (ULONG_PTR i = 0; i < count; i++) g_page_epoch[((u64)hits[i] - g_heap_base) >> 12] = g_ww_epoch;
     }
+    // INKSPLASH_WW_VERIFY=1 (test): a copy of every mirrored page, compared when the watch calls the page clean. A write that lands
+    // during the check is reported by the next call; a page still different and still "clean" then was missed.
+    static const bool verify = getenv("INKSPLASH_WW_VERIFY") != nullptr;
+    static u8* shadow = nullptr;
+    static std::vector<u8> suspect;
+    static u64 checked, missed, gpu;
+    if (verify && !shadow) {
+        shadow = (u8*)VirtualAlloc(nullptr, g_heap_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        suspect.resize(g_heap_size >> 12, 0);
+    }
     int n = 0;
     for (u64 i = 0; i < npages; i++) {
         u64 p = first + i;
         u32 m = g_mirror_epoch[p];
-        if (m && g_page_epoch[p] < m) continue;
+        if (m && g_page_epoch[p] < m) {
+            if (shadow) {
+                if (++checked % 20000000 == 0) printf("[os] write watch check: %llu clean pages compared, %llu missed writes (%llu more by shaders: tracked in exec.c)\n", checked, missed, gpu);
+                if (!memcmp(shadow + (p << 12), (void*)(g_heap_base + (p << 12)), 4096)) suspect[p] = 0;
+                else if (!suspect[p]) suspect[p] = 1;
+                else if (suspect[p] == 1) {
+                    suspect[p] = 2;
+                    if (vk_shader_wrote_page(g_heap_base + (p << 12))) gpu++;
+                    else if (missed++ < 20) printf("[os] write watch check: page %llx changed without being reported\n", g_heap_base + (p << 12));
+                }
+            }
+            continue;
+        }
+        if (shadow) { memcpy(shadow + (p << 12), (void*)(g_heap_base + (p << 12)), 4096); suspect[p] = 0; }
         g_mirror_epoch[p] = g_ww_epoch + 1;
         u64 o = p << 12;
         if (n && offs[n - 1] + lens[n - 1] == o) lens[n - 1] += 4096;
@@ -142,7 +168,7 @@ HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
         // userptr import). Deck v4 log: the same two textures hashed ~every frame, 2 s of render-thread time per 600 frames.
         // INKSPLASH_HEAP_WW=1 forces it on, =0 off.
         const char* hw = getenv("INKSPLASH_HEAP_WW");
-        const DWORD ww = (hw ? *hw == '1' : rt_gpu_bo_available() != 0) ? MEM_WRITE_WATCH : 0;
+        const DWORD ww = (hw ? *hw == '1' : rt_gpu_bo_available() != 0 || rt_ww_native()) ? MEM_WRITE_WATCH : 0;
 #endif
         if (want) g_heap_base = (u64)VirtualAlloc((void*)want, size, MEM_RESERVE | ww, PAGE_READWRITE);
         // Taken (a Windows AMD tester: err 487, every run): the next fixed addresses, always in the same order, so the
@@ -161,7 +187,7 @@ HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
         g_rt_heap_base = g_heap_base;
 #ifndef _WIN32
         // (before anything is committed / written: AllocateMemoryBlock mprotects)
-        if (rt_gpu_bo_map((void*)g_heap_base, size, PROT_NONE) < 0 && g_heap_ww && !(hw && *hw == '1')) {
+        if (rt_gpu_bo_map((void*)g_heap_base, size, PROT_NONE) < 0 && g_heap_ww && !(hw && *hw == '1') && !rt_ww_native()) {
             g_heap_ww = false;   // (pages stay unarmed: heap_ww_changed answers "unknown")
             printf("[os] heap write watch off: the heap is not a driver-owned GPU buffer\n");
         }
