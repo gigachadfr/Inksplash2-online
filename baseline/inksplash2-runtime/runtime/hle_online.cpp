@@ -36,6 +36,40 @@ bool g_pres_play, g_pres_dirty;
 constexpr u64 kFriendMagic = 0x2046524B4E49ull;   // "INKRF "
 std::string to_hex(const std::string& s) { static const char* d = "0123456789abcdef"; std::string o; for (unsigned char ch : s) { o += d[ch >> 4]; o += d[ch & 15]; } return o; }
 std::string from_hex(const std::string& h) { std::string o; for (size_t i = 0; i + 1 < h.size(); i += 2) o += (char)strtoul(h.substr(i, 2).c_str(), nullptr, 16); return o; }
+// Profile pictures are fetched by their own thread as soon as the friend list is known: the game asks for them on its main thread
+// when the friends screen is set up, and each request took 0.5-0.9 s (session of 2026-12-23: 3.2 s frozen for 4 friends).
+std::mutex g_av_m;
+std::condition_variable g_av_cv;
+std::map<u64, std::string> g_av;                                       // fetched pictures
+std::map<u64, std::chrono::steady_clock::time_point> g_av_asked;       // last try
+std::vector<u64> g_av_queue;                                           // the last one goes first
+void av_thread(std::string tok) {
+    std::unique_lock<std::mutex> l(g_av_m);
+    for (;;) {
+        g_av_cv.wait(l, [] { return !g_av_queue.empty(); });
+        u64 nsa = g_av_queue.back();
+        g_av_queue.pop_back();
+        if (g_av.count(nsa)) continue;
+        l.unlock();
+        char path[64]; snprintf(path, sizeof path, "/api/avatar/%016llx", (unsigned long long)nsa);
+        std::string body;
+        bool ok = inks_api("GET", path, tok, "", &body) == 200 && body.size() > 4 && (u8)body[0] == 0xFF && (u8)body[1] == 0xD8;
+        l.lock();
+        if (ok) g_av[nsa] = body;
+    }
+}
+void av_want(u64 nsa, const std::string& tok) {   // (tried again after 5 min when it failed)
+    std::lock_guard<std::mutex> l(g_av_m);
+    if (!nsa || g_av.count(nsa)) return;
+    auto now = std::chrono::steady_clock::now();
+    auto it = g_av_asked.find(nsa);
+    if (it != g_av_asked.end() && now - it->second < std::chrono::minutes(5)) return;
+    g_av_asked[nsa] = now;
+    static bool started;
+    if (!started) { started = true; std::thread(av_thread, tok).detach(); }
+    g_av_queue.push_back(nsa);
+    g_av_cv.notify_one();
+}
 void fr_fetch(const std::string& tok) {
     std::string body;
     int st = inks_api("GET", "/api/friends", tok, "", &body);
@@ -53,6 +87,7 @@ void fr_fetch(const std::string& tok) {
             v.back().app.push_back({from_hex(a), from_hex(b)});
         }
     }
+    for (size_t i = v.size() < 100 ? v.size() : 100; i-- > 0;) av_want(v[i].nsa, tok);   // (the first friend last = fetched first)
     std::lock_guard<std::mutex> l(g_fr_m);
     static size_t last_n = ~0ull; static int last_online = -1;
     int online = 0; for (auto& r : v) online += r.status > 0;
@@ -286,23 +321,15 @@ std::string inks_account_token();
 HLE_AS(fr_GetProfileImage, "_ZNK2nn7friends6Friend15GetProfileImageEPmPvm") {
     u64 nsa = *(u64*)(c->x[0] + 8);
     u64* out_size = (u64*)c->x[1]; u8* buf = (u8*)c->x[2]; u64 cap = c->x[3];
-    static std::mutex m;
-    static std::map<u64, std::string> cache;
     std::string img;
     {
-        std::lock_guard<std::mutex> l(m);
-        auto it = cache.find(nsa);
-        if (it != cache.end()) img = it->second;
+        std::lock_guard<std::mutex> l(g_av_m);
+        auto it = g_av.find(nsa);
+        if (it != g_av.end()) img = it->second;
     }
-    if (img.empty() && nsa && fr_start()) {
-        char path[64]; snprintf(path, sizeof path, "/api/avatar/%016llx", (unsigned long long)nsa);
-        std::string body;
-        if (inks_api("GET", path, inks_account_token(), "", &body) == 200 && body.size() > 4 && (u8)body[0] == 0xFF && (u8)body[1] == 0xD8) {
-            img = body;
-            std::lock_guard<std::mutex> l(m);
-            cache[nsa] = img;
-        }
-    }
+    static int logged;
+    if (logged++ < 12) printf("[friends] profile picture: %s\n", img.empty() ? "not here yet, grey one" : "ready");
+    if (img.empty() && nsa && fr_start()) av_want(nsa, inks_account_token());   // (never waited for: this is the game's main thread)
     if (img.empty()) img.assign((const char*)kDefaultProfileJpeg, sizeof kDefaultProfileJpeg);
     u64 n = img.size() < cap ? img.size() : cap;
     if (buf) memcpy(buf, img.data(), n);

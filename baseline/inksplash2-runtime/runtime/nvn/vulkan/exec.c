@@ -5087,8 +5087,9 @@ static bool host_import(uint64_t base, uint64_t size, uint64_t *got, VkBuffer *p
 }
 
 // Sparse heap (Linux / NVIDIA, runtime/linux/plat_posix.cpp): the import is a view of the heap where the parts the game never wrote
-// share one piece of zeros. When the game starts to use more, a new view is imported (tens of ms, whatever its size) on a thread and
-// replaces the import before a later command list. Every range the GPU uses in place passes gmem_need, which waits for that if the
+// share one piece of zeros. A new view with the parts used since is imported on a thread (~70 ms, during which the driver also blocks the
+// renderer: ~40 of them in a session of 2026-12-23 = most of its 80-110 ms hitches). So it is not made each time the game uses more, only
+// when the GPU needs it (below), on frames that draw little (loading, black screens), or 20 s later at most. Every range the GPU uses in place passes gmem_need, which waits for that if the
 // current view does not show it. The open chunks are the same physical pages in every view, so work recorded with an older import stays
 // right; that one is destroyed, on the thread too, once the GPU is done with it.
 #ifndef _WIN32
@@ -5106,6 +5107,7 @@ static pthread_cond_t gi_cv = PTHREAD_COND_INITIALIZER;
 static enum { GI_IDLE, GI_ASKED, GI_READY, GI_FAILED } gi_state;   // (gi_mu, as the next ones)
 static GmemImp gi_new, *gi_dead;
 static uint64_t gi_size;
+static uint64_t gmem_draws;   // draws so far
 static bool gmem_want;      // chunks were opened since the last view was asked for
 static uint64_t gmem_asked_ns, gmem_waits, gmem_wait_ns;
 
@@ -5200,10 +5202,19 @@ static void gmem_take(void) {   // (gi_mu held) the finished view, if there is o
 }
 static void gmem_refresh(void) {
     if (!gmem_view) return;
-    if (rt_heap_sparse_poll()) gmem_want = true;
+    static uint64_t since, frame, base, last_draws = ~0ull;
+    extern uint64_t renderer_present_count(void);
+    if (rt_heap_sparse_poll()) {
+        if (!gmem_want) since = SDL_GetTicksNS();
+        gmem_want = true;
+    }
+    if (renderer_present_count() != frame) { frame = renderer_present_count(); last_draws = gmem_draws - base; base = gmem_draws; }
     pthread_mutex_lock(&gi_mu);
     gmem_take();
-    if (gmem_want && gi_state == GI_IDLE && SDL_GetTicksNS() - gmem_asked_ns > 500000000ull) gmem_ask();
+    if (gmem_want && gi_state == GI_IDLE) {
+        uint64_t now = SDL_GetTicksNS();
+        if (last_draws < 60 ? now - gmem_asked_ns > 1000000000ull : now - since > 20000000000ull) gmem_ask();
+    }
     if (gmem_old) {
         uint64_t done = vk_completed_seq();
         for (GmemImp **p = &gmem_old; *p;) {
@@ -5233,6 +5244,7 @@ static void gmem_need(uint64_t addr, uint64_t size) {   // before the GPU reads 
     if (nlog++ < 20) LOG("[vk] guest heap: %llx +%llx not shown to the GPU yet, waited %.0f ms\n", (unsigned long long)addr, (unsigned long long)size, (SDL_GetTicksNS() - t0) / 1e6);
 }
 #else
+static uint64_t gmem_draws;
 static void gmem_refresh(void) {}
 static void gmem_need(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
 #endif
@@ -7709,7 +7721,7 @@ static void draw_(CmdRec *r, bool indexed) {
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
     }
     if (occl_q >= 0) vkCmdEndQuery(cb, occl_pool, (uint32_t)occl_q);
-    stat_draws++; g_draws_frame++; chunk_draws++;
+    stat_draws++; g_draws_frame++; gmem_draws++; chunk_draws++;
     {
         static uint64_t cnt_hash = 1;
         if (cnt_hash == 1) { const char *e = getenv("LARECOMP_COUNT_FSHASH"); cnt_hash = e ? strtoull(e, NULL, 16) : 0; }
