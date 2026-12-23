@@ -1668,6 +1668,8 @@ void backend_present(NvnTexture *t) {
             extern uint32_t vma_shim_blocks(uint64_t *bytes, uint64_t *avail);
             uint64_t bb, ba; uint32_t bn = vma_shim_blocks(&bb, &ba);
             LOG("[vram] shared image blocks: %u, %llu MB, %llu MB of it free\n", bn, (unsigned long long)(bb >> 20), (unsigned long long)(ba >> 20));
+            extern uint64_t vma_shim_att_sys(void);
+            LOG("[vram] drawable images in system memory: %llu MB\n", (unsigned long long)(vma_shim_att_sys() >> 20));
             extern uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped);
             uint32_t zn; uint64_t zr, zb = vk_zombie_images(&zn, &zr);
             LOG("[vram] images held by finalized textures: %llu MB (%u); %llu released so far\n", (unsigned long long)(zb >> 20), zn, (unsigned long long)zr);

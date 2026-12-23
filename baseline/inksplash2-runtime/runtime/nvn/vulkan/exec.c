@@ -5580,10 +5580,10 @@ extern int alias_dirty_take(uint64_t *offs, uint64_t *lens, int max, uint64_t *b
 extern int alias_dirty_take_range(uint64_t off, uint64_t len, uint64_t *offs, uint64_t *lens, int max, uint64_t *bytes);
 static VkBuffer alias_buf, alias_dev;   // (alias_dev: non-null = the VRAM mirror is on; its memory is in al_blk blocks)
 static VkDeviceMemory alias_mem;
-// The VRAM mirrors are made of 16 MB blocks, each allocated when a draw first binds a range in it (run575: of the
+// The VRAM mirrors are made of 4 MB blocks (16 MB until 2026-12-23: a Splatoon 2 session held 1056 MB for 455 MB bound), each allocated when a draw first binds a range in it (run575: of the
 // 2168 MB heap and 2048 MB alias mirrors only 41 + 149 MB were ever bound; whole-size mirrors pushed VRAM past the OS
 // budget during the walk = WDDM paging, 3-14 fps in run571/575). A range that straddles two blocks is copied per draw.
-#define MBLK_SH 24
+#define MBLK_SH 22
 static uint64_t g_mirror_blk_bytes[2];   // allocated block bytes: heap, alias
 static VkBuffer mirror_block(VkBuffer *bl, VmaAllocation *bm, uint64_t i, uint64_t len, VkBufferUsageFlags usage, int which) {
     if (!bl[i]) {
@@ -5761,7 +5761,7 @@ static bool alias_mirror_bind(uint64_t addr, uint64_t size, VkBuffer *buf, VkDev
 extern int heap_mirror_take(uint64_t addr, uint64_t len, uint64_t *offs, uint64_t *lens, int max, uint64_t *bytes);
 uint64_t prof_hm_syncs, prof_hm_bytes, prof_hm_ranges, prof_hm_ns;
 static int hm_state;  // 0 untried, 1 on, -1 off
-static VkBuffer *hm_blk;   // 16 MB blocks made on first use (see mirror_block)
+static VkBuffer *hm_blk;   // blocks made on first use (see mirror_block)
 static VmaAllocation *hm_blk_mem;
 static uint64_t hm_size, *hm_chunk_key, hm_blk_seq[GDEV_BLKS];
 // One mirror copy serves a whole submission (its uploads run before it), but the game can rewrite a page between two

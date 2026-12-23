@@ -723,6 +723,8 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
     // (never off: Splatoon 2's dynamic resolution makes ~16 images a frame, and without a pool each one is a new allocation
     // while the old ones still wait for the GPU - reports of 2026-12-11: fatal soon after the pool went off)
     uint64_t lim = (uint64_t)cap;
+    extern bool vma_shim_tight(VmaAllocator a);
+    if ((!lim || lim > 192u << 20) && vma_shim_tight(g_vk.vma)) lim = 192u << 20;   // (VRAM limit reached: room for the images in use)
     if (g_mem_pressure && (!lim || lim > 128u << 20)) lim = 128u << 20;
     TexBackend *evict[8];
     int nev = 0;

@@ -8,6 +8,8 @@
 #include <vector>
 #include <map>
 #include <atomic>
+#include <chrono>
+#include <thread>
 #ifndef _WIN32
 #include <sys/mman.h>
 // runtime/linux/plat_posix.cpp: the range in a driver-owned GTT buffer (amdgpu) instead of host memory the GPU imports as userptr
@@ -149,6 +151,37 @@ extern "C" int heap_mirror_take(u64 addr, u64 len, u64* offs, u64* lens, int max
     }
     return n;
 }
+// INKSPLASH_HEAP_SCAN=<seconds> (work/perf sessions): "[mem] game heap" every so often: how much of the heap block holds only zeros.
+// All of it stays resident (it is imported to the GPU in one piece), so the empty part, by hole size, is what importing only the
+// used zones could give back. Reads only (the write watch sees nothing), 1 MB at a time with a pause; one pass takes a few seconds.
+static void heap_scan_thread(int every) {
+    std::vector<bool> ever;   // pages seen in use at some scan
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::seconds(every));
+        u64 base, used, size;
+        { std::lock_guard<std::mutex> l(g_heap_mtx); base = g_heap_base; used = g_heap_used; size = g_heap_size; }
+        const u64 n = used >> 12;
+        if (ever.size() < n) ever.resize(n);
+        u64 zero = 0, never = 0, run = 0, in64k = 0, in2m = 0;
+        for (u64 p = 0; p <= n; p++) {
+            bool z = false;
+            if (p < n) {
+                const u64* w = (const u64*)(base + (p << 12));
+                z = true;
+                for (int i = 0; z && i < 512; i += 8) z = !(w[i] | w[i+1] | w[i+2] | w[i+3] | w[i+4] | w[i+5] | w[i+6] | w[i+7]);
+                if (!z) ever[p] = true;
+                zero += z; never += !ever[p];
+                if ((p & 255) == 255) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (z) { run++; continue; }
+            if (run >= 16) in64k += run;
+            if (run >= 512) in2m += run;
+            run = 0;
+        }
+        printf("[mem] game heap: %llu MB (%llu MB given to the game), only zeros %llu MB (in holes of 64 KB+ %llu MB, of 2 MB+ %llu MB), never seen in use %llu MB\n",
+               size >> 20, used >> 20, zero >> 8, in64k >> 8, in2m >> 8, never >> 8);
+    }
+}
 HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
     std::lock_guard<std::mutex> l(g_heap_mtx);
     u64 size = c->x[0];
@@ -185,6 +218,7 @@ HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
         if (!g_heap_base) rt_trap(c, c->x[30], "SetMemoryHeapSize: reserve failed");
         g_heap_size = size;
         g_rt_heap_base = g_heap_base;
+        if (const char* hs = getenv("INKSPLASH_HEAP_SCAN")) if (atoi(hs) > 0) std::thread(heap_scan_thread, atoi(hs)).detach();
 #ifndef _WIN32
         // (before anything is committed / written: AllocateMemoryBlock mprotects)
         if (rt_gpu_bo_map((void*)g_heap_base, size, PROT_NONE) < 0 && g_heap_ww && !(hw && *hw == '1') && !rt_ww_native()) {

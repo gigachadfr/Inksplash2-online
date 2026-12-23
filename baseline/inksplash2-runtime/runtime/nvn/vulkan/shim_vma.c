@@ -12,16 +12,22 @@ struct VmaAllocator_T {
     bool budget;                   // no LARECOMP_VRAM_CAP_MB: the limit follows the system's budget (VK_EXT_memory_budget)
     _Atomic uint64_t budget_cap;   // that limit, in terms of our own live bytes (heap_bytes), refreshed by budget_limit()
     _Atomic uint64_t budget_at_ms;
+    uint64_t att_extra;            // render targets may go this far past the limit (they take part of the margin)
 };
 struct Block;
 struct VmaAllocation_T { VkDeviceMemory mem; void *mapped; uint32_t type; VkDeviceSize size; uint32_t tag;
-                         struct Block *blk; VkDeviceSize off, held; bool dirty; };   // (blk: a part of a shared block, below)
+                         struct Block *blk; VkDeviceSize off, held; bool dirty, att_sys; };   // (blk: a part of a shared block, below)
 // Live bytes per caller tag (Deck d16 2026-10-16: 3 GB asked for in a 1 GB VRAM carve-out; which kind of image holds it?).
 // The caller sets vma_shim_tag around a create (textures.c: 1 ASTC decoded to RGBA8, 2 other texture images, 3 block shadows).
 _Thread_local int vma_shim_tag;
 static _Atomic uint64_t tag_bytes[8];
 static _Atomic uint32_t tag_count[8];
 uint64_t vma_shim_tag_bytes(int tag, uint32_t *count) { if (count) *count = tag_count[tag & 7]; return tag_bytes[tag & 7]; }
+// Images a pass can draw to that ended up in system memory: the GPU then draws across PCIe (session of 2026-12-23, VRAM shared with a
+// screen share: ~30 fps in matches, ~20 ms of GPU wait per frame). They get VRAM first, compressed textures go to the other heap.
+static _Thread_local bool want_att;   // (vmaCreateImage) the image being created is one
+static _Atomic uint64_t att_sys_bytes;
+uint64_t vma_shim_att_sys(void) { return att_sys_bytes; }
 VkDeviceSize vma_shim_size(VmaAllocation al) { return al ? al->size : 0; }
 // live bytes / allocations per memory heap (device.c vk_mem_report, LARECOMP_MEMREPORT_AT)
 static _Atomic uint64_t heap_bytes[VK_MAX_MEMORY_HEAPS];
@@ -101,6 +107,9 @@ static uint64_t vram_limit(VmaAllocator a) {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT bud = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 mp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bud};
     vkGetPhysicalDeviceMemoryProperties2(a->phys, &mp);
+    static int64_t fake = -1;   // LARECOMP_VRAM_BUDGET_MB=<MB>: as if the system gave only that (tests of a crowded GPU)
+    if (fake < 0) { const char *e = getenv("LARECOMP_VRAM_BUDGET_MB"); fake = e ? atoll(e) << 20 : 0; }
+    if (fake && bud.heapBudget[a->vram_heap] > (uint64_t)fake) bud.heapBudget[a->vram_heap] = (uint64_t)fake;
     uint64_t hs = a->mp.memoryHeaps[a->vram_heap].size, b = bud.heapBudget[a->vram_heap], u = bud.heapUsage[a->vram_heap];
     uint64_t margin = hs / 100 * 8 > (512ull << 20) ? hs / 100 * 8 : 512ull << 20, ours = heap_bytes[a->vram_heap];
     uint64_t cap = b == 0 ? hs / 100 * 56 : b > u + margin ? ours + (b - u - margin) : (ours > (u + margin - b) ? ours - (u + margin - b) : 0);
@@ -108,9 +117,17 @@ static uint64_t vram_limit(VmaAllocator a) {
     if (!logged++) fprintf(stderr, "[vma] VRAM budget %llu MB (heap %llu MB), process usage %llu MB: limit for our allocations %llu MB\n",
                            (unsigned long long)(b >> 20), (unsigned long long)(hs >> 20), (unsigned long long)(u >> 20),
                            (unsigned long long)(cap >> 20));
+    a->att_extra = b ? margin - (192ull << 20) : 0;
     a->budget_cap = cap ? cap : 1;
     return a->budget_cap;
 }
+
+static bool over_limit(VmaAllocator a, uint64_t size) {
+    if (!a->vram_cap) return false;
+    uint64_t lim = vram_limit(a);
+    return heap_bytes[a->vram_heap] + size > lim + (want_att ? a->att_extra : 0);
+}
+bool vma_shim_tight(VmaAllocator a) { return a->budget && heap_bytes[a->vram_heap] + (64ull << 20) > vram_limit(a); }
 
 static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAllocationCreateInfo *ai, VmaAllocation *out,
                           VmaAllocationInfo *info) {
@@ -125,7 +142,7 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
     // DEVICE_LOCAL buffer still fails cleanly and exec.c falls back).
     uint32_t bits = req.memoryTypeBits, spill_back = 0;   // spill_back: the VRAM types, when the limit sent us elsewhere
     VkMemoryPropertyFlags want0 = want;
-    if (a->vram_cap && !(need & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && heap_bytes[a->vram_heap] + req.size > vram_limit(a)) {
+    if (!(need & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && over_limit(a, req.size)) {
         uint32_t other = 0;
         for (uint32_t i = 0; i < a->mp.memoryTypeCount; i++)
             if (a->mp.memoryTypes[i].heapIndex != a->vram_heap) other |= 1u << i;
@@ -301,7 +318,7 @@ static VkResult block_alloc(VmaAllocator a, VkMemoryRequirements req, const VmaA
     VkDeviceSize bs = block_size();
     pthread_mutex_lock(&blocks_mu);
     VmaAllocation al = block_find(a, &req, true);
-    if (!al && a->vram_cap && heap_bytes[a->vram_heap] + bs > vram_limit(a)) al = block_find(a, &req, false);
+    if (!al && over_limit(a, bs)) al = block_find(a, &req, false);
     VkResult r = VK_SUCCESS;
     if (!al) {
         VkMemoryRequirements br = req;
@@ -335,12 +352,17 @@ VkResult vmaCreateImage(VmaAllocator a, const VkImageCreateInfo *ii, const VmaAl
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(a->dev, *img, &req);
     bool share = !info && !ai->flags && ii->tiling == VK_IMAGE_TILING_OPTIMAL && req.size <= (16u << 20) && req.size * 4 <= block_size();
-    if (!share || block_alloc(a, req, ai, alloc) != VK_SUCCESS)
-        if ((r = alloc_for(a, req, ai, alloc, info)) != VK_SUCCESS) { vkDestroyImage(a->dev, *img, NULL); return r; }
+    want_att = ii->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    if (!share || block_alloc(a, req, ai, alloc) != VK_SUCCESS) r = alloc_for(a, req, ai, alloc, info);
+    bool att = want_att;
+    want_att = false;
+    if (r != VK_SUCCESS) { vkDestroyImage(a->dev, *img, NULL); return r; }
+    if (att && a->mp.memoryTypes[(*alloc)->type].heapIndex != a->vram_heap) { (*alloc)->att_sys = true; att_sys_bytes += (*alloc)->size; }
     return vkBindImageMemory(a->dev, *img, (*alloc)->mem, (*alloc)->off);
 }
 static void free_alloc(VmaAllocator a, VmaAllocation al) {
     if (!al) return;
+    if (al->att_sys) att_sys_bytes -= al->size;
     if (al->blk) { tag_bytes[al->tag] -= al->size; tag_count[al->tag]--; block_give(a, al); return; }
     heap_bytes[a->mp.memoryTypes[al->type].heapIndex] -= al->size;
     heap_count[a->mp.memoryTypes[al->type].heapIndex]--;
