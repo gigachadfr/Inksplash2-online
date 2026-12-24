@@ -62,11 +62,12 @@ server status).
 - **Sign-in with Discord**: your Discord name becomes your in-game name.
 - **Real matches between players at home** (Turf War, ranked rules): matchmaking on the server, then
   **peer-to-peer** like on the Switch. A battle does not wait for 8 players: when the game's countdown (top right)
-  ends, it starts with the players present (2 or more). Each game learns its public address and port from a public STUN server, so
-  home routers that change the port work, and players behind **CGNAT** (Starlink, 4G/5G boxes) can play too.
+  ends, it starts with the players present (2 or more). Each game learns its public address and port from a public
+  STUN server, so home routers that change the port work, and players behind **CGNAT** (Starlink, 4G/5G boxes) can play too.
 - **Private battles** (join a friend's room) and **private Salmon Run** jobs.
 - **Friends**: real friend lists (requests, friend codes `SW-1234-5678-9012`), managed on the website or with the
-  Discord bot. Your **Discord friends** who play here are added by themselves when you sign in; in the game you see and join your friends, with their **Discord avatar** and online status.
+  Discord bot. Your **Discord friends** who play here are added by themselves when you sign in; in the game you see and
+  join your friends, with their **Discord avatar** and online status.
 - **Plaza posts**: drawings posted from the game's mailbox are uploaded, shown on the website and, in the game, above
   their authors' heads in other players' Inkopolis Square.
 - **Battle and Salmon Run history**: each online battle (result, mode, stage, score, kills, deaths, specials, inked
