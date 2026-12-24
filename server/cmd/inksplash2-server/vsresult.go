@@ -2,15 +2,18 @@ package main
 
 // Online battle results (DataStore UploadRegularMatchResultV2, method 61; the other modes' uploads are tried with the
 // same layout), decoded from the uploads the game sends after each battle (results/<pid>/*.bin). Layout worked out from
-// a 1-vs-1 Turf War (both players' uploads of the same battle, 2026-12-04); fields still unsure are kept "raw".
+// a 1-vs-1 Turf War (both players' uploads of the same battle, 2026-12-04); fields still unsure are kept "raw". The stage
+// checked against 245 battles whose replay request names the map, 17 maps (2026-12-24): what was taken for a
+// rule and a stage before the scores (0, 12) was the header of their structure. Only Turf War uploads seen so far: the
+// rule of the other modes is not known.
 //
 //	struct v0 {                               (NEX structure: u8 version, u32 length)
-//	  u32 raw0; u32 raw1; u8 result (1 win, 2 lose); u32 raw2
+//	  u32 raw0 (0); u32 raw1 (1); u8 result (1 win, 2 lose); u32 stage
 //	  record me
 //	  List<record> teammates; List<record> opponents
 //	  u32 raw3; DateTime battle start; u32 raw4; u32 raw5; u32 raw6; u32 raw7
 //	}
-//	u8 rule (0 Turf War...); u32 stage; u32 my team's score; u32 other team's score (Turf War: inked % x 10); u32 raw8
+//	struct v0 {u32 my team's score; u32 other team's score (Turf War: inked % x 10); u32 raw8}
 //
 //	record = struct { struct player {u64 account id; String name; u8 level; u32 raw; u32 raw; u32 raw; i32 raw (-1);
 //	                                 u32 main weapon; gear head, clothes, shoes}
@@ -53,7 +56,7 @@ type VSResult struct {
 	Win        bool       `json:"win"`
 	ResultRaw  uint8      `json:"result_raw"`
 	Start      time.Time  `json:"start"`
-	Rule       uint8      `json:"rule"`
+	Rule       int        `json:"rule"` // (-1: not known)
 	Stage      int64      `json:"stage"`
 	MyScore    uint32     `json:"my_score"`
 	TheirScore uint32     `json:"their_score"`
@@ -91,11 +94,14 @@ func readVSRecord(r *rd) vsPlayer {
 func decodeVSResult(raw []byte, method int) (*VSResult, error) {
 	top := &rd{b: raw}
 	r := top.structBody()
-	v := &VSResult{Method: method}
+	v := &VSResult{Method: method, Rule: -1}
+	if k := resultMethods[method]; k == "mode.regular" || k == "mode.fest" {
+		v.Rule = 0 // (always Turf War)
+	}
 	v.Raw = append(v.Raw, r.u32(), r.u32())
 	v.ResultRaw = r.u8()
 	v.Win = v.ResultRaw == 1
-	v.Raw = append(v.Raw, r.u32())
+	v.Stage = int64(r.u32())
 	v.Me = readVSRecord(r)
 	for _, list := range []*[]vsPlayer{&v.Team, &v.Opponents} {
 		n := r.count(8)
@@ -106,11 +112,10 @@ func decodeVSResult(raw []byte, method int) (*VSResult, error) {
 	v.Raw = append(v.Raw, r.u32())
 	v.Start = nexDateTime(r.u64())
 	v.Raw = append(v.Raw, r.u32(), r.u32(), r.u32(), r.u32())
-	v.Rule = top.u8()
-	v.Stage = int64(top.u32())
-	v.MyScore, v.TheirScore = top.u32(), top.u32()
-	v.Raw = append(v.Raw, top.u32())
-	for _, e := range []error{r.err, top.err} {
+	scores := top.structBody()
+	v.MyScore, v.TheirScore = scores.u32(), scores.u32()
+	v.Raw = append(v.Raw, scores.u32())
+	for _, e := range []error{r.err, top.err, scores.err} {
 		if e != nil {
 			return nil, e
 		}
@@ -214,8 +219,8 @@ func weaponWiki(id uint32, en string) string {
 func (w *Web) vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
 	v := vsPlayerView{Name: p.Name, Weapon: nameOr(n.Weapons, p.Weapon, fmt.Sprint("Arme ", p.Weapon)),
 		WeaponImg: weaponWiki(p.Weapon, nameOr(siteNames("en-US").Weapons, p.Weapon, "")),
-		Kills: p.Kills, Assists: p.Assists, Deaths: p.Deaths, Special: p.Special, Inked: p.Inked}
-	if w.app != nil && w.app.store != nil && p.Account != 0 {   // (Account: the network service account id, as rankings.go)
+		Kills:     p.Kills, Assists: p.Assists, Deaths: p.Deaths, Special: p.Special, Inked: p.Inked}
+	if w.app != nil && w.app.store != nil && p.Account != 0 { // (Account: the network service account id, as rankings.go)
 		if a := w.app.store.ByNSA(fmt.Sprintf("%016x", p.Account)); a != nil {
 			v.PID = a.PID
 		}
@@ -258,7 +263,7 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		if err != nil {
 			continue
 		}
-		rule := ruleCodes[int(v.Rule)] // (the game's rule enum: ranked.go)
+		rule := ruleCodes[v.Rule] // (the game's rule enum: ranked.go)
 		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
 			Win: v.Win, Me: w.vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
 		if r := nameOr(names.Rules, rule, ""); r != "" {
