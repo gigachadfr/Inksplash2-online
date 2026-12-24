@@ -50,8 +50,10 @@ server status).
 - **Sound**, **shadows**, **lighting** (ambient light, ink tank glow).
 - **Controllers**: Xbox / generic pads, DualSense, **Pro Controller and Joy-Con with their real gyro** (motion
   aiming), gyro aiming simulated with the right stick on pads without one, **rumble**; the **mouse is the touch
-  screen** (left button = finger: drawing posts, touch menus). Keyboard / mouse play is off (`INKSPLASH_KBM=1` to bring it back);
-  60 fps in battle, 30 in the hub like on the Switch.
+  screen** (left button = finger: drawing posts, touch menus). Keyboard / mouse play is off (`INKSPLASH_KBM=1` to bring it back).
+- **Frame rate**: 60 fps in battle, 30 in the hub like on the Switch. **More than 60 fps** (experimental, off by
+  default): launcher → Settings → Display → *Higher frame rate* (60, 120 or your display's refresh rate). Real pictures
+  are drawn between two steps of the game, whose speed does not change; see [Performance](#-performance).
 - **amiibo**: when the game asks for one, press **R3** (right stick click) to open a file picker: choose an amiibo dump (`.bin`) or a Flipper Zero
   `.nfc` file (on Linux it opens as your desktop's own file dialog, floating over the game). The game's amiibo data is
   kept next to your saves (`userdata/amiibo/`); your file is never changed.
@@ -59,17 +61,20 @@ server status).
 **Online** (Inksplash2 server, [`server/`](server/))
 - **Sign-in with Discord**: your Discord name becomes your in-game name.
 - **Real matches between players at home** (Turf War, ranked rules): matchmaking on the server, then
-  **peer-to-peer** like on the Switch. A battle no longer waits for 8 players: after 90 seconds it starts with the
-  players present (2 or more). Each game learns its public address and port from a public STUN server, so
+  **peer-to-peer** like on the Switch. A battle does not wait for 8 players: when the game's countdown (top right)
+  ends, it starts with the players present (2 or more). Each game learns its public address and port from a public STUN server, so
   home routers that change the port work, and players behind **CGNAT** (Starlink, 4G/5G boxes) can play too.
 - **Private battles** (join a friend's room) and **private Salmon Run** jobs.
 - **Friends**: real friend lists (requests, friend codes `SW-1234-5678-9012`), managed on the website or with the
-  Discord bot; in the game you see and join your friends, with their **Discord avatar** and online status.
+  Discord bot. Your **Discord friends** who play here are added by themselves when you sign in; in the game you see and join your friends, with their **Discord avatar** and online status.
 - **Plaza posts**: drawings posted from the game's mailbox are uploaded, shown on the website and, in the game, above
   their authors' heads in other players' Inkopolis Square.
 - **Battle and Salmon Run history**: each online battle (result, mode, stage, score, kills, deaths, specials, inked
   turf, both teams) and each Salmon Run shift (stage, weapons, eggs, bosses, grade) is recorded and shown on your
   profile, with the gear of your last battle.
+- **Match replays**: each online battle can be watched again on the website, seen from above (a plain or a detailed
+  map): the players' paths, splats, specials and, second by second, which ground is covered by which team's ink. The ink
+  needs an up-to-date game; ink on the walls is not shown, and the shares are estimates (≈).
 - **SplatNet gear orders**: order on the website a piece of gear seen on a player's profile (with its main ability),
   then pick it up in the game from Murch in the Square and pay its shop price, as with the SplatNet 2 shop.
 - **Splatfests**: made on the website (dates, teams, colours, pictures, Square decoration, Pearl and Marina's lines
@@ -78,8 +83,7 @@ server status).
 
 **Website** ([splat.giga-chad.eu](https://splat.giga-chad.eu)), in the game's languages: schedules, Salmon Run,
 Splatfest, friends, profiles (battle and Salmon Run history, gear), plaza drawings, rankings (Turf War splats and turf
-inked: today, this week, all time; League Battle teams), **match replays** seen from above (paths, splats, specials and
-the ink on the ground, second by second), server status.
+inked: today, this week, all time; League Battle teams), match replays, server status.
 
 **Discord**
 - **Rich Presence**: your Discord profile shows what you are doing (in the Square, the lobby or a match of each mode,
@@ -90,10 +94,25 @@ the ink on the ground, second by second), server status.
   temporary **team role** for each player who voted (removed 2 days after the Splatfest). Commands: `/friend`,
   `/online`, `/rotation`, `/salmon`, `/splatfest`, `/profile`, `/status`.
 
+**Launcher**
+- Sign-in, settings, updates, crash reports; **shader cache** export / import as one `.inkshaders` file (Tools), to keep
+  it when you change PC or install; the game's extra `INKSPLASH_*` options in Settings → Advanced.
+
+## ⚡ Performance
+
+- **Memory:** on Linux with an NVIDIA card, the game takes RAM as it needs it instead of 3.2 GB at once. On every
+  system, video memory is shared out better, which avoids big slowdowns when the card is nearly full.
+- **Freezes:** the first start prepares the known shaders (several minutes, the next ones are much shorter). A scene never
+  seen before can still make the game stop for a moment while its shaders compile.
+- **Higher frame rate** (experimental): tested on Linux with an RTX 3060 Ti, 1440p, in an online battle: 120 fps shown,
+  the game at its normal 60 steps per second. It asks more of the processor and the graphics card, adds a little latency
+  (more in the hub, where the game runs at 30), and is not made for cards with 4 GB of memory. **Not tested yet:** Windows,
+  AMD cards, battles with 8 players.
+
 ## 🚧 In progress / known issues
 
-- **First start:** the character's skin sometimes does not load, and the lighting can be wrong. It fixes itself as
-  soon as you go to another place and come back.
+- **AMD cards on Windows:** the freeze in the tutorial is fixed; fixes for the graphics crashes that remained are in, but
+  no player has confirmed them yet. If the game stops, send the crash report the launcher offers.
 - Not done yet: Ranked and X Rank rankings (they need real battles to finish decoding).
 
 ## 🖥️ The server

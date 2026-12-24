@@ -49,6 +49,18 @@ Useful options: `--jobs N`, `--gen-jobs N` (generated files compiled at once; RA
 
 Add `run.sh` to Steam as a non-Steam game for Gaming Mode. Saves and caches go to `~/.local/share/inksplash2`. Settings are environment variables read by `run.sh` (see its header), for example `INKSPLASH_FPS` (90 default, 60, 30, or 0 for the game's own 30 fps pacing) and `INKSPLASH_UNLOCK_FPS=1` (no frame limiter).
 
+### Splatoon 2: speed and frame rate
+
+These are for the Splatoon 2 port (the frame rate settings above are *Tears of the Kingdom*'s). Splatoon 2 has no delta time:
+it advances one fixed step per frame, 60 per second in battle and 30 in the hub.
+
+| Variable | What |
+|---|---|
+| `INKSPLASH_STEADY_SPEED=1` | The game's speed follows a clock, not the pictures: a late frame is caught up (computed, not shown) instead of slowing the game. Off by default. |
+| `INKSPLASH_REDRAW=60`, `120`, `<fps>` or `auto` | Real pictures between two steps: the step's draw lists are run again with the camera, objects, bones and HUD markers moved to that moment (`runtime/nvn/vulkan/redraw.h`). `auto` is the display's refresh rate. Turns the steady speed on. Off by default; the launcher's *Higher frame rate*. |
+| `INKSPLASH_FPS_OVERLAY=1` | Frame rate counter; with `INKSPLASH_REDRAW`, both rates (the game's steps and the pictures shown). |
+| `INKSPLASH_HEAP_SPARSE=0` | Linux / NVIDIA: takes the whole game heap at the start instead of as the game fills it. |
+
 ## Launcher
 
 The launcher uses Dear ImGui 1.91.8, stb_image / stb_image_write, the Inter 4.1 font and Noto Sans JP (official sources, sha256 pinned in the repository's `tools/release/build_launcher.sh`; Noto Sans JP is cut down at build time to the characters of the Japanese texts); `tools/gen_embed.py` embeds the fonts, the icon, the texts and the installer's manifest into it.
