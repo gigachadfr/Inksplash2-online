@@ -9473,6 +9473,7 @@ void backend_async_present(NvnTexture *t) {
 }
 
 #include "vkq_impl.h"   // (deferred command recording, LARECOMP_VKQ=1)
+#include "inkmap.h"
 
 // LARECOMP_PAINT_DUMP: save the noted texture (called at present, outside any pass)
 void vk_paint_dump_present(uint64_t frame) {

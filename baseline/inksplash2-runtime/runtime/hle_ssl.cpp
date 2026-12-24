@@ -368,11 +368,13 @@ static bool host_rewrite(const char* b, int n, const char* host, std::string& ou
     }
     return false;
 }
+void inkrec_request(const char* b, int n);   // (hle_inkrec.cpp: the match's ink follows its replay)
 HLE_AS(ssl_Write, "nnsslConnectionWrite") {
     std::lock_guard<std::mutex> l(g_m);
     SslConn* k = ready(c); int* out = (int*)c->x[2]; const void* buf = (const void*)c->x[1]; int n = (int)(u32)c->x[3];
     if (out) *out = 0;
     if (!k) { c->x[0] = kSslBadHandle; return; }
+    if (n > 20) inkrec_request((const char*)buf, n);
     std::string req;
     if (k->proxied && host_rewrite((const char*)buf, n, server_host(), req)) {
         c->x[0] = ssl_io(k, [&] { return SSL_write(k->ssl, req.data(), (int)req.size()); }, out);

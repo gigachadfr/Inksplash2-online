@@ -1421,6 +1421,7 @@ void backend_present(NvnTexture *t) {
     }
     if (g_debug_frame) LOG("===== debug frame %llu =====\n", (unsigned long long)total_frames);
     { extern void vk_paint_dump_present(uint64_t frame); vk_paint_dump_present(total_frames); }
+    { extern void vk_inkmap_present(void); vk_inkmap_present(); }   // (inkmap.h: the match's ink, for the website's replays)
     { extern void vk_occl_resolve(void); vk_occl_resolve(); }   // (real occlusion queries: results of finished work)
     {   // LARECOMP_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
         static const char *next;

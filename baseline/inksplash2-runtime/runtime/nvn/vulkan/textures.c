@@ -691,6 +691,16 @@ static void live_remove(TexBackend *b) {
     b->reg = 0;
 }
 
+// The game's ink map: square, two channels, five layers (four for the walls, the floor's last), drawn on the GPU
+NvnTexture *vk_paint_map(void) {
+    for (int i = 0; i < g_nlive; i++) {
+        NvnTexture *t = g_live[i];
+        const TexBackend *b = t->zombie ? NULL : t->backend;
+        if (b && b->image && b->gpu_owned && b->layers == 5 && b->width == b->height && b->width >= 512 && b->format == VK_FORMAT_R8G8_UNORM) return t;
+    }
+    return NULL;
+}
+
 // ---- image recycling. TotK initializes and finalizes ~30 transient render textures per frame (run107: 1812 images
 // created per 2 s, 315 ms in vmaCreateImage, plus their destruction and new views - most of begin_pass's 850 ms).
 // A finalized texture's image goes to a pool; a new texture of the same shape takes it with its views. Contents are
