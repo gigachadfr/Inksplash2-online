@@ -3,7 +3,7 @@ package main
 // Online battle results (DataStore UploadRegularMatchResultV2, method 61; the other modes' uploads are tried with the
 // same layout), decoded from the uploads the game sends after each battle (results/<pid>/*.bin). Layout worked out from
 // a 1-vs-1 Turf War (both players' uploads of the same battle, 2026-12-04); fields still unsure are kept "raw". The stage
-// checked against 245 battles whose replay request names the map, 17 maps (2026-12-24): what was taken for a
+// checked against 245 battles whose replay request (replay.go) names the map, 17 maps (2026-12-24): what was taken for a
 // rule and a stage before the scores (0, 12) was the header of their structure. Only Turf War uploads seen so far: the
 // rule of the other modes is not known.
 //
@@ -168,6 +168,7 @@ type vsView struct {
 	Mode, Stage         string
 	Rule                string // (the rule's name: Turf War, Splat Zones...)
 	StageID             int64
+	Replay              uint64 // (replay.go: 0 when there is none)
 	Win                 bool
 	MyScore, TheirScore string
 	Me                  vsPlayerView
@@ -263,9 +264,16 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		if err != nil {
 			continue
 		}
+		replay := w.replays.find(pid, v.Start, v.Stage)
+		if v.Rule < 0 && replay != nil {
+			v.Rule = replay.Rule
+		}
 		rule := ruleCodes[v.Rule] // (the game's rule enum: ranked.go)
 		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
 			Win: v.Win, Me: w.vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
+		if replay != nil {
+			view.Replay = replay.ID
+		}
 		if r := nameOr(names.Rules, rule, ""); r != "" {
 			view.Mode += " · " + r
 			view.Rule = r

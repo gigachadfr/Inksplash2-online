@@ -439,3 +439,62 @@ main.wide { width: min(2400px, 100%); }
 .rank-row.top1 .rank-pos { color: #ffd23f; }
 .rank-row.top2 .rank-pos { color: #d7dbe6; }
 .rank-row.top3 .rank-pos { color: #e8a26a; }
+
+/* ---- match replay (replay.js) */
+.rp-link { margin-left: auto; }
+.replay .rp-head h1 { margin-bottom: .1em; }
+.replay .rp-head p { margin: 0 0 1rem; }
+.rp-share { display: flex; gap: 2px; margin: 0 0 .7rem; }
+.rp-share[hidden] { display: none; }
+.rp-share span { position: relative; flex: 1; display: flex; align-items: center; height: 26px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.rp-share .t0 { border-radius: 13px 0 0 13px; }
+.rp-share .t1 { border-radius: 0 13px 13px 0; justify-content: flex-end; }
+.rp-share b { position: relative; z-index: 1; padding: 0 .8rem; font-size: .9rem; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 0 0 4px #14110f, 0 0 2px #14110f; }
+.rp-share i { position: absolute; top: 0; bottom: 0; }
+.rp-share .t0 i { left: 0; background: var(--pink); }
+.rp-share .t1 i { right: 0; background: var(--lime); }
+.rp-view { position: relative; border-radius: 14px; overflow: hidden; background: #17121f; min-height: 200px; }
+.rp-view canvas { display: block; width: 100%; cursor: pointer; }
+.rp-msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+.rp-msg[hidden], .rp-big[hidden] { display: none; }
+.rp-big {
+  position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--lime); box-shadow: 0 6px 0 rgba(0, 0, 0, .35); display: grid; place-items: center;
+}
+.rp-big svg { width: 40px; height: 40px; fill: #14110f; }
+.rp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; margin: .9rem 0 1.1rem; }
+.rp-play { min-width: 6.2rem; justify-content: center; }
+.rp-time { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 6.4rem; text-align: center; }
+.rp-line { position: relative; flex: 1 1 260px; height: 34px; }
+.rp-line input { position: absolute; inset: 14px 0 0; width: 100%; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--lime); }
+.rp-marks { position: absolute; left: 8px; right: 8px; top: 0; height: 12px; }
+.rp-mark { position: absolute; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; }
+.rp-mark.sp { height: 5px; top: 7px; opacity: .7; }
+.rp-speed { display: flex; border-radius: 999px; background: rgba(255, 255, 255, .07); padding: 3px; }
+.rp-speed button { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 700; font-size: .85rem; padding: .3rem .65rem; border-radius: 999px; cursor: pointer; }
+.rp-speed button[aria-pressed="true"] { background: var(--lime); color: #14110f; }
+.rp-check { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; color: var(--muted); cursor: pointer; }
+.rp-speed[hidden], .rp-check[hidden] { display: none; }
+.rp-check input { accent-color: var(--lime); width: 17px; height: 17px; }
+.rp-team { display: grid; gap: .4rem; align-content: start; }
+.rp-team h2 { font-size: 1rem; margin: 0 0 .1rem; }
+.rp-team.t0 h2, .rp-events .t0 { color: var(--pink); }
+.rp-team.t1 h2, .rp-events .t1 { color: var(--lime); }
+.rp-team .pcard { transition: opacity .2s; }
+.rp-team .pcard.dead { opacity: .45; }
+.rp-team .pinfo { gap: 4px; }
+.rp-gauge { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.rp-gauge i { display: block; height: 100%; border-radius: 3px; transform-origin: left; background: var(--orange); }
+.t0 .rp-gauge.ink i { background: var(--pink); }
+.t1 .rp-gauge.ink i { background: var(--lime); }
+.rp-missing { margin-top: .8rem; color: var(--muted); font-size: .9rem; }
+.rp-events { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: .35rem .6rem; }
+.rp-events button {
+  display: flex; align-items: center; gap: .5rem; width: 100%; border: 0; border-radius: 10px; background: rgba(0, 0, 0, .22); color: var(--ink);
+  font: inherit; text-align: left; padding: .4rem .7rem; cursor: pointer;
+}
+.rp-events button:hover { background: rgba(255, 255, 255, .08); }
+.rp-events b, .rp-events small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-events .now button { box-shadow: inset 0 0 0 2px var(--purple); }
+.rp-events .later { opacity: .6; }
+.rp-at { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .85rem; min-width: 2.4rem; }

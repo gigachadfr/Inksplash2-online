@@ -128,7 +128,7 @@ var siteFuncs = template.FuncMap{
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
 var assetVersion = func() string {
 	h := sha256.New()
-	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js"} {
+	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js", "site/static/replay.js"} {
 		b, _ := siteFS.ReadFile(f)
 		h.Write(b)
 	}
@@ -338,6 +338,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 		}
 	})
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
+	w.replayRoutes(mux) // (replayview.go)
 	mux.HandleFunc("GET /plaza", w.pagePlaza)
 	mux.HandleFunc("GET /classements", w.pageRankings)
 	mux.HandleFunc("GET /admin/festivals", w.pageAdminFests)

@@ -85,7 +85,20 @@ lui amène le HTTPS de `splat.giga-chad.eu` (WebSocket compris).
 
 Pour revenir sur Oracle : supprimer l'enregistrement CNAME `splat` (tunnel) et remettre l'enregistrement A en DNS only.
 
-## 8. Festivals (éditeur du site)
+## 8. Replays des matchs (cartes des stages)
+
+Chaque jeu envoie son enregistrement après un match en ligne (gardés dans `<data>/replays/`, les 5000 derniers) ; la page
+est `/replay/<id>`, avec un lien dans l'historique des combats du profil. Sans carte, les trajets s'affichent sur un quadrillage.
+L'encre au sol a besoin d'une carte et d'une version du jeu qui l'envoie (`runtime/hle_inkrec.cpp`).
+
+Les cartes sont dessinées depuis les fichiers du jeu et ne vont jamais dans git :
+
+    go build -o inksplash2-stagemaps ./cmd/inksplash2-stagemaps
+    ./inksplash2-stagemaps -out stage-maps <romfs du jeu de base> <romfs de la mise à jour>
+
+puis copier `stage-maps/` dans `<data>/` (environ 5 Mo, aucun redémarrage nécessaire).
+
+## 9. Festivals (éditeur du site)
 
 `https://splat.giga-chad.eu/admin/festivals`, réservé aux comptes Discord listés dans `INKSPLASH_ADMINS` (ids
 Discord séparés par des virgules, dans le fichier d'environnement). Les autres comptes reçoivent une page introuvable.

@@ -49,8 +49,9 @@ type Web struct {
 	proxy      bool // behind an HTTPS tunnel: clients run the NAT check themselves
 	app        *App // (friends: who is online)
 	friends    friendsState
-	posts      *dataStore // (posts.go: DataStore objects, the upload URL)
-	crashDay   string     // (crash.go: reports per player and day)
+	posts      *dataStore   // (posts.go: DataStore objects, the upload URL)
+	replays    *replayStore // (replay.go: the consoles' play logs)
+	crashDay   string       // (crash.go: reports per player and day)
 	crashCount map[uint64]int
 	graph      *friendGraph // (friendstore.go: friend lists)
 	sched      *scheduler   // (schedule.go: rotations from BCAT)
@@ -94,6 +95,20 @@ func (w *Web) routes(mux *http.ServeMux) {
 			return
 		}
 		w.posts.upload(rw, r)
+	})
+	mux.HandleFunc("/ds/log/{id}/{token}", func(rw http.ResponseWriter, r *http.Request) { // (replay.go)
+		if w.replays == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.replays.upload(rw, r)
+	})
+	mux.HandleFunc("POST /ds/log/{id}/{token}/ink", func(rw http.ResponseWriter, r *http.Request) { // (replayink.go)
+		if w.replays == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.replays.uploadInk(rw, r)
 	})
 	mux.HandleFunc("GET /ds/obj/{id}", func(rw http.ResponseWriter, r *http.Request) { // (posts.go: other players' posts)
 		if w.posts == nil {

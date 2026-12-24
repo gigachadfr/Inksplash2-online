@@ -192,16 +192,8 @@ func (a *App) registerCompletePost(ds *dataStore) {
 	})
 }
 
-// HTTP side: PUT or POST (raw body or a multipart form with a file part) to /ds/up/<id>/<token>
-func (ds *dataStore) upload(rw http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
-	ds.mu.Lock()
-	o := ds.objs[id]
-	ds.mu.Unlock()
-	if o == nil || r.PathValue("token") != o.Token {
-		http.Error(rw, "no such object", http.StatusNotFound)
-		return
-	}
+// readUpload: the uploaded file (the raw body, or the file part of a multipart form), at most max bytes
+func readUpload(r *http.Request, max int64) ([]byte, error) {
 	var body []byte
 	var err error
 	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "multipart/") {
@@ -212,16 +204,33 @@ func (ds *dataStore) upload(rw http.ResponseWriter, r *http.Request) {
 				if perr != nil {
 					break
 				}
-				b, _ := io.ReadAll(io.LimitReader(part, dsMaxObject+1))
+				b, _ := io.ReadAll(io.LimitReader(part, max+1))
 				if part.FileName() != "" || part.FormName() == "file" {
 					body = b
 				}
 			}
 		}
 	} else {
-		body, err = io.ReadAll(io.LimitReader(r.Body, dsMaxObject+1))
+		body, err = io.ReadAll(io.LimitReader(r.Body, max+1))
 	}
-	if err != nil || len(body) > dsMaxObject {
+	if err == nil && int64(len(body)) > max {
+		err = fmt.Errorf("more than %d bytes", max)
+	}
+	return body, err
+}
+
+// HTTP side: PUT or POST (raw body or a multipart form with a file part) to /ds/up/<id>/<token>
+func (ds *dataStore) upload(rw http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	ds.mu.Lock()
+	o := ds.objs[id]
+	ds.mu.Unlock()
+	if o == nil || r.PathValue("token") != o.Token {
+		http.Error(rw, "no such object", http.StatusNotFound)
+		return
+	}
+	body, err := readUpload(r, dsMaxObject)
+	if err != nil {
 		http.Error(rw, "bad upload", http.StatusBadRequest)
 		return
 	}

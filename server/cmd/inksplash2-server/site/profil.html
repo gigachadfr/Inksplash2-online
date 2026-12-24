@@ -93,6 +93,7 @@
         <span title="{{t "vs.deaths"}}">💀 {{.Me.Deaths}}</span>
         <span title="{{t "vs.specials"}}">✨ {{.Me.Special}}</span>
         <span title="{{t "vs.inked"}}">🖌️ {{.Me.Inked}}</span>
+        {{if .Replay}}<a class="btn small rp-link" href="/replay/{{.Replay}}">▶ {{t "replay.link"}}</a>{{end}}
       </div>
       <details class="teams"><summary>{{t "vs.teams"}}</summary>
         <div class="two">

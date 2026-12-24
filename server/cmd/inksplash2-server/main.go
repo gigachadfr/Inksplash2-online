@@ -78,6 +78,8 @@ func main() {
 	app.registerDataStore()
 	posts := openDataStore(filepath.Join(*data, "datastore"))
 	app.registerPosts(posts)
+	replays := openReplayStore(filepath.Join(*data, "replays"))
+	app.registerReplays(replays)
 	app.registerRanking(openLeagueStore(filepath.Join(*data, "league.json")))
 	app.registerOrders(openOrderStore(filepath.Join(*data, "orders.json")))
 	app.registerNATTraversal()
@@ -107,6 +109,7 @@ func main() {
 	web.proxy = *behindProxy
 	web.app = app
 	web.posts = posts
+	web.replays = replays
 	web.started = time.Now()
 	if web.graph, err = openFriendGraph(*data); err != nil {
 		log.Fatal(err)
