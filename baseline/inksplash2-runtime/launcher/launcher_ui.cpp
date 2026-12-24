@@ -40,6 +40,10 @@ const vector<Setting>& settings() {
         // display
         {"sec.display", "INKSPLASH_FULLSCREEN", "s.fullscreen", "", K_TOGGLE, "1"},
         {"sec.display", "INKSPLASH_FPS_OVERLAY", "s.fps_overlay", "", K_TOGGLE, "0"},
+        {"sec.display", "INKSPLASH_REDRAW", "s.redraw", "s.redraw_h", K_CHOICE, "",
+         {{"", "o.off"}, {"60", "60 fps"}, {"120", "120 fps"}, {"auto", "o.screen_rate"}}},
+        {"sec.display", "INKSPLASH_FRAMEGEN", "s.framegen", "s.framegen_h", K_CHOICE, "",
+         {{"", "o.off"}, {"120", "120 fps"}, {"auto", "o.screen_rate"}}},
         // language ("": the launcher's, i18n.cpp)
         {"sec.language", "INKSPLASH_LANG", "s.game_lang", "s.game_lang_h", K_CHOICE, "",
          {{"", "o.lang_auto"}, {"ja", "日本語"}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "Français"}, {"fr-CA", "Français (Canada)"},

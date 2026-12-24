@@ -12,7 +12,7 @@
 //
 // Rules: fg.mu guards everything shared; queue2 is used under fg.mu only; the thread calls the real vkCmd* (parenthesised), the
 // deferred recorder (vkq.h) belongs to the render thread.
-enum { FG_SLOTS = 6, FG_LV = 5, FG_RING = 4, FG_NEEDS = 48, FG_DUMP = 16 };
+enum { FG_SLOTS = 16, FG_SLOTS_GEN = 6, FG_LV = 5, FG_RING = 4, FG_NEEDS = 48, FG_DUMP = 16 };
 typedef struct {
     VkImage img, luma;
     VmaAllocation mem, luma_mem;
@@ -24,6 +24,9 @@ typedef struct {
 } FgSlot;
 static struct {
     int on;             // -1 unknown, 0 off, 1 on
+    bool redraw;        // redraw.h makes the pictures: shown one after the other, nothing computed from them
+    int held[FG_SLOTS], nheld;   // (redraw) this step's pictures, not yet in q: {slot, time, submission}
+    int64_t held_t[FG_SLOTS]; uint64_t held_seq[FG_SLOTS];
     double fps;
     VkQueue queue;
     pthread_mutex_t mu;
@@ -160,7 +163,9 @@ static const char *fg_warp_src =
 static bool fg_on(void) {
     if (fg.on >= 0) return fg.on;
     extern double vi_framegen_fps(void);   // (hle_vi.cpp: INKSPLASH_FRAMEGEN; < 0 = the display's rate)
-    fg.fps = vi_framegen_fps();
+    extern double vi_redraw_fps(void);
+    fg.redraw = vi_redraw_fps() != 0;
+    fg.fps = fg.redraw ? vi_redraw_fps() : vi_framegen_fps();
     fg.on = fg.fps != 0;
     fg.queue = g_queue2;
     if (fg.on && !fg.queue) { LOG("[framegen] off: this GPU driver has a single graphics queue\n"); fg.on = 0; }
@@ -206,12 +211,12 @@ static void fg_resize(void) {
     }
     for (int l = 0; l < FG_LV; l++)
         if (fg.flow[l]) { vkDestroyImageView(g_vk.dev, fg.flow_v[l], NULL); vmaDestroyImage(g_vk.vma, fg.flow[l], fg.flow_mem[l]); }
-    fg.nq = fg.nready = 0;
+    fg.nq = fg.nready = fg.nheld = 0;
     fg.ext = g_vk.sc_extent;
     fg.base = (VkExtent2D){(fg.ext.width + 3) / 4, (fg.ext.height + 3) / 4};
     if (fg.base.width < 1u << (FG_LV - 1)) fg.base.width = 1u << (FG_LV - 1);
     if (fg.base.height < 1u << (FG_LV - 1)) fg.base.height = 1u << (FG_LV - 1);
-    for (int i = 0; i < FG_SLOTS; i++) {
+    for (int i = 0; i < (fg.redraw ? FG_SLOTS : FG_SLOTS_GEN); i++) {
         FgSlot *s = &fg.s[i];
         fg_image(g_vk.sc_format, fg.ext.width, fg.ext.height, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                  VK_IMAGE_USAGE_TRANSFER_DST_BIT, &s->img, &s->mem);
@@ -223,7 +228,7 @@ static void fg_resize(void) {
         fg_image(VK_FORMAT_R16G16_SFLOAT, fg_lw(l), fg_lh(l), 1, VK_IMAGE_USAGE_STORAGE_BIT, &fg.flow[l], &fg.flow_mem[l]);
         fg.flow_v[l] = fg_view(fg.flow[l], VK_FORMAT_R16G16_SFLOAT, 0);
     }
-    fg_geo_resize();
+    if (!fg.redraw) fg_geo_resize();
     fg.stale = false;
 }
 
@@ -340,7 +345,7 @@ static void fg_start(void) {   // (render thread, once, swapchain made)
     fg.p_luma = fg_compute(fg_luma_src, "framegen_luma", fg.pl);
     fg.p_flow = fg_compute(fg_flow_src, "framegen_flow", fg.pl);
     fg.p_warp = fg_window_pipe(fg_warp_src, "framegen_warp", fg.pl);
-    fg_geo_start();
+    if (!fg.redraw) fg_geo_start();
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 16, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     VK_CHECK(vmaCreateBuffer(g_vk.vma, &bi, &ai, &fg.err, &fg.err_mem, NULL));
@@ -359,7 +364,7 @@ static void fg_start(void) {   // (render thread, once, swapchain made)
         VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &di, NULL, &fg.dp[i]));
         fg.acq[i] = binary_semaphore();
     }
-    LOG("[framegen] on: the window at %.0f fps, frames in between computed\n", fg.fps);
+    LOG("[framegen] on: the window at %.0f fps, frames in between %s\n", fg.fps, fg.redraw ? "drawn by the game's own commands" : "computed");
     pthread_t th;
     pthread_create(&th, NULL, fg_main, NULL);
     pthread_detach(th);
@@ -367,6 +372,7 @@ static void fg_start(void) {   // (render thread, once, swapchain made)
 
 // ---- render thread
 // A free slot for the picture about to be drawn (index), or -1.
+static bool fg_nowait;   // (redraw: no free slot = no picture)
 static int fg_acquire(void) {
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
@@ -378,9 +384,9 @@ static int fg_acquire(void) {
     if (!g_vk.swapchain) { pthread_mutex_unlock(&fg.mu); return -1; }
     if (!fg.started) fg_start();
     int k = -1;
-    for (int tries = 0; tries < 200; tries++) {   // (at most ~0.2 s: then the picture is left out)
-        for (int i = 0; i < FG_SLOTS && k < 0; i++) if (!fg.s[i].busy) k = i;
-        if (k >= 0) break;
+    for (int tries = 0; tries < (fg_nowait ? 1 : 200); tries++) {   // (at most ~0.2 s: then the picture is left out)
+        for (int i = 0; i < (fg.redraw ? FG_SLOTS : FG_SLOTS_GEN) && k < 0; i++) if (!fg.s[i].busy) k = i;
+        if (k >= 0 || fg_nowait) break;
         pthread_mutex_unlock(&fg.mu);
         SDL_Delay(1);
         pthread_mutex_lock(&fg.mu);
@@ -394,7 +400,12 @@ static int fg_acquire(void) {
     }
     return k;
 }
+static int64_t fg_time;   // (redraw: the moment of the picture being drawn, 0: the frame's own)
 static void fg_queue(int k, uint64_t seq) {
+    if (fg.redraw) {   // (render thread only)
+        fg.held[fg.nheld] = k; fg.held_t[fg.nheld] = fg_time ? fg_time : g_frame_due ? g_frame_due : vi_clock_ns(); fg.held_seq[fg.nheld++] = seq;
+        return;
+    }
     pthread_mutex_lock(&fg.mu);
     FgSlot *s = &fg.s[k];
     s->seq = seq;
@@ -403,6 +414,37 @@ static void fg_queue(int k, uint64_t seq) {
     fg_scene_give(k);
     fg.q[fg.nq++] = k;
     pthread_mutex_unlock(&fg.mu);
+}
+
+static void fg_release(int64_t before) {   // (redraw) the step's pictures of moments before that one, in time order: each as soon as no earlier one can come
+    pthread_mutex_lock(&fg.mu);
+    int left = 0;
+    for (;;) {
+        int b = -1;
+        for (int j = 0; j < fg.nheld; j++) if (fg.held[j] >= 0 && fg.held_t[j] < before && (b < 0 || fg.held_t[j] < fg.held_t[b])) b = j;
+        if (b < 0) break;
+        FgSlot *s = &fg.s[fg.held[b]];
+        s->seq = fg.held_seq[b]; s->t = fg.held_t[b];
+        if (fg.nq && s->t <= fg.s[fg.q[fg.nq - 1]].t) s->t = fg.s[fg.q[fg.nq - 1]].t + 1000;
+        fg.q[fg.nq++] = fg.held[b];
+        fg.held[b] = -1;
+    }
+    for (int j = 0; j < fg.nheld; j++) if (fg.held[j] >= 0) { fg.held[left] = fg.held[j]; fg.held_t[left] = fg.held_t[j]; fg.held_seq[left++] = fg.held_seq[j]; }
+    fg.nheld = left;
+    pthread_mutex_unlock(&fg.mu);
+}
+static void fg_cam_of(const float *u, float c[4][4]) { memcpy(c, u, 48); c[3][0] = u[7 * 4]; c[3][1] = u[8 * 4 + 1]; c[3][2] = c[3][3] = 0; }
+bool fg_cut(const float *a, const float *b) {   // (redraw.h; a, b: the game's camera blocks)
+    float x[4][4], y[4][4], w[3];
+    fg_cam_of(a, x); fg_cam_of(b, y);
+    return !fg_turn((const float (*)[4])x, (const float (*)[4])y, w);
+}
+bool fg_cam_mid(const float *a, const float *b, float t, float o[4][4]) {
+    float x[4][4], y[4][4], w[3];
+    fg_cam_of(a, x); fg_cam_of(b, y);
+    if (!fg_turn((const float (*)[4])x, (const float (*)[4])y, w)) return false;
+    fg_cam_at((const float (*)[4])x, (const float (*)[4])y, w, t, o);
+    return true;
 }
 
 // ---- framegen thread
@@ -463,7 +505,7 @@ static void *fg_main(void *arg) {
         vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &rdone);
         while (fg.nready < fg.nq && fg.s[fg.q[fg.nready]].seq <= rdone) {   // newly finished pictures
             int64_t t = fg.s[fg.q[fg.nready]].t;
-            if (last_t && t - last_t < 150000000) need[nneed++ % FG_NEEDS] = t - last_t + (now - t);
+            if (last_t && t - last_t < 150000000) need[nneed++ % FG_NEEDS] = (fg.redraw ? 0 : t - last_t) + (now - t);   // (in between two pictures: the next one must be there; redraw: only itself)
             last_t = t; fg.nready++; nsrc++; pairs++;
         }
         if (!fg.nready) { pthread_mutex_unlock(&fg.mu); continue; }
@@ -484,7 +526,7 @@ static void *fg_main(void *arg) {
             memmove(fg.q, fg.q + 1, sizeof fg.q[0] * (size_t)(--fg.nq));
             fg.nready--;
         }
-        int ia = fg.q[0], ib = fg.nready > 1 ? fg.q[1] : -1;
+        int ia = fg.q[0], ib = fg.nready > 1 && !fg.redraw ? fg.q[1] : -1;
         FgSlot *A = &fg.s[ia], *B = ib >= 0 ? &fg.s[ib] : NULL;
         float ph = 0;
         if (B && p > A->t) ph = B->t - A->t > 150000000 ? 0 : (float)((double)(p - A->t) / (double)(B->t - A->t));
@@ -542,7 +584,7 @@ static void *fg_main(void *arg) {
         (vkCmdDraw)(cb, 3, 1, 0, 0);
         (vkCmdEndRendering)(cb);
         int dn = -1;
-        if (fgd.at && mid && nsrc >= fgd.at && fgd.n < FG_DUMP) {
+        if (fgd.at && (mid || fg.redraw) && nsrc >= fgd.at && fgd.n < FG_DUMP) {
             dn = fgd.n++;
             VkBufferCreateInfo b2 = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)fg.ext.width * fg.ext.height * 4,
                                      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};

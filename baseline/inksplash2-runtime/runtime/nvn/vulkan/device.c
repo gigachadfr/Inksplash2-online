@@ -538,7 +538,8 @@ static void create_device(void) {
     if (nqf > 16) nqf = 16;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nqf, qfp);
     extern double vi_framegen_fps(void);
-    uint32_t nq = vi_framegen_fps() != 0 && g_vk.qfam < nqf && qfp[g_vk.qfam].queueCount > 1 ? 2 : 1;   // (framegen_impl.h's own queue)
+    extern bool vi_redraw_on(void);
+    uint32_t nq = (vi_framegen_fps() != 0 || vi_redraw_on()) && g_vk.qfam < nqf && qfp[g_vk.qfam].queueCount > 1 ? 2 : 1;   // (framegen_impl.h's own queue)
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
                                   .queueCount = nq, .pQueuePriorities = prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
@@ -1146,6 +1147,79 @@ static void vk_mem_report(void) {
 #endif
 }
 
+// The pictures between the previous step and this one (redraw.h), as many as the time and the GPU allow: too few pictures never slow
+// the game down, its next step only waits for its own time (vi_steady_pace). Then the step's pictures go to the window's thread.
+static void redraw_present(NvnTexture *t, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]) {
+    extern int rd_ready(void), rd_draws(void);
+    extern void rd_time(int64_t t), rd_begin(void), rd_draw_at(NvnTexture *shown, float a), rd_end(void);
+    extern int64_t rd_old_time(void);
+    extern uint64_t rd_lost(void), rd_n_dark(void);
+    static const float black[4] = {0, 0, 0, 1};
+    static double most = 2, cost;            // pictures per step the GPU keeps up with; what one takes here (ns)
+    static uint64_t last_seq, n_step, n_pic, n_lag, n_cut;
+    static int64_t t_log;
+    static long test = -1, every;            // INKSPLASH_REDRAW_TEST=<frame>[-<every>]: three steps -> build/rd<n>_*.png (see below)
+    if (test < 0) { char *q = NULL; const char *e = getenv("INKSPLASH_REDRAW_TEST"); test = e ? strtol(e, &q, 10) : 0; every = e && *q == '-' ? atol(q + 1) : 0; }
+    int64_t due = g_frame_due ? g_frame_due : vi_clock_ns();
+    rd_time(due);
+    int ok = rd_ready();
+    long tf = (long)total_frames + 1 - test, tn = 0;
+    if (every > 0 && tf >= 0) { tn = tf / every; tf %= every; }
+    if (test && tf >= 0 && tf <= 2) {   // frame 0; frame 1 (kept out of the pair); frame 2 again at 1 (same picture) and 0.5 (= frame 1)
+        LOG("[redraw] test frame %ld: ready %d, %d draws\n", tf, ok, rd_draws());
+        fg.nheld = 0;
+        for (int i = 0; i < FG_SLOTS; i++) fg.s[i].busy = false;
+        for (int i = 0; i < 3 && (ok == 1 || !i); i++) {
+            char path[64];
+            snprintf(path, sizeof path, "build/rd%ld_%ld_%s.png", tn, tf, !i ? "game" : i == 1 ? "again" : "half");
+            if (i && tf < 2) break;
+            if (i == 1) rd_begin();
+            if (i) rd_draw_at(t, i == 1 ? 1.0f : 0.5f);
+            if (vk_frame_begin(black)) { vk_present_draw(vk_cmd(), b, vx, vy, vw, vh, pv); vk_frame_end(path); }
+        }
+        { extern uint64_t rd_n_gone(void); LOG("[redraw] test: %llu draws did not follow, %llu of the step before\n", (unsigned long long)rd_lost(), (unsigned long long)rd_n_gone()); }
+        fg.nheld = 0;
+        for (int i = 0; i < FG_SLOTS; i++) fg.s[i].busy = false;
+        fg.nq = fg.nready = 0;
+        extern void rd_drop(void);
+        if (tf != 1) rd_end(); else rd_drop();
+        return;
+    }
+    n_step++;
+    if (ok < 0) n_cut++;
+    if (ok == 1) {
+        int64_t old = rd_old_time(), step = due - old;
+        int want = (int)(step * 1e-9 * fg.fps + 0.5);
+        if (want > FG_SLOTS / 2) want = FG_SLOTS / 2;
+        uint64_t done = 0;
+        vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &done);
+        if (last_seq && done < last_seq) { most = most > 2 ? most - 1 : 1; n_lag++; } else if (most < want) most += 0.05;
+        int n = want < (int)most ? want : (int)most;
+        for (int i = 1; i < n; i++) {
+            int64_t t0 = vi_clock_ns();
+            if (t0 + (int64_t)cost > due + step - 1000000) { if (i == 1) cost *= 0.95; break; }   // (tried again after a while)
+            if (i == 1) rd_begin();
+            rd_draw_at(t, (float)i / n);
+            fg_time = old + step * i / n;
+            fg_nowait = true;
+            if (vk_frame_begin(black)) { vk_present_draw(vk_cmd(), b, vx, vy, vw, vh, pv); vk_frame_end(NULL); n_pic++; }
+            fg_nowait = false;
+            fg_time = 0;
+            fg_release(due);
+            cost += ((double)(vi_clock_ns() - t0) - cost) * 0.1;
+        }
+    }
+    last_seq = vk_pending_seq() - 1;
+    fg_release(INT64_MAX);
+    rd_end();
+    int64_t now = vi_clock_ns();
+    if (now - t_log > 10000000000ll) {
+        if (t_log) LOG("[redraw] %.1f steps/s, %.1f more pictures/s, %.2f ms each here, GPU behind %llu times, %llu cuts, %llu draws lost, %llu steps without shadow maps\n", n_step * 1e9 / (now - t_log),
+                       n_pic * 1e9 / (now - t_log), cost / 1e6, (unsigned long long)n_lag, (unsigned long long)n_cut, (unsigned long long)rd_lost(), (unsigned long long)rd_n_dark());
+        t_log = now; n_step = n_pic = n_lag = n_cut = 0;
+    }
+}
+
 void backend_present(NvnTexture *t) {
     g_last_presented = t;
     TexBackend *b = vk_tex(t, true);
@@ -1186,10 +1260,11 @@ void backend_present(NvnTexture *t) {
     }
     extern bool g_scene_skip;
     bool have = !held && !g_scene_skip && vk_frame_begin(black);
-    {   // INKSPLASH_STEADY_TEST_MS=<ms> (test): every shown frame costs that much more, as on a slower GPU
+    {   // INKSPLASH_STEADY_TEST_MS=<ms>[@<frame>] (test): every shown frame (from that one on) costs that much more, as on a slower GPU
         static int test_ms = -1;
-        if (test_ms < 0) { const char *e = getenv("INKSPLASH_STEADY_TEST_MS"); test_ms = e ? atoi(e) : 0; }
-        if (test_ms && have) SDL_Delay((uint32_t)test_ms);
+        static long from;
+        if (test_ms < 0) { const char *e = getenv("INKSPLASH_STEADY_TEST_MS"), *q = e ? strchr(e, '@') : NULL; test_ms = e ? atoi(e) : 0; from = q ? atol(q + 1) : 0; }
+        if (test_ms && have && (long)total_frames >= from) SDL_Delay((uint32_t)test_ms);
     }
     if (have) {
         shown_any = true;
@@ -1263,9 +1338,11 @@ void backend_present(NvnTexture *t) {
             shot_to = shot_path;
         }
         vk_frame_end(shot_to);
+        if (fg.redraw) redraw_present(t, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
         if (shot && getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stdout); fflush(stderr); _exit(0); }
     } else {
         renderer_submit();
+        if (fg.redraw) { extern void rd_end(void); rd_end(); }
     }
     extern void vk_prof_frame(uint64_t frame, uint64_t present_ns);
     vk_prof_frame(total_frames, SDL_GetTicksNS() - t0);

@@ -4883,6 +4883,7 @@ static bool ubo_zc_span(uint64_t addr, uint64_t size, VkSpan *out) {
     return true;
 }
 static VkDescriptorBufferInfo cbuf_info_(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz);
+static bool rd_span(int stage, int idx, uint64_t size, VkSpan *out);   // (redraw.h)
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     ubo_last_ptr = NULL;
     vk_up_kind = 1; VkDescriptorBufferInfo r = cbuf_info_(stage, si, k, gx, gy, gz); vk_up_kind = 0;
@@ -4975,6 +4976,7 @@ static VkDescriptorBufferInfo cbuf_info_(int stage, ShaderInfo *si, int k, uint3
     if (size > r.size && r.size) size = r.size;
     if (size < 16) size = 16;
     VkSpan zs;
+    if (rd_span(stage, idx, size, &zs)) return ubo_span(zs, size);
     if (ubo_zc_span(r.addr, size, &zs)) { stat_ubo_zc++; return ubo_span(zs, size); }
     if (ubo_zc > 0) stat_ubo_copy++;
     if (g_debug_frame) LOG("[upcopy] cb%d st%d %llx +%llu%s\n", idx, stage, (unsigned long long)r.addr, (unsigned long long)size,
@@ -6854,7 +6856,7 @@ static bool topology(uint32_t mode, VkPrimitiveTopology *t, uint8_t *cls) {
 bool g_scene_skip;
 static uint64_t scene_skipped, scene_skipped_at_reset;
 extern int64_t g_frame_due;   // (device.c framegen_impl.h)
-void vk_scene_skip_set(void *v) { g_scene_skip = (uintptr_t)v & 1; g_frame_due = (int64_t)((uintptr_t)v & ~(uintptr_t)1); }   // (due time | skip)
+void vk_scene_skip_set(void *v) { static int test = -1; if (test < 0) test = getenv("INKSPLASH_REDRAW_TEST") != NULL; g_scene_skip = ((uintptr_t)v & 1) && !test; g_frame_due = (int64_t)((uintptr_t)v & ~(uintptr_t)1); }   // (due time | skip)
 static bool scene_skip_tex(const NvnTexture *t) {
     return t && t->width >= 640 && t->height && (uint32_t)t->width * 9 / 16 + 8 >= (uint32_t)t->height &&
            (uint32_t)t->width * 9 / 16 <= (uint32_t)t->height + 8 && target_state(t->addr) == 2;
@@ -6869,6 +6871,9 @@ static bool scene_skip(void) {   // every target of the pass must qualify
 }
 
 static void draw_(CmdRec *r, bool indexed);
+typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; } TexRefRec;   // (texture copies)
+static void exec_list(uint64_t handle, int depth);
+#include "redraw.h"
 extern bool vi_steady_on(void), vi_framegen_on(void);
 // Frames in between (framegen_geo.h): the scene pass (R11G11B10F, 16:9, depth) binds the camera block in VS slot 0 (0x920 bytes: view
 // rows 0-2, projection rows 7-10, picture size in row 18). The tone map then draws into an RGB10A2 target with that depth bound, and
@@ -6910,12 +6915,18 @@ static void draw(CmdRec *r, bool indexed) {
     static int null_draws = -1;
     if (null_draws < 0) null_draws = getenv("LARECOMP_NULL_DRAWS") != NULL;
     if (null_draws) { stat_skipped++; return; }
+    if (rd.run) {   // (redraw.h: this frame's lists once more)
+        if (rd_rerun_draw(r, indexed)) { g_set_gen++; draw_(r, indexed); rd_run_gone(); }
+        return;
+    }
     if (scene_skip()) { scene_skipped++; return; }
     if (vi_framegen_on()) framegen_watch();
     if (vi_steady_on())   // (the draws of async-compiled shaders keep this history too: draw_ below)
         for (int i = 0; i <= st.rt.ncolor; i++) { NvnTexture *t = i < st.rt.ncolor ? st.rt.color[i] : st.rt.depth; if (t) target_state(t->addr); }
     PROF_T0();
+    rd.reads[0] = rd.reads[1] = rd.streams = 0;
     draw_(r, indexed);
+    if (rd_on()) rd_note_draw(r, indexed);
     PROF_ADD(prof_draw);
 }
 static uint64_t prof_tp_;
@@ -6957,6 +6968,11 @@ static void draw_(CmdRec *r, bool indexed) {
     uint64_t bake_t0 = g_draw_bake ? SDL_GetTicksNS() : 0;
     g_bake_sync = g_draw_bake;
     Prog *pr = get_program(st.program, &vkey, &fkey);
+    if (rd.open && !rd.run && pr)
+        for (int i = 0; i < pr->nbinds; i++) {
+            const VkBindingInfo *b = &pr->binds[i];
+            if (b->set < 2 && UBO_DYN(b->type) && b->binding >= 3 && b->binding < 17) rd.reads[b->set] |= 1u << (b->binding - 3);
+        }
     g_bake_sync = false;
     if ((g_draw_bake || g_young_wait) && pr && atomic_load(&pr->state) == 0) {   // (queued earlier, or by the precompile: wait for it)
         uint64_t t0 = SDL_GetTicksNS();
@@ -7289,6 +7305,7 @@ static void draw_(CmdRec *r, bool indexed) {
         k.attr_bind[i] = stream;
         k.used_streams |= 1u << stream;
     }
+    if (!rd.run) rd.streams = k.used_streams;
     for (int s = 0; s < 16; s++) {
         if (!(k.used_streams & (1u << s))) continue;
         k.stride[s] = s < st.nstream ? st.stream[s][0] : 0;
@@ -8234,7 +8251,6 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
 }
 
 // ================================================================== texture copies
-typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; } TexRefRec;
 
 static void copy_region_dims(NvnTexture *t, const TexRefRec *ref, const FormatInfo **fi, int32_t rg[6], int *level,
                              uint64_t *row, uint64_t *img) {
@@ -8866,6 +8882,7 @@ static void exec_list(uint64_t handle, int depth) {
         // every command that writes state stage_set reads (bindings, pools, program, render targets, inline UBO data)
         // (bindings / pools / program are compared by content in stage_set: the game re-issues identical binds per draw, run580)
         if (r->op == CMD_SET_RENDER_TARGETS || r->op == CMD_CLEAR_TEXTURE || r->op == CMD_UPDATE_UNIFORM_BUFFER) g_set_gen++;
+        if (rd.run && !rd_cmd(r)) { p += cmd_gsize(r->size); continue; }
         switch (r->op) {
         case CMD_END: return;
         case CMD_JUMP:
@@ -9279,6 +9296,7 @@ static void backend_execute_now(uint64_t handle) {
         chunk_ab_on = (renderer_present_count() / (uint64_t)chunk_ab) % 2 == 0;
     }
     in_execute = true;
+    rd_note_list(handle);
     exec_list(handle, 0);
     vk_writeback_flush();
     in_execute = false;

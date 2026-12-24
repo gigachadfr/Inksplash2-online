@@ -135,12 +135,21 @@ extern "C" double vi_framegen_fps(void) {
     }();
     return fps;
 }
-extern "C" bool vi_framegen_on(void) { static int on = -1; if (on < 0) on = vi_framegen_fps() != 0; return on; }
+// INKSPLASH_REDRAW=<fps> | auto: real pictures between the game's steps (nvn/vulkan/redraw.h). 0 = off, < 0 = the display's rate.
+extern "C" double vi_redraw_fps(void) {
+    static const double fps = [] {
+        const char* e = getenv("INKSPLASH_REDRAW");
+        return !e || !*e ? 0.0 : !strcmp(e, "auto") ? -1.0 : std::max(0.0, atof(e));
+    }();
+    return fps;
+}
+extern "C" bool vi_redraw_on(void) { return vi_redraw_fps() != 0; }
+extern "C" bool vi_framegen_on(void) { static int on = -1; if (on < 0) on = vi_framegen_fps() != 0 && !vi_redraw_on(); return on; }
 extern "C" int64_t vi_clock_ns(void) {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 extern "C" bool vi_steady_on(void) {
-    static const bool on = (getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"))) || vi_framegen_fps() != 0;
+    static const bool on = (getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"))) || vi_framegen_fps() != 0 || vi_redraw_on();
     return on;
 }
 extern "C" u64 vi_steady_pace(int interval) {
