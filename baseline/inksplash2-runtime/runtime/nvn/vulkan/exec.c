@@ -4840,6 +4840,7 @@ static void cbdump_write(int stage, int k, const void *p, uint64_t size) {
 // inline UpdateUniformBuffer (CMD_UPDATE_UNIFORM_BUFFER, writes guest memory mid-list) turns it off for the rest of the run.
 static VkBuffer gmem_buf;
 static uint64_t gmem_size;
+static uint32_t gmem_gen;   // + 1 for each import: a new one may get the handle of one destroyed before
 static void gmem_need(uint64_t addr, uint64_t size);
 static VkDescriptorBufferInfo gmem_info(void);
 static int ubo_zc = -1;
@@ -5168,6 +5169,7 @@ static void gmem_adopt(const GmemImp *o) {
         gmem_old = q;
     }
     gmem_buf = o->buf; gmem_mem = o->mem; gmem_view = o->view; gmem_size = o->size;
+    gmem_gen++;
     rt_heap_sparse_adopt(gmem_view);
     static int n;
     if (++n <= 20 || n % 20 == 0)
@@ -5267,6 +5269,7 @@ static bool gmem_import(uint64_t size) {
     gmem_buf = buf;
     gmem_mem = mem;
     gmem_size = size;
+    gmem_gen++;
     LOG("[vk] guest heap imported for shader global memory: %llu MB\n", (unsigned long long)(size >> 20));
     return true;
 }
@@ -5336,13 +5339,15 @@ static VkDescriptorBufferInfo gdev_info(void) {
 // by the CPU mid-submission and reverted by the blind copy-back (with the window off the far torch stays lit, run136).
 // A VRAM shadow of each region as uploaded (window -> shadow at the end of the upload buffer) lets the copy-back
 // compute pass write only the words the GPU changed; host words the GPU left alone keep what the CPU wrote meanwhile.
-static VkBuffer gdev_shadow, wb_set_gmem;
+static VkBuffer gdev_shadow;
 static VmaAllocation gdev_shadow_alloc;
 static VkPipeline wb_pipe;
 static VkPipelineLayout wb_layout;
 static VkDescriptorSetLayout wb_dsl;
 static VkDescriptorPool wb_pool;
-static VkDescriptorSet wb_set;
+static struct { VkDescriptorSet set; uint64_t seq; } wb_sets[1024];   // seq: the last submission using it
+static int wb_nset, wb_cur = -1;
+static uint32_t wb_gen;   // the import wb_sets[wb_cur] was written for (gmem_gen)
 static int wb_mode = -1;  // 1 diff, 0 blind
 
 static bool wb_init(void) {
@@ -5399,26 +5404,33 @@ static bool wb_init(void) {
     return true;
 }
 
-// The copy-back set for the current heap import (a new one when the import is replaced; old sets stay valid for the
-// submissions still using them).
+// The copy-back set for the current heap import, for the submission being recorded; another one when the import is replaced, as
+// earlier submissions may still use the last. Told by gmem_gen, not by the buffer's handle: the driver gives a new import the handle
+// of one destroyed before, and the set written for that one then sent the GPU to freed memory (Xid 13 at a match's start, 2026-12-24).
 static bool wb_set_ready(void) {
-    if (wb_set && wb_set_gmem == gmem_buf) return true;
-    VkDescriptorSetAllocateInfo a = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = wb_pool, .descriptorSetCount = 1,
-                                     .pSetLayouts = &wb_dsl};
-    VkDescriptorSet set;
-    if (vkAllocateDescriptorSets(g_vk.dev, &a, &set) != VK_SUCCESS) {
-        static int told;
-        if (!told++) LOG("[vk] device window: copy-back descriptor pool exhausted, blind copy-back\n");
-        return false;
+    if (wb_cur >= 0 && wb_gen == gmem_gen) { wb_sets[wb_cur].seq = submit_seq + 1; return true; }
+    uint64_t done = vk_completed_seq();
+    int k = 0;
+    while (k < wb_nset && wb_sets[k].seq > done) k++;
+    if (k == wb_nset) {
+        VkDescriptorSetAllocateInfo a = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = wb_pool, .descriptorSetCount = 1,
+                                         .pSetLayouts = &wb_dsl};
+        if (wb_nset == 1024 || vkAllocateDescriptorSets(g_vk.dev, &a, &wb_sets[k].set) != VK_SUCCESS) {
+            static int told;
+            if (!told++) LOG("[vk] device window: copy-back descriptor pool exhausted, blind copy-back\n");
+            return false;
+        }
+        wb_nset++;
     }
     VkDescriptorBufferInfo bi[3] = {{gdev_buf, 0, GDEV_SIZE}, {gdev_shadow, 0, GDEV_SIZE}, {gmem_buf, 0, gmem_size}};
     VkWriteDescriptorSet w[3];
     for (uint32_t i = 0; i < 3; i++)
-        w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i, .descriptorCount = 1,
+        w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = wb_sets[k].set, .dstBinding = i, .descriptorCount = 1,
                                       .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[i]};
     vkUpdateDescriptorSets(g_vk.dev, 3, w, 0, NULL);
-    wb_set = set;
-    wb_set_gmem = gmem_buf;
+    wb_sets[k].seq = submit_seq + 1;
+    wb_cur = k;
+    wb_gen = gmem_gen;
     return true;
 }
 
@@ -5718,7 +5730,7 @@ static void gdev_writeback(VkCommandBuffer cb) {
         VkBufferCopy whole[256];
         uint32_t nw = 0;
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_pipe);
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_layout, 0, 1, &wb_set, 0, NULL);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_layout, 0, 1, &wb_sets[wb_cur].set, 0, NULL);
         for (uint32_t i = 0; i < n; i++) {
             if (((bc[i].dstOffset | bc[i].size) & 3) || bc[i].dstOffset / 4 > 0xFFFFFFFFull) { whole[nw++] = bc[i]; continue; }
             uint32_t pc[3] = {(uint32_t)(bc[i].srcOffset / 4), (uint32_t)(bc[i].dstOffset / 4), (uint32_t)(bc[i].size / 4)};
