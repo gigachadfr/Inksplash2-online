@@ -176,7 +176,7 @@ static bool fg_on(void) {
 
 static VkImageView fg_view(VkImage im, VkFormat f, uint32_t mip) {
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = im, .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                                .format = f, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1}};
+                                .format = f, .subresourceRange = {f == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1}};
     VkImageView v;
     VK_CHECK(vkCreateImageView(g_vk.dev, &vi, NULL, &v));
     return v;
@@ -238,9 +238,9 @@ static VkPipeline fg_compute(const char *src, const char *name, VkPipelineLayout
     return p;
 }
 static void *fg_main(void *arg);
-static VkPipeline fg_window_pipe(const char *src, const char *name, VkPipelineLayout pl) {   // one triangle over the window
+static VkPipeline fg_draw_pipe(const char *vsrc, const char *src, const char *name, VkPipelineLayout pl, VkFormat color, bool depth) {
     VkPipeline p;
-    VkShaderModule vs = vk_compile_glsl(fg_vert_src, STAGE_VERTEX, "framegen_vert"), fs = vk_compile_glsl(src, STAGE_FRAGMENT, name);
+    VkShaderModule vs = vk_compile_glsl(vsrc, STAGE_VERTEX, "framegen_vert"), fs = vk_compile_glsl(src, STAGE_FRAGMENT, name);
     if (!vs || !fs) FATAL("framegen shaders failed to compile\n");
     VkPipelineShaderStageCreateInfo ss[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main"},
@@ -254,14 +254,20 @@ static VkPipeline fg_window_pipe(const char *src, const char *name, VkPipelineLa
     VkPipelineColorBlendStateCreateInfo bs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
     VkDynamicState ds[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = ds};
-    VkPipelineRenderingCreateInfo rc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &g_vk.sc_format};
+    VkPipelineRenderingCreateInfo rc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &color,
+                                        .depthAttachmentFormat = depth ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_UNDEFINED};
+    VkPipelineDepthStencilStateCreateInfo zs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = depth, .depthWriteEnable = depth,
+                                                .depthCompareOp = VK_COMPARE_OP_LESS};
     VkGraphicsPipelineCreateInfo gi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rc, .stageCount = 2, .pStages = ss,
                                        .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
-                                       .pMultisampleState = &ms, .pColorBlendState = &bs, .pDynamicState = &dy, .layout = pl};
+                                       .pMultisampleState = &ms, .pColorBlendState = &bs, .pDepthStencilState = &zs, .pDynamicState = &dy, .layout = pl};
     VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &gi, NULL, &p));
     vkDestroyShaderModule(g_vk.dev, vs, NULL);
     vkDestroyShaderModule(g_vk.dev, fs, NULL);
     return p;
+}
+static VkPipeline fg_window_pipe(const char *src, const char *name, VkPipelineLayout pl) {   // one triangle over the window
+    return fg_draw_pipe(fg_vert_src, src, name, pl, g_vk.sc_format, false);
 }
 static void fg_barrier(VkCommandBuffer cb) {
     VkMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -417,7 +423,7 @@ static void fg_flow(VkCommandBuffer cb, int ring, FgSlot *a, FgSlot *b) {
         fg_barrier(cb);
     }
 }
-// INKSPLASH_FRAMEGEN_DUMP=<n>: from the n-th picture on, the next FG_DUMP window pictures -> build/fg_NN.png (written at the end)
+// INKSPLASH_FRAMEGEN_DUMP=<n>: from the n-th picture on, the next FG_DUMP computed window pictures -> build/fg_NN.png (written at the end)
 static struct { long at; int n; VkBuffer buf[FG_DUMP]; VmaAllocation mem[FG_DUMP]; void *ptr[FG_DUMP]; float t[FG_DUMP]; long src[FG_DUMP]; } fgd = {.at = -1};
 
 static void *fg_main(void *arg) {
@@ -511,7 +517,7 @@ static void *fg_main(void *arg) {
             pa = ia; pb = ib; pat = A->t; pbt = B->t;
         }
         float cam[4][4];
-        if (mid && geo > 0) { geos++; fg_cam_at(fgg.s[ia].cam, fgg.s[ib].cam, turn, ph, cam); fg_geo_tick(cb, ring, ia, ib, ph, cam); }
+        if (mid && geo > 0) { geos++; fg_cam_at(fgg.s[ia].cam, fgg.s[ib].cam, turn, ph, cam); fg_geo_tick(cb, ring, ph, cam); }
         fg_layout(cb, g_vk.sc_images[img], 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_vk.sc_views[img],
                                         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -524,8 +530,8 @@ static void *fg_main(void *arg) {
         (vkCmdSetViewport)(cb, 0, 1, &vp);
         (vkCmdSetScissor)(cb, 0, 1, &sc);
         if (mid && geo > 0) {
-            fg_geo_bind(cb, ring, VK_PIPELINE_BIND_POINT_GRAPHICS, fgg.p_show, 6, (VkImageView[]){fgg.world[ia].view, fgg.world[ib].view, fgg.where[1].view,
-                        fgg.whz[1].view, A->view, B->view}, 0xc, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, cam,
+            fg_geo_bind(cb, ring, VK_PIPELINE_BIND_POINT_GRAPHICS, fgg.p_show, 6, (VkImageView[]){fgg.world[ia].view, fgg.world[ib].view, fgg.seen[0].view,
+                        fgg.seen[1].view, A->view, B->view}, 0xc, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, cam,
                         (float[8]){1.0f / fg.ext.width, 1.0f / fg.ext.height, 0, 0, 0, ph, 0, 0});
         } else {
             (vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fg.p_warp);
@@ -536,7 +542,7 @@ static void *fg_main(void *arg) {
         (vkCmdDraw)(cb, 3, 1, 0, 0);
         (vkCmdEndRendering)(cb);
         int dn = -1;
-        if (fgd.at && nsrc >= fgd.at && fgd.n < FG_DUMP) {
+        if (fgd.at && mid && nsrc >= fgd.at && fgd.n < FG_DUMP) {
             dn = fgd.n++;
             VkBufferCreateInfo b2 = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)fg.ext.width * fg.ext.height * 4,
                                      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};

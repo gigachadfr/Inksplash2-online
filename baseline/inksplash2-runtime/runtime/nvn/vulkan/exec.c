@@ -6875,13 +6875,18 @@ extern bool vi_steady_on(void), vi_framegen_on(void);
 // the HUD goes on top of it without: at that change the picture is the finished scene.
 void fg_scene(TexBackend *c, TexBackend *d, const float *u);
 void fg_scene_reset(void);
+bool fg_scene_early(TexBackend *d);
 static void framegen_watch(void) {
     static uint64_t frame;
     static float u[0x920 / 4];
     static NvnTexture *depth, *tone;
-    static bool done;
+    static bool done, early;
     uint64_t f = renderer_present_count() + 1;
-    if (f != frame) { frame = f; depth = tone = NULL; done = false; fg_scene_reset(); }
+    if (f != frame) { frame = f; depth = tone = NULL; done = early = false; fg_scene_reset(); }
+    if (depth && !early && !done && (st.rt.depth != depth || st.color_state[0] & 1)) {   // (the solid scenery is there; what blends comes next)
+        early = true;
+        if (fg_scene_early(depth->backend)) st.rt_dirty = true;
+    }
     NvnTexture *c = st.rt.color[0];
     if (done || !c || st.rt.ncolor != 1 || c->width < 1280 || (uint32_t)c->width * 9 != (uint32_t)c->height * 16) return;
     if (!depth) {
