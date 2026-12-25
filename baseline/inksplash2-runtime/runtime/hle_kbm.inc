@@ -87,10 +87,18 @@ extern "C" void inksplash_mouse_motion(float dx, float dy) {
 // pad raised by 15 degrees (25 in handheld mode); it follows the pad up to 44 degrees above and 28 below. A hand feels where
 // that ends, a mouse does not: the tilt asked for is kept inside, so aiming comes back at once. The offset itself stops at
 // 45 degrees: it is brought back to 0 slowly, the virtual pad turning by as much, which the player does not see.
+//
+// Turn: while walking sideways the camera slowly turns towards the way the player walks, which spares a pad's right stick and
+// only pulls the aim away from a mouse. Its share per step is min(weight, +0x2b0, +0x2b4) of PlayerBehindCamera::calcControl
+// (0x1040130), which both rise by 1/90 a step from the 0 a camera reset gives them: kept at 0 for our own camera, it never
+// starts. Resetting the camera, rails and launch pads turn it elsewhere and stay.
 static bool kbm_version() {   // (the function that reads "motion controls on": the addresses below are this version's)
     static const bool ok = ld64(0x7101011c88ull) == 0xf9434508f9424808ull;
     return ok;
 }
+extern "C" u64 g_rt_heap_base;   // (hle_os_mem.cpp)
+extern "C" u64 kernel_heap_size(void);
+static bool kbm_in_heap(u64 a, u64 n) { return !(a & 7) && a >= g_rt_heap_base && a + n <= g_rt_heap_base + kernel_heap_size(); }
 static void kbm_motion_option(double secs) {   // secs: since the last call. g_aim_mu held
     static constexpr u64 kSize = 0x4c;
     alignas(16) static u8 mine[2 * kSize];
@@ -118,6 +126,24 @@ static void kbm_motion_option(double secs) {   // secs: since the last call. g_a
         st64(mgr + 0x680, me + kSize);
         st64(mgr + 0x688, handheld ? me : me + kSize);
         g_aim_pitch = ahead / 360;   // (a new scene looks straight ahead)
+    }
+    const s32 own = (s32)ld32(mgr + 0x5c8);   // (the player of this console: index, count, list)
+    if (own >= 0 && own < (s32)ld32(mgr + 0x624) && own < (s32)ld32(mgr + 0x630)) {
+        // (this runs beside the game's thread, which may be making or deleting a scene: only follow what is in its memory)
+        const u64 list = ld64(mgr + 0x638), player = kbm_in_heap(list, 8 * (u64)own + 8) ? ld64(list + 8 * (u64)own) : 0;
+        const u64 cam = kbm_in_heap(player, 0x11f0) ? ld64(player + 0x11e8) : 0;
+        if (kbm_in_heap(cam, 0x2b8) && ld64(cam) == player) {
+            st32(cam + 0x2b0, 0);
+            st32(cam + 0x2b4, 0);
+            static const bool trace = getenv("INKSPLASH_KBM_LOG") != nullptr;
+            static double t;
+            if (trace && (t += secs) >= 0.25) {
+                float look[2]; u32 v = ld32(cam + 0x25c); memcpy(look, &v, 4); v = ld32(cam + 0x264); memcpy(look + 1, &v, 4);
+                printf("[hid] aim: camera looks at %.2f degrees, mouse yaw %.2f\n", atan2(look[0], look[1]) * 57.29577951, g_aim_yaw * 360);
+                fflush(stdout);
+                t = 0;
+            }
+        }
     }
     const u64 at = ld64(0x7102d2cbf8ull) + 4;   // msaPitchOfstDeg[1]: the player's own camera
     float ofst; { u32 v = ld32(at); memcpy(&ofst, &v, 4); }
