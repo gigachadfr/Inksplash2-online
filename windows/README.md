@@ -5,7 +5,8 @@ The game is **recompiled on your PC from YOUR copy** of Splatoon 2: no game file
 
 ## What you need
 
-- Windows 10 or 11, 64-bit, a **Vulkan** graphics card (up-to-date drivers: NVIDIA, AMD, Intel Arc).
+- Windows 10 or 11, 64-bit, a **Vulkan** graphics card (up-to-date drivers: NVIDIA, AMD, Intel Arc;
+  graphics built into Intel processors: not confirmed yet).
 - 16 GB of RAM recommended (12 minimum), about **25 GB free**, a CPU with AVX2 (every Ryzen, Intel since 2013;
   otherwise a slower build is compiled).
 - From **your Switch**: `prod.keys` and the Splatoon 2 `.nsp` files — the game, **update 5.5.2**, and the DLC if you

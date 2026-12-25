@@ -249,7 +249,7 @@ static void pick_device(void) {
         if ((int)i == want) score = 100;
         if (score > best_score) { best_score = score; best = (int)i; }
     }
-    if (best < 0) FATAL("no Vulkan 1.3 device\n");
+    if (best < 0) FATAL("no graphics card with Vulkan 1.3 (see the [vk] gpu lines): update the graphics driver from Intel, AMD or NVIDIA\n");
     g_vk.phys = pd[best];
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
@@ -472,6 +472,29 @@ static void create_device(void) {
                                             .scalarBlockLayout = VK_TRUE, .hostQueryReset = VK_TRUE, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
                                             .storageBuffer16BitAccess = VK_TRUE, .pNext = &f12};
+    // Optional in Vulkan 1.3 (the other ones above are not): asked only where the GPU has them, a missing one is named in the
+    // log instead of ending in "vkCreateDevice failed: -8" (integrated GPUs, older drivers).
+    {
+        VkPhysicalDeviceCustomBorderColorFeaturesEXT hc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT};
+        VkPhysicalDeviceVulkan12Features h12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = g_vk.custom_border ? &hc : NULL};
+        VkPhysicalDeviceVulkan11Features h11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &h12};
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &h11};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+#define OPTIONAL_FEATURE(want, got, name) \
+        if (want.name && !got.name) { want.name = VK_FALSE; LOG("[vk] warning: this GPU / driver has no " #name "\n"); }
+        OPTIONAL_FEATURE(f11, h11, storageBuffer16BitAccess)
+        OPTIONAL_FEATURE(f12, h12, shaderInt8)
+        OPTIONAL_FEATURE(f12, h12, samplerMirrorClampToEdge)
+        OPTIONAL_FEATURE(f12, h12, storageBuffer8BitAccess)
+        OPTIONAL_FEATURE(f12, h12, uniformAndStorageBuffer8BitAccess)
+        OPTIONAL_FEATURE(f12, h12, scalarBlockLayout)
+        if (g_vk.custom_border) {
+            OPTIONAL_FEATURE(cbc, hc, customBorderColors)
+            OPTIONAL_FEATURE(cbc, hc, customBorderColorWithoutFormat)
+            if (!cbc.customBorderColors || !cbc.customBorderColorWithoutFormat) g_vk.custom_border = false;   // (textures.c: the closest standard color)
+        }
+#undef OPTIONAL_FEATURE
+    }
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplf = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT, .graphicsPipelineLibrary = VK_TRUE};
     if (g_vk.gpl) { gplf.pNext = f13.pNext; f13.pNext = &gplf; }

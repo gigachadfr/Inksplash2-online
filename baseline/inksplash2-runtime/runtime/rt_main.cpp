@@ -458,9 +458,35 @@ static void on_crash_signal(int sig, siginfo_t* si, void* uc) {
     _exit(3);
 }
 #else
+static LONG WINAPI crash_report(EXCEPTION_POINTERS* ep);
+// Raised by software, not a fault of the CPU: C++ throws (e06d7363), .NET, delay-loaded DLLs (c06d007e / c06d007f). A
+// vectored handler sees them before the code that catches them, so they are no crash yet: a player's Intel driver
+// (igvk64.dll, 2026-12-25) throws and catches one while Vulkan starts, and the game ended there. The ones nobody catches
+// reach crash_report through SetUnhandledExceptionFilter.
+static bool software_exception(DWORD code) { return (code & 0x20000000u) || (code & 0x0FFF0000u) == 0x006D0000u; }
 static LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
     auto* er = ep->ExceptionRecord;
     if (er->ExceptionCode < 0xC0000000u) return EXCEPTION_CONTINUE_SEARCH;
+    if (software_exception(er->ExceptionCode)) {
+        static LONG told = 0;   // (the first few in the log: a driver that gives up later leaves its trace)
+        if (InterlockedIncrement(&told) <= 4) {
+            // C++: ExceptionInformation[3] = the module that threw; else the raising address (KERNELBASE)
+            HMODULE hm = nullptr;
+            if (er->ExceptionCode == 0xE06D7363u && er->NumberParameters > 3) hm = (HMODULE)er->ExceptionInformation[3];
+            else GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    (const char*)er->ExceptionAddress, &hm);
+            char path[MAX_PATH] = "?";
+            if (hm) GetModuleFileNameA(hm, path, sizeof path);
+            const char* nm = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+            // (not the "[crash]" tag: the launcher takes such a line as the end of the game)
+            fprintf(stderr, "[err] software exception %08lx raised by %s: left to its own handler\n", er->ExceptionCode, nm);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return crash_report(ep);
+}
+static LONG WINAPI crash_report(EXCEPTION_POINTERS* ep) {
+    auto* er = ep->ExceptionRecord;
     fflush(stdout);
     u64 rip = ep->ContextRecord->Rip;
     u64 gf = guest_fn_of(rip);
@@ -1028,6 +1054,7 @@ int main(int argc, char** argv) {
 
 #ifdef _WIN32
     AddVectoredExceptionHandler(0, on_crash);
+    SetUnhandledExceptionFilter(crash_report);   // (software exceptions nobody caught)
 #endif
     // INKSPLASH_NVN_PROBE=name1,name2,...: resolve NVN procs through the game's own (lifted) driver loader and print their
     // sdk offsets, to read real driver behaviour (e.g. nvnDeviceGetInteger constants) out of the sdk code.
