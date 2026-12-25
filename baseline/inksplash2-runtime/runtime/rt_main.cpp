@@ -51,6 +51,7 @@ GuestFn g_s_imp[kMaxSdkImports];
 static GuestFn* g_sftab; static u64 g_sftab_n;         // indexed by (addr - SDK_BASE) >> 2
 
 GuestFn* g_ftab; u64 g_ftab_n;
+void online_install_states();   // hle_online.cpp: Splatfest teams of fewer than 4
 GuestFn g_imp[kMaxImports];
 
 static const u64 MAIN_BASE = 0x7100000000ull;
@@ -920,6 +921,7 @@ int main(int argc, char** argv) {
     g_ftab_n = (IMP_FAKE - MAIN_BASE) / 4 + kMaxImports + kMaxHostFns;
     g_ftab = (GuestFn*)VirtualAlloc(nullptr, g_ftab_n * sizeof(GuestFn), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     for (u64 i = 0; i < g_ftab_count; i++) g_ftab[g_ftab_init[i].off >> 2] = g_ftab_init[i].fn;
+    online_install_states();
     // sdk function table (sdk .text only)
     g_sftab_n = 0;
     for (u64 i = 0; i < g_s_ftab_count; i++) if ((g_s_ftab_init[i].off >> 2) + 1 > g_sftab_n) g_sftab_n = (g_s_ftab_init[i].off >> 2) + 1;

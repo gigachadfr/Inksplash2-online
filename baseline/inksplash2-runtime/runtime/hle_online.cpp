@@ -397,6 +397,22 @@ std::mutex g_bcat_m;
 std::map<u64, BcatFile> g_bfile;
 std::map<u64, BcatDir> g_bdir;
 }
+// A festival's special stage (the third stage, Shifty Station) comes in fesdata as Fld_<stage>_Vss.szs (layout) and
+// Fld_<stage>.Nin_NX_NVN.szs (model). Our festivals only hold their names (23 / 30 bytes, no stage in it): the game did not
+// check, and every battle or recon on that stage crashed all its players at loading (f_19f751c, 2026-12-25). The player's
+// own game files have that stage: a stage file that is no Yaz0 archive is taken from there.
+const char* fs_rom_dir();
+static std::string bcat_file(const std::string& dir, const std::string& name) {
+    const std::string p = dir + "/" + name;
+    if (name.compare(0, 4, "Fld_")) return p;
+    char magic[4] = {};
+    if (FILE* f = fopen(p.c_str(), "rb")) { if (fread(magic, 1, 4, f) != 4) magic[0] = 0; fclose(f); }
+    if (!memcmp(magic, "Yaz0", 4)) return p;
+    const bool layout = name.size() > 8 && !name.compare(name.size() - 8, 8, "_Vss.szs");
+    const std::string own = std::string(fs_rom_dir()) + (layout ? "/Map/" : "/Model/") + name;
+    struct stat st;
+    return stat(own.c_str(), &st) == 0 ? own : p;
+}
 HLE_AS(bcat_Initialize, "_ZN2nn4bcat10InitializeEv") { }
 HLE_AS(bcat_Mount, "_ZN2nn4bcat25MountDeliveryCacheStorageEv") {
     printf("[bcat] mount delivery cache: %s\n", bcat_root().empty() ? "(empty, no INKSPLASH_BCAT_DIR)" : bcat_root().c_str());
@@ -458,8 +474,9 @@ HLE_AS(bcat_DirRead, "_ZN2nn4bcat22DeliveryCacheDirectory4ReadEPiPNS0_27Delivery
         if (k >= max) break;
         u8* e = out + 0x38 * k; memset(e, 0, 0x38);
         strcpy((char*)e, nm.c_str());
-        struct stat st; if (stat((p + "/" + nm).c_str(), &st) == 0) *(s64*)(e + 32) = st.st_size;
-        md5_file(p + "/" + nm, e + 40);
+        const std::string file = bcat_file(p, nm);
+        struct stat st; if (stat(file.c_str(), &st) == 0) *(s64*)(e + 32) = st.st_size;
+        md5_file(file, e + 40);
         k++;
     }
     if (n) *n = k;
@@ -474,7 +491,11 @@ HLE_AS(bcat_FileOpen, "_ZN2nn4bcat17DeliveryCacheFile4OpenERKNS0_13DirectoryName
     struct stat st;
     bool ok = !root.empty() && bcat_name_ok(dn) && bcat_name_ok(fn) && stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
     printf("[bcat] open %.32s/%.32s: %s\n", dn, fn, ok ? "ok" : "not found");
-    if (ok) { std::lock_guard<std::mutex> l(g_bcat_m); g_bfile[c->x[0]] = BcatFile{p}; }
+    if (ok) {
+        const std::string own = bcat_file(root + "/" + std::string(dn, strnlen(dn, 32)), std::string(fn, strnlen(fn, 32)));
+        if (own != p) printf("[bcat] %.32s: the game's own stage is used\n", fn);
+        std::lock_guard<std::mutex> l(g_bcat_m); g_bfile[c->x[0]] = BcatFile{own};
+    }
     c->x[0] = ok ? 0 : kBcatNotFound;
 }
 // Read(u64* outSize, s64 offset, void* buf, u64 size)
@@ -648,6 +669,141 @@ void hook_f_36e150(Ctx* __restrict c) {
     }
     f_36e150_orig(c);
     if (ended && ld32(tm + 0x18) == 1) st32(tm + 0x18, 0);   // (the display stays at 0)
+}
+
+// ---- Splatfest with teams of fewer than 4 (2026-12-25). In a Splatfest the same sequence has two steps: a team of one camp
+// is gathered in cMatching, then its host looks for the other camp's team (cMoveJointReady 0xd, cMoveJoint 0xe,
+// cJointMatching 0xf: game mode 13 on the server). Every step wants full teams: entering 0xd with fewer than [this+0x80] = 4
+// players is error 0x30d4c ("a communication error"), a team whose size is not [this+0x80] is a lost team mate (0x1a), and
+// 0xf waits for [this+0x84] = 8 players, all of them "ready" (= seeing 8). With few players online no Splatfest battle ever
+// started, whatever the countdown above did. So, for a sequence with that second step ([this+0x8a]):
+//  - 0xd takes the players present when the team was closed as the team's size;
+//  - 0xf is complete when the two teams are joined and every player of the joint session is connected (full teams: the same
+//    8 as before). Nobody on the other side before the countdown's end: the game's own "not enough players" message.
+// These states are only called through the function table, so they are replaced there (no gen.py --hook, main unchanged).
+// 0xe and 0xf are the game's code (0x36b82c, 0x36b964) call for call, with the two sizes above.
+namespace {
+u64 fes_call(Ctx* c, u32 fn, u64 a = 0, u64 b = 0) {
+    const u64 lr = c->x[30];
+    c->x[0] = a; c->x[1] = b;
+    call_ind(c, FTAB_BASE + fn);
+    c->x[30] = lr;
+    return c->x[0];
+}
+bool fes_test(Ctx* c, u32 fn, u64 a = 0, u64 b = 0) { return fes_call(c, fn, a, b) & 1; }
+u64 fes_session() { return ld64(ld64(ld64(FTAB_BASE + 0x2cff338)) + 0x458); }     // the network session object
+u32 fes_present(Ctx* c) { return (u32)fes_call(c, 0x19f294c); }                   // connected stations
+u32 fes_participants(Ctx* c) { return (u32)fes_call(c, 0x19f2984); }              // players of the joint session (server)
+GuestFn fes_orig_ready, fes_orig_move, fes_orig_match;
+u32 fes_full = 4;                                                                 // [this+0x80] before it was lowered
+
+void fes_state(Ctx* c, u64 me, u32 state) {
+    if (state != 0x11) st32(me + 0x80, fes_full);                                 // (back to the search: a full team again)
+    fes_call(c, 0x19f8578, me + 8, state);
+}
+
+// The joint session's steps (0x36d250). It reads a team size of 2 as League pairs, which need 4 teams: hidden from it once
+// both teams are in, so a team of 2 needs one opponent team like any other.
+void fes_joint_step(Ctx* c, u64 me) {
+    const u32 n = ld32(me + 0x80);
+    if (n == 2 && (s32)fes_call(c, 0x1949328, fes_session(), 0) >= 2) st32(me + 0x80, 4);
+    fes_call(c, 0x36d250, me);
+    st32(me + 0x80, n);
+}
+
+void fes_enter_ready(Ctx* c) {                                                    // 0xd, entry (0x36b6b0)
+    const u64 me = c->x[0];
+    const u32 n = ld32(me + 0x9c), full = ld32(me + 0x80);
+    fes_full = full;
+    const bool small = ld8(me + 0x8a) && n >= 1 && n < full;
+    if (small) {
+        st32(me + 0x80, n);
+        printf("[match] Splatfest: a team of %u goes looking for opponents\n", n);
+    }
+    fes_orig_ready(c);
+    if (small && n == 2) st32(fes_session() + 0xf8, 2);                           // (teams in a battle: 4 with League pairs)
+}
+
+void fes_move(Ctx* c) {                                                           // 0xe (0x36b82c)
+    const u64 me = c->x[0];
+    if (!ld8(me + 0x8a)) return fes_orig_move(c);
+    if (fes_test(c, 0x399b24) || !fes_test(c, 0x36d484, me)) { st32(me + 0xac, 0); return; }
+    if (!ld32(me + 0xac)) {
+        c->sp -= 0x20;
+        const u64 tmp = c->sp + 8;
+        fes_call(c, 0x370164, tmp);
+        fes_call(c, 0x370a88, ld64(me + 0x58), tmp);
+        c->sp += 0x20;
+        fes_call(c, (u32)(ld64(ld64(me) + 0x10) - FTAB_BASE), me);
+        fes_call(c, 0x39977c, 1);
+    }
+    const u32 frames = ld32(me + 0xac);
+    st32(me + 0xac, frames + 1);
+    if ((s32)frames < 0x13) return;
+    if (fes_test(c, 0x19f29a0)) {
+        const u64 tm = ld64(me + 0x70);
+        if (!ld8(tm + 0x26)) { fes_call(c, 0x37a058, tm); st8(tm + 0x25, 1); st8(tm + 0x26, 1); }
+        fes_joint_step(c, me);
+    }
+    if (fes_test(c, 0x36da68, me)) {
+        fes_call(c, 0x370b50, ld64(me + 0x58), 0);
+        st32(me + 0xb8, ld32(me + 0xb8) & ~0x800u);
+        fes_call(c, 0x39977c, 2);
+        fes_call(c, 0x19f8578, me + 8, 0xf);
+    } else if (fes_test(c, 0x36d988, me)) {
+        fes_state(c, me, 0x1a);
+    }
+    if ((s32)ld32(me + 0xac) >= 0xe10) fes_call(c, 0x19f31a0, 0x30d4b);
+}
+
+void fes_match(Ctx* c) {                                                          // 0xf (0x36b964)
+    const u64 me = c->x[0];
+    if (!ld8(me + 0x8a)) return fes_orig_match(c);
+    const u32 full = ld32(me + 0x84);
+    // both teams here, whatever their sizes: everyone in the joint session is connected, and it is more than our own team
+    const u32 total = fes_present(c);
+    const bool all = total > ld32(me + 0x80) && total == fes_participants(c);
+    const u32 want = std::min(std::min(ld32(me + 0x7c), full), all ? total : 8u);
+    bool check = false, fixed = false;
+    if (fes_test(c, 0x19f29a0)) {
+        const u64 tm = ld64(me + 0x70);
+        if (!ld8(tm + 0x26)) { st8(tm + 0x25, 1); fes_call(c, 0x37a0a4, tm); st8(tm + 0x26, 1); }
+        if (fes_test(c, 0x399a58)) {
+            fes_joint_step(c, me);
+            st32(me + 0x84, want);
+            const bool complete = fes_test(c, 0x36d6c8, me);                      // (step 4 = joined, everyone ready)
+            st32(me + 0x84, full);
+            if (complete) {
+                printf("[match] Splatfest: both teams are here, %u players\n", total);
+                fes_call(c, 0x399ad4, 0, 1);
+                fixed = fes_test(c, 0x399a88, 0);
+            } else check = true;
+        }
+    } else if (fes_test(c, 0x399a58)) {
+        fixed = fes_test(c, 0x399a88, 0);
+        check = !fixed;
+    }
+    if (check && fes_test(c, 0x36d988, me)) fes_state(c, me, 0x1a);
+    if (fixed) {
+        fes_state(c, me, 0x11);
+    } else {
+        const u64 tm = ld64(me + 0x70);
+        const u32 fl = ld32(tm + 0x24);
+        if ((fl >> 24) && (fl & 0xff) && ld32(tm + 0x18) == 0) fes_state(c, me, 0x18);
+    }
+    fes_call(c, 0x36cf20, me);
+    const u32 n = std::max(fes_present(c), want);
+    fes_call(c, 0x370b50, ld64(me + 0x58), ld32(ld64(me + 0x60) + 0xd50) == n && ld32(me + 0x9c) == n);
+}
+}   // namespace
+
+// rt_main.cpp, once the function table is filled. INKSPLASH_FEST_SMALL_TEAMS=0: the game's behaviour (teams of 4 only).
+void online_install_states() {
+    if (const char* e = getenv("INKSPLASH_FEST_SMALL_TEAMS"); e && *e == '0') return;
+    GuestFn &ready = g_ftab[0x36b6b0 >> 2], &move = g_ftab[0x36b82c >> 2], &match = g_ftab[0x36b964 >> 2];
+    if (!ready || !move || !match) { printf("[match] Splatfest states not found: teams of 4 only\n"); return; }
+    fes_orig_ready = ready; fes_orig_move = move; fes_orig_match = match;
+    ready = fes_enter_ready; move = fes_move; match = fes_match;
 }
 
 // ---- plaza posts over other players' heads (2026-12-05): the Square's people manager (0xf4448c builds its lists when the
