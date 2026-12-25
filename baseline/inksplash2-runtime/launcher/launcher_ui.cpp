@@ -6,6 +6,7 @@
 #include <fstream>
 #include <thread>
 
+#include "../runtime/kbm_keys.h"   // (keyboard / mouse play: the actions and their default keys, shared with the game)
 #include "embed.h"       // (k_icon_png: the .inkshaders icon on Linux)
 #include "stb_image.h"   // (zlib decode: shader cache files; the implementation is in ui.cpp)
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);   // (stb_image_write, main.cpp)
@@ -67,6 +68,8 @@ const vector<Setting>& settings() {
     };
     return v;
 }
+
+bool g_keys_page = false;   // (the Settings tab shows the Keys page)
 
 // recomp_settings.ini (the game's file: state folder, next to userdata/)
 std::map<string, string> g_gfx;
@@ -574,6 +577,13 @@ void page_account() {
     }
     ImGui::Dummy(ImVec2(0, 14 * g_scale));
     if (!I.server.empty()) {
+        section("acc.cross");
+        ImGui::PushFont(F_small);
+        ImGui::PushTextWrapPos(0);
+        text_col(COL_DIM, "%s", T("acc.cross_sub"));
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+        if (ImGui::Button(T("acc.open_cross"))) plat::open_url(I.server + "/compte");
         section("acc.site");
         ImGui::PushFont(F_small);
         text_col(COL_DIM, "%s", T("acc.site_sub"));
@@ -582,7 +592,111 @@ void page_account() {
     }
 }
 
+// ---- Keys (keyboard / mouse play): INKSPLASH_KEYS in launcher.ini. A click on a key waits for the new one: launcher_event
+// gets it before the interface does, so any key or mouse button can be chosen (Esc, Enter, Tab...).
+int g_key_action = -1, g_key_slot = 0, g_key_got = 0;   // waiting for action / slot; the code received
+Uint64 g_key_until = 0;
+string g_key_msg;
+string key_name(int code) {
+    if (code > kKbmMouse) return T(("key.m" + std::to_string(code - kKbmMouse)).c_str());
+    SDL_Scancode sc = (SDL_Scancode)code;
+    string id = "key." + std::to_string(code), t = T(id.c_str());   // (Space, Enter, the arrows...: translated)
+    if (t != id) return t;
+    SDL_Keycode k = SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, false);   // (what is printed on this keyboard's key)
+    string n = SDL_GetKeyName(k);
+    if (n.empty()) n = SDL_GetScancodeName(sc);
+    return n.empty() ? "#" + std::to_string(code) : n;
+}
+void page_keys() {
+    static const char* const groups[][8] = {{"keys.move", "up", "down", "left", "right", "walk", "jump", "squid"},
+                                            {"keys.fight", "shoot", "sub", "special", "camera", "map"},
+                                            {"keys.menus", "confirm", "l", "plus", "minus", "free"},
+                                            {"keys.dpad", "dup", "ddown", "dleft", "dright"}};
+    auto all = kbm_bindings(C.get("INKSPLASH_KEYS").c_str());
+    auto save = [&] {
+        string v = kbm_changed(all);
+        if (v.empty()) C.kv.erase("INKSPLASH_KEYS"), C.dirty = true;
+        else C.set("INKSPLASH_KEYS", v);
+    };
+    auto index = [](const char* id) { int i = 0; while (i < kKbmActionCount && strcmp(kKbmActions[i].id, id)) i++; return i; };
+    auto label = [](int i) { return string(T((string("act.") + kKbmActions[i].id).c_str())); };
+    if (g_key_action >= 0 && g_key_got) {
+        int code = g_key_got;
+        auto& mine = all[(size_t)g_key_action];
+        if (!kbm_valid(code)) {
+            g_key_msg = TF("keys.reserved", key_name(code).c_str());
+        } else {
+            g_key_msg.clear();
+            for (int i = 0; i < kKbmActionCount; i++) {   // a key does one thing: taken from the action that had it
+                auto& v = all[(size_t)i];
+                auto it = std::find(v.begin(), v.end(), code);
+                if (it == v.end()) continue;
+                if (i == g_key_action && (int)(it - v.begin()) == g_key_slot) continue;
+                v.erase(it);
+                if (i != g_key_action) g_key_msg = TF("keys.moved", key_name(code).c_str(), label(i).c_str());
+            }
+            if (g_key_slot < (int)mine.size()) mine[(size_t)g_key_slot] = code;
+            else mine.push_back(code);
+            save();
+        }
+        g_key_action = -1;
+    }
+    if (g_key_action >= 0 && SDL_GetTicks() > g_key_until) g_key_action = -1;
+
+    heading(T("keys.title"), T("keys.sub"));
+    if (ImGui::Button(T("c.back"), ImVec2(160 * g_scale, 0))) g_keys_page = false, g_key_action = -1, g_key_msg.clear();
+    ImGui::SameLine();
+    if (ImGui::Button(T("keys.defaults"))) {
+        all = kbm_bindings(nullptr);
+        save();
+        g_key_action = -1;
+        g_key_msg.clear();
+    }
+    ImGui::AlignTextToFramePadding();
+    if (g_key_action >= 0) text_col(COL_WARN, "%s", TF("keys.wait", label(g_key_action).c_str()).c_str());
+    else text_col(g_key_msg.empty() ? COL_DIM : COL_WARN, "%s", g_key_msg.empty() ? T("keys.hint") : g_key_msg.c_str());
+    ImGui::BeginChild("keys", ImVec2(0, 0), false);
+    const float w = ImGui::GetContentRegionAvail().x, x1 = w * 0.42f, bw = (w - x1) / kKbmSlots - 8 * g_scale, xw = ImGui::GetFrameHeight();
+    for (auto& g : groups) {
+        section(g[0]);
+        for (int n = 1; n < 8 && g[n]; n++) {
+            const int a = index(g[n]);
+            ImGui::PushID(a);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label(a).c_str());
+            for (int slot = 0; slot < kKbmSlots; slot++) {
+                ImGui::PushID(slot);
+                ImGui::SameLine(x1 + slot * (bw + 8 * g_scale));
+                const bool wait = g_key_action == a && g_key_slot == slot, set = slot < (int)all[(size_t)a].size();
+                const string t = wait ? "…" : set ? key_name(all[(size_t)a][(size_t)slot]) : "—";
+                if (wait) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.32f, 0.72f, 1));
+                if (ImGui::Button((t + "##k").c_str(), ImVec2(bw - (set ? xw + 4 * g_scale : 0), 0))) {
+                    g_key_action = a;
+                    g_key_slot = slot;
+                    g_key_got = 0;
+                    g_key_until = SDL_GetTicks() + 8000;
+                }
+                if (wait) ImGui::PopStyleColor();
+                if (set) {
+                    ImGui::SameLine(0, 4 * g_scale);
+                    if (ImGui::Button("×", ImVec2(xw, 0))) {
+                        all[(size_t)a].erase(all[(size_t)a].begin() + slot);
+                        save();
+                        g_key_action = -1;
+                        g_key_msg.clear();
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::Dummy(ImVec2(0, 20 * g_scale));
+    ImGui::EndChild();
+}
+
 void page_settings() {
+    if (g_keys_page) { page_keys(); return; }
     heading(T("tab.settings"), T("set.sub"));
     ImGui::BeginChild("set", ImVec2(0, 0), false);
     const char* last = "";
@@ -590,6 +704,12 @@ void page_settings() {
         if (strcmp(last, s.section)) section(s.section);
         last = s.section;
         setting_row(s);
+        if (!strcmp(s.key, "INKSPLASH_MOUSE_SENS")) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(T("keys.title"));
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.48f);
+            if (ImGui::Button(T("keys.open"), ImVec2(-1, 0))) g_keys_page = true;
+        }
     }
     section("sec.advanced");
     ImGui::PushFont(F_small);
@@ -625,6 +745,7 @@ void page_settings() {
         confirm(T("set.confirm_defaults"), [] {
             for (auto& s : settings())
                 if (!s.gfx) C.kv.erase(s.key);
+            C.kv.erase("INKSPLASH_KEYS");
             C.dirty = true;
             g_gfx.clear();
             g_gfx_dirty = true;
@@ -695,7 +816,7 @@ bool nav_button(const char* label, Tab t) {
     ImGui::PopFont();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
-    if (r) g_tab = t;
+    if (r) g_tab = t, g_keys_page = false, g_key_action = -1;
     return r;
 }
 }  // namespace
@@ -724,6 +845,17 @@ void settings_env(Env& env) {
             }
         if (!found) env.push_back({s.key, v});
     }
+    if (string k = C.get("INKSPLASH_KEYS"); !k.empty()) env.push_back({"INKSPLASH_KEYS", k});
+}
+
+// (main.cpp, before the interface: true = taken) the key or mouse button a "Keys" row is waiting for
+bool launcher_event(const SDL_Event& e) {
+    if (g_key_action < 0 || g_key_got) return false;
+    if (e.type == SDL_EVENT_KEY_DOWN) g_key_got = e.key.repeat ? 0 : (int)e.key.scancode;
+    else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button <= 5) g_key_got = kKbmMouse + e.button.button;
+    else if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0) g_key_got = kKbmMouse + (e.wheel.y > 0 ? 6 : 7);
+    else return false;
+    return true;
 }
 
 // after an update or a repair: the launcher to start once this one has closed (main.cpp), else ""
@@ -741,7 +873,8 @@ void launcher_init() {   // (launcher.ini: loaded by main.cpp)
     std::error_code ec;
     fs::remove(u8path(plat::exe_path() + ".old"), ec);   // (left by an update of the launcher while it ran)
     if (C.on("check_updates", true) && g_shot_page < 0) check_updates();
-    if (g_shot_page >= 0) g_tab = (Tab)g_shot_page;   // (tests: --shot --page N)
+    if (g_shot_page >= 0) g_tab = (Tab)g_shot_page;   // (tests: --shot --page N; 4: the Keys page)
+    if (g_shot_page == 4) g_tab = T_SETTINGS, g_keys_page = true;
     if (g_shot_page < 0) {   // .inkshaders files: this launcher's icon, opened by it (written again only when it changed)
         string icon = I.dir + "/icon.png";
         if (read_file(icon, 1 << 22) != string((const char*)k_icon_png, k_icon_png_len)) write_file(icon, string((const char*)k_icon_png, k_icon_png_len));

@@ -50,7 +50,11 @@ server status).
 - **Sound**, **shadows**, **lighting** (ambient light, ink tank glow).
 - **Controllers**: Xbox / generic pads, DualSense, **Pro Controller and Joy-Con with their real gyro** (motion
   aiming), gyro aiming simulated with the right stick on pads without one, **rumble**; the **mouse is the touch
-  screen** (left button = finger: drawing posts, touch menus). Keyboard / mouse play is off (`INKSPLASH_KBM=1` to bring it back).
+  screen** (left button = finger: drawing posts, touch menus).
+- **Keyboard and mouse** (off by default): launcher → Settings → Controls → *Keyboard and mouse*, with its sensitivity and
+  a page to **choose the keys**. The mouse aims directly, like the gyro, whatever the game's own motion control options.
+  By default: WASD (ZQSD on a French keyboard), left click shoots, right click throws the sub weapon, middle click is the
+  special, Shift is the squid, Space jumps, E confirms, Tab opens the map or the menu; **F8** frees the mouse to draw.
 - **Frame rate**: 60 fps in battle, 30 in the hub like on the Switch. **More than 60 fps** (experimental, off by
   default): launcher → Settings → Display → *Higher frame rate* (60, 120 or your display's refresh rate). Real pictures
   are drawn between two steps of the game, whose speed does not change; see [Performance](#-performance).

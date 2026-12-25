@@ -194,6 +194,7 @@ int wizard_headless(const vector<string>& args);   // --install DIR ...: the ins
 
 void launcher_init();
 void launcher_frame();
+bool launcher_event(const SDL_Event& e);  // true: taken (a key being chosen on the Keys page), not for the interface
 void launcher_quit_request(bool& quit);   // closing the window while the game runs: hide until it ends
 void launcher_frame_hidden(bool& quit);   // instead of launcher_frame while the window is hidden
 string launcher_relaunch_target();        // after an update / a repair: the launcher to start on exit, else ""

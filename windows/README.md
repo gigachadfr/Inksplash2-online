@@ -54,8 +54,10 @@ Saves and logs: `%APPDATA%\Inksplash2`.
 [Discord](https://discord.gg/nTvYYHFYGR). The overlay layers of OBS, Steam, Epic and RivaTuner are turned off for the
 game (`set INKSPLASH_OVERLAYS=1` before `Play.bat` to keep them).
 
-**Mouse = touch screen:** hold the left button to draw (posts) or touch menus. Keyboard / mouse play is off by
-default (`set INKSPLASH_KBM=1` before `Play.bat` to bring it back).
+**Mouse = touch screen:** hold the left button to draw (posts) or touch menus.
+
+**Keyboard and mouse:** off by default; in the launcher, Settings → Controls → *Keyboard and mouse* (sensitivity and keys
+are there too); with `Play.bat`, `set INKSPLASH_KBM=1` before starting it. **F8** frees the mouse to draw or use touch menus.
 
 **More than 60 fps (experimental):** in the launcher, Settings → Display → *Higher frame rate*; with `Play.bat`,
 `set INKSPLASH_REDRAW=120` before starting it (`60`, `120`, or `auto` for your display's refresh rate). The game's speed does

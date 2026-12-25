@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     while (!quit) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (launcher && launcher_event(e)) continue;
             ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(g_win))) {
                 quit = true;

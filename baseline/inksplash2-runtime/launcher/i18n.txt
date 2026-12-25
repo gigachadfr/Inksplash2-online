@@ -154,6 +154,9 @@ acc.sign_out | Se déconnecter | Sign out | Abmelden | Esci | Cerrar sesión | A
 acc.confirm_out | Se déconnecter ? Il faudra se reconnecter avec Discord pour jouer en ligne. | Sign out? You will have to sign in with Discord again to play online. | Abmelden? Du musst dich erneut mit Discord anmelden, um online zu spielen. | Uscire? Dovrai accedere di nuovo con Discord per giocare online. | ¿Cerrar sesión? Tendrás que volver a iniciar sesión con Discord para jugar en línea. | Afmelden? Je moet je opnieuw aanmelden met Discord om online te spelen. | Выйти? Чтобы играть онлайн, нужно будет снова войти через Discord. | ログアウトしますか？オンラインで遊ぶには再度 Discord でログインが必要です。
 acc.not_yet | Pas encore connecté. | Not signed in yet. | Noch nicht angemeldet. | Non ancora connesso. | Aún no has iniciado sesión. | Nog niet aangemeld. | Вход ещё не выполнен. | まだログインしていません。
 acc.sign_in | Se connecter avec Discord | Sign in with Discord | Mit Discord anmelden | Accedi con Discord | Iniciar sesión con Discord | Aanmelden met Discord | Войти через Discord | Discordでログイン
+acc.cross | Cross-périphérique | Cross-device | Geräteübergreifendes Spiel | Tra dispositivi diversi | Entre dispositivos | Tussen apparaten | Разные устройства | クロスデバイス
+acc.cross_sub | Choisis si le matchmaking te mélange avec les joueurs qui n'ont pas le même type de commandes (manette, ou clavier et souris). Automatique : activé quand le jeu est lancé au clavier et à la souris. | Choose whether matchmaking mixes you with players who use the other kind of controls (controller, or keyboard and mouse). Automatic: on when the game is started with keyboard and mouse. | Wähle, ob dich das Matchmaking mit Spielern mischt, die andere Eingabegeräte nutzen (Controller oder Tastatur und Maus). Automatisch: an, wenn das Spiel mit Tastatur und Maus gestartet wird. | Scegli se il matchmaking ti unisce a chi usa l'altro tipo di comandi (controller, o tastiera e mouse). Automatico: attivo quando il gioco è avviato con tastiera e mouse. | Elige si el emparejamiento te mezcla con quienes usan el otro tipo de controles (mando, o teclado y ratón). Automático: activado cuando el juego se inicia con teclado y ratón. | Kies of de matchmaking je mengt met spelers die de andere besturing gebruiken (controller, of toetsenbord en muis). Automatisch: aan als de game met toetsenbord en muis wordt gestart. | Выбери, сводить ли тебя с игроками с другим типом управления (геймпад или клавиатура с мышью). Автоматически: включено, если игра запущена с клавиатурой и мышью. | 操作方法が違うプレイヤー（コントローラー、またはキーボードとマウス）とマッチングするかを選びます。自動：キーボードとマウスで起動したときにオン。
+acc.open_cross | Régler sur le site… | Set it on the website… | Auf der Website einstellen… | Imposta sul sito… | Configurarlo en el sitio… | Instellen op de website… | Настроить на сайте… | サイトで設定…
 acc.site | Site Inksplash2 | Inksplash2 website | Inksplash2-Website | Sito Inksplash2 | Sitio de Inksplash2 | Inksplash2-website | Сайт Inksplash2 | Inksplash2 サイト
 acc.site_sub | Profil, historique des matchs, équipement, festivals. | Profile, battle history, gear, Splatfests. | Profil, Kampfverlauf, Ausrüstung, Splatfests. | Profilo, storico delle partite, equipaggiamento, Splatfest. | Perfil, historial de combates, equipo, Festivales. | Profiel, potjesgeschiedenis, uitrusting, Splatfests. | Профиль, история боёв, снаряжение, Сплатфесты. | プロフィール、バトル履歴、ギア、フェス。
 acc.open_site | Ouvrir le site | Open the website | Website öffnen | Apri il sito | Abrir el sitio | Website openen | Открыть сайт | サイトを開く
@@ -203,8 +206,64 @@ s.rumble | Vibrations | Rumble | Vibration | Vibrazione | Vibración | Trillen |
 s.rumble_h | 0 : aucune. | 0: none. | 0: keine. | 0: nessuna. | 0: ninguna. | 0: geen. | 0 — без вибрации. | 0：なし。
 s.haptics | Retour haptique DualSense | DualSense haptics | DualSense-Haptik | Feedback aptico DualSense | Respuesta háptica DualSense | DualSense-haptiek | Тактильная отдача DualSense | DualSense のハプティクス
 s.kbm | Clavier et souris | Keyboard and mouse | Tastatur und Maus | Tastiera e mouse | Teclado y ratón | Toetsenbord en muis | Клавиатура и мышь | キーボードとマウス
-s.kbm_h | Jouer au clavier, viser à la souris. | Play with the keyboard, aim with the mouse. | Mit der Tastatur spielen, mit der Maus zielen. | Gioca con la tastiera, mira col mouse. | Juega con el teclado y apunta con el ratón. | Speel met het toetsenbord, richt met de muis. | Играть на клавиатуре, целиться мышью. | キーボードで操作、マウスでエイム。
+s.kbm_h | Jouer au clavier, viser directement à la souris. F8 libère la souris pour dessiner. | Play with the keyboard, aim directly with the mouse. F8 frees the mouse for drawing. | Mit der Tastatur spielen, direkt mit der Maus zielen. F8 gibt die Maus zum Zeichnen frei. | Gioca con la tastiera, mira direttamente col mouse. F8 libera il mouse per disegnare. | Juega con el teclado y apunta directamente con el ratón. F8 suelta el ratón para dibujar. | Speel met het toetsenbord, richt direct met de muis. F8 laat de muis los om te tekenen. | Играть на клавиатуре, целиться прямо мышью. F8 отпускает мышь для рисования. | キーボードで操作、マウスで直接エイム。F8でマウスを解放してお絵かきできます。
 s.mouse_sens | Sensibilité de la souris | Mouse sensitivity | Mausempfindlichkeit | Sensibilità del mouse | Sensibilidad del ratón | Muisgevoeligheid | Чувствительность мыши | マウス感度
+# the Keys page (launcher_ui.cpp page_keys; actions: runtime/kbm_keys.h)
+keys.title | Touches du clavier et de la souris | Keyboard and mouse keys | Tasten für Tastatur und Maus | Tasti di tastiera e mouse | Teclas del teclado y el ratón | Toetsen voor toetsenbord en muis | Клавиши и кнопки мыши | キーボードとマウスの割り当て
+keys.open | Configurer les touches… | Set up the keys… | Tasten einstellen… | Configura i tasti… | Configurar las teclas… | Toetsen instellen… | Настроить клавиши… | 割り当てを変更…
+keys.sub | Utilisées quand « Clavier et souris » est activé, au prochain lancement du jeu. | Used when "Keyboard and mouse" is on, the next time the game starts. | Gelten beim nächsten Spielstart, wenn „Tastatur und Maus“ an ist. | Usati al prossimo avvio del gioco, se "Tastiera e mouse" è attivo. | Se usan la próxima vez que se inicie el juego, si «Teclado y ratón» está activado. | Gelden bij de volgende start van de game, als 'Toetsenbord en muis' aan staat. | Действуют при следующем запуске игры, если включено «Клавиатура и мышь». | 「キーボードとマウス」がオンのとき、次回のゲーム起動から使われます。
+keys.defaults | Touches par défaut | Default keys | Standardtasten | Tasti predefiniti | Teclas predeterminadas | Standaardtoetsen | Клавиши по умолчанию | 初期設定に戻す
+keys.hint | Clique sur une case, puis appuie sur la touche ou le bouton de souris voulu. | Click a box, then press the key or mouse button you want. | Klicke auf ein Feld und drücke dann die gewünschte Taste oder Maustaste. | Clicca su una casella, poi premi il tasto o il pulsante del mouse che vuoi. | Haz clic en una casilla y pulsa la tecla o el botón del ratón que quieras. | Klik op een vak en druk dan op de gewenste toets of muisknop. | Нажми на поле, затем на нужную клавишу или кнопку мыши. | 枠をクリックしてから、使いたいキーかマウスボタンを押してください。
+keys.wait | %s : appuie sur une touche, un bouton de souris ou tourne la molette. | %s: press a key or a mouse button, or turn the wheel. | %s: Drücke eine Taste oder Maustaste oder drehe das Mausrad. | %s: premi un tasto, un pulsante del mouse o gira la rotellina. | %s: pulsa una tecla, un botón del ratón o gira la rueda. | %s: druk op een toets of muisknop, of draai aan het wieltje. | %s: нажми клавишу, кнопку мыши или прокрути колёсико. | %s：キーかマウスボタンを押すか、ホイールを回してください。
+keys.reserved | %s est réservée au jeu (affichage, menu) : choisis une autre touche. | %s is reserved (display, menu): choose another key. | %s ist reserviert (Anzeige, Menü): Wähle eine andere Taste. | %s è riservato (schermo, menu): scegli un altro tasto. | %s está reservada (pantalla, menú): elige otra tecla. | %s is gereserveerd (scherm, menu): kies een andere toets. | %s занята (экран, меню): выбери другую клавишу. | %s は予約済みです（表示、メニュー）。別のキーを選んでください。
+keys.moved | %s servait déjà à « %s » : elle a été retirée de cette action. | %s was already used for "%s": it was removed from that action. | %s war schon für „%s“ belegt und wurde dort entfernt. | %s era già usato per "%s": è stato tolto da quell'azione. | %s ya se usaba para «%s»: se ha quitado de esa acción. | %s werd al gebruikt voor '%s' en is daar verwijderd. | %s уже использовалась для «%s» и убрана оттуда. | %s は「%s」に使われていたため、そちらから外しました。
+keys.move | Déplacement | Movement | Bewegung | Movimento | Movimiento | Beweging | Движение | 移動
+keys.fight | Combat | Battle | Kampf | Battaglia | Combate | Gevecht | Бой | バトル
+keys.menus | Menus | Menus | Menüs | Menu | Menús | Menu's | Меню | メニュー
+keys.dpad | Croix directionnelle | D-pad | Steuerkreuz | Pulsantiera direzionale | Cruceta | Richtingsknoppen | Крестовина | 方向ボタン
+act.up | Avancer | Forward | Vorwärts | Avanti | Avanzar | Vooruit | Вперёд | 前へ
+act.down | Reculer | Backward | Rückwärts | Indietro | Retroceder | Achteruit | Назад | 後ろへ
+act.left | Aller à gauche | Left | Links | Sinistra | Izquierda | Links | Влево | 左へ
+act.right | Aller à droite | Right | Rechts | Destra | Derecha | Rechts | Вправо | 右へ
+act.walk | Marcher lentement (maintenir) | Walk slowly (hold) | Langsam gehen (halten) | Cammina piano (tieni premuto) | Andar despacio (mantener) | Langzaam lopen (ingedrukt houden) | Идти медленно (удерживать) | ゆっくり歩く（長押し）
+act.jump | Sauter / retour (B) | Jump / back (B) | Springen / zurück (B) | Salta / indietro (B) | Saltar / volver (B) | Springen / terug (B) | Прыжок / назад (B) | ジャンプ / 戻る (B)
+act.squid | Calamar (ZL) | Squid (ZL) | Tintenfisch (ZL) | Calamaro (ZL) | Calamar (ZL) | Inktvis (ZL) | Кальмар (ZL) | イカ (ZL)
+act.shoot | Tirer (ZR) | Shoot (ZR) | Schießen (ZR) | Spara (ZR) | Disparar (ZR) | Schieten (ZR) | Стрелять (ZR) | 射撃 (ZR)
+act.sub | Arme secondaire / onglet suivant (R) | Sub weapon / next tab (R) | Sekundärwaffe / nächster Tab (R) | Arma secondaria / scheda dopo (R) | Arma secundaria / pestaña siguiente (R) | Secundair wapen / volgend tabblad (R) | Доп. оружие / след. вкладка (R) | サブウェポン / 次のタブ (R)
+act.special | Arme spéciale (stick droit) | Special weapon (right stick) | Spezialwaffe (rechter Stick) | Arma speciale (stick destro) | Arma especial (stick derecho) | Speciaal wapen (rechterstick) | Особое оружие (правый стик) | スペシャルウェポン (Rスティック)
+act.camera | Recentrer la caméra (Y) | Reset the camera (Y) | Kamera zentrieren (Y) | Centra la visuale (Y) | Centrar la cámara (Y) | Camera centreren (Y) | Центрировать камеру (Y) | カメラリセット (Y)
+act.map | Carte / menu (X) | Map / menu (X) | Karte / Menü (X) | Mappa / menu (X) | Mapa / menú (X) | Kaart / menu (X) | Карта / меню (X) | マップ / メニュー (X)
+act.confirm | Valider / parler (A) | Confirm / talk (A) | Bestätigen / reden (A) | Conferma / parla (A) | Confirmar / hablar (A) | Bevestigen / praten (A) | Подтвердить / говорить (A) | 決定 / 話す (A)
+act.l | Onglet précédent (L) | Previous tab (L) | Vorheriger Tab (L) | Scheda prima (L) | Pestaña anterior (L) | Vorig tabblad (L) | Пред. вкладка (L) | 前のタブ (L)
+act.plus | Bouton + | + Button | +-Knopf | Pulsante + | Botón + | +-knop | Кнопка + | ＋ボタン
+act.minus | Bouton − | − Button | −-Knopf | Pulsante − | Botón − | −-knop | Кнопка − | －ボタン
+act.dup | Haut | Up | Oben | Su | Arriba | Omhoog | Вверх | 上
+act.ddown | Bas | Down | Unten | Giù | Abajo | Omlaag | Вниз | 下
+act.dleft | Gauche | Left | Links | Sinistra | Izquierda | Links | Влево | 左
+act.dright | Droite | Right | Rechts | Destra | Derecha | Rechts | Вправо | 右
+act.free | Libérer / reprendre la souris (dessiner) | Free / hold the mouse (drawing) | Maus freigeben / fangen (Zeichnen) | Libera / cattura il mouse (disegno) | Soltar / capturar el ratón (dibujo) | Muis loslaten / vastzetten (tekenen) | Отпустить / захватить мышь (рисование) | マウスを解放 / 固定（お絵かき）
+key.m1 | Clic gauche | Left click | Linksklick | Clic sinistro | Clic izquierdo | Linkermuisknop | Левая кнопка мыши | 左クリック
+key.m2 | Clic molette | Middle click | Mittelklick | Clic centrale | Clic central | Middelste muisknop | Средняя кнопка мыши | 中クリック
+key.m3 | Clic droit | Right click | Rechtsklick | Clic destro | Clic derecho | Rechtermuisknop | Правая кнопка мыши | 右クリック
+key.m4 | Bouton latéral 1 | Side button 1 | Seitentaste 1 | Pulsante laterale 1 | Botón lateral 1 | Zijknop 1 | Боковая кнопка 1 | サイドボタン1
+key.m5 | Bouton latéral 2 | Side button 2 | Seitentaste 2 | Pulsante laterale 2 | Botón lateral 2 | Zijknop 2 | Боковая кнопка 2 | サイドボタン2
+key.m6 | Molette haut | Wheel up | Mausrad hoch | Rotellina su | Rueda arriba | Wieltje omhoog | Колёсико вверх | ホイール上
+key.m7 | Molette bas | Wheel down | Mausrad runter | Rotellina giù | Rueda abajo | Wieltje omlaag | Колёсико вниз | ホイール下
+key.40 | Entrée | Enter | Eingabe | Invio | Intro | Enter | Enter | Enter
+key.41 | Échap | Esc | Esc | Esc | Esc | Esc | Esc | Esc
+key.42 | Retour arrière | Backspace | Rücktaste | Backspace | Retroceso | Backspace | Backspace | Backspace
+key.43 | Tab | Tab | Tab | Tab | Tab | Tab | Tab | Tab
+key.44 | Espace | Space | Leertaste | Spazio | Espacio | Spatie | Пробел | スペース
+key.79 | Flèche droite | Right arrow | Pfeil rechts | Freccia destra | Flecha derecha | Pijl rechts | Стрелка вправо | → キー
+key.80 | Flèche gauche | Left arrow | Pfeil links | Freccia sinistra | Flecha izquierda | Pijl links | Стрелка влево | ← キー
+key.81 | Flèche bas | Down arrow | Pfeil runter | Freccia giù | Flecha abajo | Pijl omlaag | Стрелка вниз | ↓ キー
+key.82 | Flèche haut | Up arrow | Pfeil hoch | Freccia su | Flecha arriba | Pijl omhoog | Стрелка вверх | ↑ キー
+key.224 | Ctrl gauche | Left Ctrl | Strg links | Ctrl sinistro | Ctrl izquierdo | Linker Ctrl | Левый Ctrl | 左Ctrl
+key.225 | Maj gauche | Left Shift | Umschalt links | Maiusc sinistro | Mayús izquierda | Linker Shift | Левый Shift | 左Shift
+key.226 | Alt gauche | Left Alt | Alt links | Alt sinistro | Alt izquierdo | Linker Alt | Левый Alt | 左Alt
+key.228 | Ctrl droit | Right Ctrl | Strg rechts | Ctrl destro | Ctrl derecho | Rechter Ctrl | Правый Ctrl | 右Ctrl
+key.229 | Maj droite | Right Shift | Umschalt rechts | Maiusc destro | Mayús derecha | Rechter Shift | Правый Shift | 右Shift
+key.230 | Alt Gr | Right Alt | Alt Gr | Alt Gr | Alt Gr | Alt Gr | Правый Alt | 右Alt
 s.volume | Volume | Volume | Lautstärke | Volume | Volumen | Volume | Громкость | 音量
 s.rpc | Statut Discord | Discord status | Discord-Status | Stato Discord | Estado de Discord | Discord-status | Статус Discord | Discord ステータス
 s.rpc_h | Montre sur ton profil Discord à quoi tu joues. | Shows what you are playing on your Discord profile. | Zeigt auf deinem Discord-Profil, was du spielst. | Mostra sul tuo profilo Discord a cosa stai giocando. | Muestra en tu perfil de Discord a qué juegas. | Toont op je Discord-profiel wat je speelt. | Показывает в профиле Discord, во что ты играешь. | Discord のプロフィールにプレイ中の内容を表示します。
