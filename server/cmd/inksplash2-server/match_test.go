@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/hex"
 	"os"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +190,81 @@ func TestFestivalTeamsAtTheSameTime(t *testing.T) {
 	if !slices.Equal(first.Participants, []uint64{1, 3}) {
 		t.Fatalf("players: %v", first.Participants)
 	}
+}
+
+// A team of several players opens its session about 10 s after it made it: a team that searches in between, however late,
+// waits for it (live, 2026-12-25: two teams of two, 7 s then 5 s apart, never met). One that leaves meanwhile gets nothing.
+func TestFestivalTeamOpensLate(t *testing.T) {
+	a := &App{rmc: map[uint16]map[uint32]rmcMethod{}}
+	a.registerMatchmaking()
+	defer func(o, w time.Duration) { openingWait, teamOpeningWait = o, w }(openingWait, teamOpeningWait)
+	openingWait, teamOpeningWait = 20*time.Millisecond, 3*time.Second
+	gather := func(camp uint32, pids ...uint64) *Session {
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		s := a.createLocked(&Session{GameMode: 3, Attribs: []uint32{0, 0, 0, camp, 7, 0}, MinP: 1, MaxP: 4}, pids[0])
+		for _, p := range pids {
+			a.joinLocked(s, p, "", 1)
+		}
+		return s
+	}
+	versus := func(team *Session, camp uint32, other string, five uint32) *Session {
+		src := &Session{GameMode: 13, Attribs: []uint32{0, 0, 0, camp, 7, five}, MinP: 1, MaxP: 8, Flags: 0xa10} // (closed)
+		cr := criteria{GameMode: "13", Attribs: []string{"", "", "", other, "7", strconv.Itoa(int(five))}, VacantOnly: true, ExcludeLocked: true}
+		return a.autoMatchmake(&prudp.Conn{PID: team.Owner}, src, []criteria{cr}, "", 1, slices.Clone(team.Participants), team.ID)
+	}
+	alpha, bravo, late := gather(2, 1, 2), gather(3, 3, 4), gather(3, 5, 6)
+	first := versus(alpha, 2, "3", 0)
+	time.Sleep(3 * openingWait)
+	time.AfterFunc(100*time.Millisecond, func() { // the late team's host gives up
+		a.mm.mu.Lock()
+		defer a.mm.mu.Unlock()
+		a.leaveAllLocked(5, 0)
+	})
+	time.AfterFunc(400*time.Millisecond, func() {
+		var w nex.Writer
+		a.rmc[protoMatchmakeExtension][2].fn(&prudp.Conn{PID: 1}, nex.NewReader([]byte{byte(first.ID), 0, 0, 0}), &w)
+	})
+	gone := make(chan *Session)
+	go func() { gone <- versus(late, 3, "2", 0) }()
+	if s := versus(bravo, 3, "2", 10); s != first {
+		t.Fatalf("the other team got %+v instead of session %d", s, first.ID)
+	}
+	if s := <-gone; s != nil {
+		t.Fatalf("a team whose host left was put in session %d", s.ID)
+	}
+	a.mm.mu.Lock()
+	defer a.mm.mu.Unlock()
+	if !slices.Equal(first.Participants, []uint64{1, 2, 3, 4}) {
+		t.Fatalf("players: %v", first.Participants)
+	}
+}
+
+// A search that waits does not hold back the connection's other messages.
+func TestSearchBesideTheConnection(t *testing.T) {
+	a := &App{rmc: map[uint16]map[uint32]rmcMethod{}}
+	a.registerMatchmaking()
+	if !a.rmc[protoMatchmakeExtension][40].side || !a.rmc[protoMatchmakeExtension][15].side || a.rmc[protoMatchmakeExtension][2].side {
+		t.Fatal("only the two searches run beside the connection")
+	}
+	started, release, ended := make(chan []byte), make(chan bool), make(chan bool)
+	a.handle(200, 1, "test", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
+		defer close(ended)
+		<-release
+		started <- []byte{r.U8()}
+		runtime.Goexit() // (no answer: this connection has no socket)
+		return 0
+	})
+	a.beside(200, 1)
+	msg := []byte{0, 0, 0, 0, 0x80 | 0x7f, 200, 0, 1, 0, 0, 0, 1, 0, 0, 0, 42}
+	msg[0] = byte(len(msg) - 4)
+	a.dispatch(&prudp.Conn{PID: 1}, msg) // (returns while the method waits)
+	msg[len(msg)-1] = 0                  // (the connection may reuse its buffer)
+	close(release)
+	if b := <-started; b[0] != 42 {
+		t.Fatalf("parameters changed under the search: %v", b)
+	}
+	<-ended
 }
 
 // A versus session whose host accepts its own camp after 20 s stays open to the other camp; groups (4 / 5) meet single players (2 / 3).

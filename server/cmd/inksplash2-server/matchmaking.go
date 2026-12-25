@@ -322,10 +322,23 @@ func (a *App) createLocked(src *Session, owner uint64) *Session {
 	return &s
 }
 
-// A host creates its Splatfest versus session closed and opens it when its own connection is ready, 1-2 s later. Another
-// team that searches in between would not see it, make its own session, and both would wait alone until the end (seen with
-// two teams closed in the same second, 2026-12-25). awaitOpening: the search waits for such a new session to open.
-const openingWait = 4 * time.Second
+// A host creates its Splatfest versus session closed and opens it when its team is connected in it: 1-2 s later for one
+// player, 9-10 s for two (live, 2026-12-25). Another team that searches in between would not see it, make its own session,
+// and both would wait alone until the end, then start again together with the same delay. awaitOpening: the search waits
+// for such a new session to open. The game accepts the wait: its call has no time limit (CallContext deadline 0), nor have
+// the teammates waiting for the host's result (NexMatchJointSessionJob::WaitNextSessionId). dispatch runs these searches
+// beside the connection, which goes on answering meanwhile.
+var (
+	openingWait     = 4 * time.Second
+	teamOpeningWait = 20 * time.Second // Splatfest versus sessions
+)
+
+func (s *Session) openingWait() time.Duration {
+	if s.festVersus() {
+		return teamOpeningWait
+	}
+	return openingWait
+}
 
 func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16) {
 	fits := func(s *Session, opened bool) bool {
@@ -333,13 +346,13 @@ func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16) {
 		cp.Open = cp.Open || opened
 		return slices.ContainsFunc(crit, func(cr criteria) bool { return cr.matches(&cp, count) || cr.matchesLoose(&cp, src, count) })
 	}
-	for until := time.Now().Add(openingWait); time.Now().Before(until); {
+	for until := time.Now().Add(src.openingWait()); time.Now().Before(until); {
 		var soon *Session
 		for _, s := range a.mm.sessions {
 			if fits(s, false) {
 				return // an open one is there
 			}
-			if !s.Open && !s.Opened && time.Since(s.Created) < openingWait && fits(s, true) {
+			if !s.Open && !s.Opened && time.Since(s.Created) < s.openingWait() && fits(s, true) {
 				soon = s
 			}
 		}
@@ -399,12 +412,18 @@ func (a *App) leaveAllLocked(pid uint64, reason uint32) {
 // autoMatchmake: mates are the players the caller brings along (AutoMatchmakeParam: additional participants), team the
 // gathering they are all in. Splatoon 2 uses them for a Splatfest: a team is gathered first (game mode 3, up to 4 players
 // of one camp), then its host looks for the other camp's team for everyone (game mode 13, up to 8 players, criterion on
-// attribute 3 = the other camp).
+// attribute 3 = the other camp). nil: the player left while the search waited (awaitOpening).
 func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg string, count uint16, mates []uint64, team uint32) *Session {
 	a.mm.mu.Lock()
 	defer a.mm.mu.Unlock()
 	mates = slices.DeleteFunc(slices.Clone(mates), func(p uint64) bool { return p == c.PID })
+	inTeam := func() bool { t := a.mm.sessions[team]; return t != nil && slices.Contains(t.Participants, c.PID) }
+	had := inTeam()
 	a.awaitOpeningLocked(src, crit, max(count, uint16(1+len(mates))))
+	if c.Closed() || had && !inTeam() {
+		log.Printf("[match] pid %d left during its search", c.PID)
+		return nil
+	}
 	if t := a.mm.sessions[team]; t != nil { // only players of that team, as the console servers check
 		mates = slices.DeleteFunc(mates, func(p uint64) bool { return !slices.Contains(t.Participants, p) })
 	} else {
@@ -497,6 +516,9 @@ func (a *App) registerMatchmaking() {
 			log.Printf("[match] pid %d looks for opponents: team session %d, mates %v, %d slots", c.PID, team, mates, count)
 		}
 		s := a.autoMatchmake(c, src, crit, msg, count, mates, team)
+		if s == nil {
+			return nex.CoreOperationAborted
+		}
 		a.mm.mu.Lock()
 		writeSession(w, s)
 		a.mm.mu.Unlock()
@@ -515,11 +537,15 @@ func (a *App) registerMatchmaking() {
 		src := readSession(body)
 		msg := r.String()
 		s := a.autoMatchmake(c, src, crit, msg, 1, nil, 0)
+		if s == nil {
+			return nex.CoreOperationAborted
+		}
 		a.mm.mu.Lock()
 		w.AnyData("MatchmakeSession", func(b *nex.Writer) { writeSession(b, s) })
 		a.mm.mu.Unlock()
 		return ok
 	})
+	a.beside(protoMatchmakeExtension, 40, 15)
 	a.handle(protoMatchmakeExtension, 38, "MatchmakeExtension.CreateMatchmakeSessionWithParam", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		_, p := r.Struct()
 		src := readSession(p)

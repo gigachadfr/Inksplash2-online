@@ -166,6 +166,8 @@ const (
 	ResultSuccess             uint32 = 0x00010001
 	CoreUnknown               uint32 = 0x80010001
 	CoreNotImplemented        uint32 = 0x80010002
+	CoreOperationAborted      uint32 = 0x80010004
+	CoreException             uint32 = 0x80010005
 	CoreAccessDenied          uint32 = 0x80010006
 	CoreInvalidArgument       uint32 = 0x8001000A
 	RendezVousInvalidUsername uint32 = 0x80030064

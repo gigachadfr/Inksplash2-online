@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -41,13 +43,24 @@ func timeNow() time.Time { return time.Now() }
 type rmcMethod struct {
 	name string
 	fn   func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 // returns a NEX result (success or error code)
+	side bool                                                     // may wait: runs beside the connection's other messages
 }
 
 func (a *App) handle(proto uint16, method uint32, name string, fn func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32) {
 	if a.rmc[proto] == nil {
 		a.rmc[proto] = map[uint32]rmcMethod{}
 	}
-	a.rmc[proto][method] = rmcMethod{name, fn}
+	a.rmc[proto][method] = rmcMethod{name: name, fn: fn}
+}
+
+// beside marks methods that may wait: a connection's messages are handled one by one, so a method that waits in there also
+// holds back the acknowledgements of the client's pings and calls.
+func (a *App) beside(proto uint16, methods ...uint32) {
+	for _, n := range methods {
+		m := a.rmc[proto][n]
+		m.side = true
+		a.rmc[proto][n] = m
+	}
 }
 
 // dispatch runs one RMC request and sends the response.
@@ -63,6 +76,23 @@ func (a *App) dispatch(c *prudp.Conn, msg []byte) {
 		c.Send(nex.Error(req.Protocol, req.CallID, nex.CoreNotImplemented))
 		return
 	}
+	if m.side {
+		req.Params = slices.Clone(req.Params)
+		go func() {
+			defer func() { // (the connection's own goroutine has net/http's)
+				if e := recover(); e != nil {
+					log.Printf("[rmc] pid %d: %s: panic: %v\n%s", c.PID, m.name, e, debug.Stack())
+					c.Send(nex.Error(req.Protocol, req.CallID, nex.CoreException))
+				}
+			}()
+			a.answer(c, req, m)
+		}()
+		return
+	}
+	a.answer(c, req, m)
+}
+
+func (a *App) answer(c *prudp.Conn, req nex.Request, m rmcMethod) {
 	var w nex.Writer
 	res := m.fn(c, nex.NewReader(req.Params), &w)
 	if a.verbose || res&0x80000000 != 0 {

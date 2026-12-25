@@ -200,6 +200,9 @@ func supportOf(p *Packet) []byte {
 
 func (c *Conn) isClosed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.closed }
 
+// Closed: the client is gone.
+func (c *Conn) Closed() bool { return c.isClosed() }
+
 func (c *Conn) handle(p *Packet) {
 	if p.Flags&FlagMultiAck != 0 {
 		c.aggregateAck(p.Payload)

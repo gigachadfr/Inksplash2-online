@@ -171,6 +171,8 @@ Splatoon 2 method bodies need to be added or stubbed.
    participants and the team's gathering as the one to check. The session is created with attribute 3 = own camp, the
    search asks for the other camp's value. After 20 s alone (`FesSameTeamMatchWaitTime`) the host changes it with
    `ModifyCurrentGameAttribute` (attributes numbered from **1**), which also lets its own camp in.
+   The session is made closed; its host opens it after 1-2 s alone, but 9-10 s with a team mate. A search that arrives in
+   between has to wait for it, or both teams wait 100 s alone, start again together and never meet.
 4. **The team's gathering stays open during the battle**, even with one player. Afterwards its host updates it
    (`UpdateMatchmakeSessionPart`, flags 0x41c1) and reopens it. If it is gone, the host drops the connection before
    sending its result.
