@@ -4841,7 +4841,9 @@ static void cbdump_write(int stage, int k, const void *p, uint64_t size) {
 static VkBuffer gmem_buf;
 static uint64_t gmem_size;
 static uint32_t gmem_gen;   // + 1 for each import: a new one may get the handle of one destroyed before
+static bool gmem_parts;     // the heap is imported in parts, as needed (below)
 static void gmem_need(uint64_t addr, uint64_t size);
+static void gpart_need(uint64_t addr, uint64_t size);
 static VkDescriptorBufferInfo gmem_info(void);
 static int ubo_zc = -1;
 static uint64_t stat_ubo_zc, stat_ubo_copy;
@@ -4916,11 +4918,20 @@ static VkDescriptorBufferInfo cbuf_info_(int stage, ShaderInfo *si, int k, uint3
     }
     if (k == 0) {
         uint32_t drv[0x800 / 4] = {0};
+        bool in_parts;
+        if (si->uses_gmem && !gmem_size) gmem_info();   // (the first one: how the heap is imported is settled there)
+    again:
+        in_parts = gmem_parts;
         if (stage == 5) {
             drv[0x200 / 4] = gx; drv[0x204 / 4] = gy; drv[0x208 / 4] = gz;
             for (int i = 0; i < 16; i++) {
+                // (17 of the game's compute shaders read uniform buffers 6-8 through these addresses, as global memory: with the heap in
+                // parts from the window, like the storage buffers they only read; else the range has to be in the import)
                 uint32_t *u = &drv[(0x210 + 16 * i) / 4];
-                u[0] = (uint32_t)st.ubuf[5][i].addr; u[1] = (uint32_t)(st.ubuf[5][i].addr >> 32); u[2] = (uint32_t)st.ubuf[5][i].size;
+                uint64_t ua = st.ubuf[5][i].addr;
+                if (gmem_parts && si->uses_gmem) ua = gdev_map(ua, st.ubuf[5][i].size, false);
+                else if (si->uses_gmem) gmem_need(ua, st.ubuf[5][i].size);
+                u[0] = (uint32_t)ua; u[1] = (uint32_t)(ua >> 32); u[2] = (uint32_t)st.ubuf[5][i].size;
                 uint32_t *e = &drv[(0x310 + 16 * i) / 4];
                 uint64_t a = si->uses_gmem ? gdev_map(st.sbuf[5][i].addr, st.sbuf[5][i].size, si->writes_gmem) : st.sbuf[5][i].addr;
                 e[0] = (uint32_t)a; e[1] = (uint32_t)(a >> 32); e[2] = (uint32_t)st.sbuf[5][i].size;
@@ -4942,6 +4953,7 @@ static VkDescriptorBufferInfo cbuf_info_(int stage, ShaderInfo *si, int k, uint3
                         si->writes_gmem ? "rw" : "ro", a != st.sbuf[stage][i].addr ? "window" : "host");
             }
         }
+        if (in_parts && !gmem_parts) goto again;
         uint64_t size = si->cbuf_size[0] > sizeof drv ? sizeof drv : (si->cbuf_size[0] ? si->cbuf_size[0] : 256);
         if (size < 0x500 && stage == 5) size = 0x500;
         return ubo_span(copy_dedupe(stage == 5 ? DEDUPE_DRV_C : stage == 1 ? DEDUPE_DRV_F : DEDUPE_DRV_V, drv, size, 256), size);
@@ -5233,6 +5245,7 @@ static void gmem_refresh(void) {
     pthread_mutex_unlock(&gi_mu);
 }
 static void gmem_need(uint64_t addr, uint64_t size) {   // before the GPU reads or writes [addr, addr + size) in place
+    if (gmem_parts) { gpart_need(addr, size); return; }
     if (!gmem_view || !rt_heap_sparse_need(addr, size)) return;
     uint64_t t0 = SDL_GetTicksNS();
     gmem_waits++;
@@ -5250,8 +5263,84 @@ static void gmem_need(uint64_t addr, uint64_t size) {   // before the GPU reads 
 #else
 static uint64_t gmem_draws;
 static void gmem_refresh(void) {}
-static void gmem_need(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
+static void gmem_need(uint64_t addr, uint64_t size) { if (gmem_parts) gpart_need(addr, size); }
 #endif
+
+// Heap in parts (Windows with an integrated GPU; INKSPLASH_HEAP_PARTS=1 / 0). A whole import locks the 3.2 GB of the heap in RAM and
+// makes them part of what every submission needs resident, on a PC whose GPU lives in that same RAM: an Iris Xe laptop of 16 GB
+// (2026-12-25, 0.7-1.2 GB left) drew one and the same town scene in 35 ms or in 400 / 750 / 2100 ms, until the driver gave up. Yet
+// the GPU only touches the ranges of the storage buffers (window copies in and out) and what shaders wrote: all of them known
+// here. So only the 4 MB parts holding such a range are imported, each as its own buffer, when first needed. A storage buffer a
+// shader must use in place (gdev_map's fallbacks) is bound through its part; what no part can serve imports the whole heap after all.
+#define GPART_SH 22
+#define GPART_N (HEAP_MAX >> GPART_SH)
+static struct { VkBuffer buf; VkDeviceMemory mem; VkDescriptorSet wb; bool wb_ok; } gpart[GPART_N];
+static bool gmem_parts;          // on: gmem_buf stays null, gmem_size is the heap's size
+static int gpart_n, gpart_draw = -1;   // imported so far; the part the descriptor set being filled uses in place
+static uint64_t gpart_ns;
+static bool gmem_import(uint64_t size);
+static bool gpart_want(void) {
+    const char *e = getenv("INKSPLASH_HEAP_PARTS");
+    if (getenv("LARECOMP_GDEV_CHECK")) return false;   // (that check reads the whole import)
+#ifdef _WIN32
+    return e ? *e == '1' : g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#else
+    return e && *e == '1';
+#endif
+}
+static VkBuffer gpart_buf(uint64_t i) {   // the part's buffer (its offset 0 = heap offset i << GPART_SH), null: the import failed
+    if (i >= GPART_N || (i << GPART_SH) >= gmem_size) return VK_NULL_HANDLE;
+    if (gpart[i].buf) return gpart[i].buf;
+    uint64_t t0 = SDL_GetTicksNS(), o = i << GPART_SH, l = gmem_size - o < (1ull << GPART_SH) ? gmem_size - o : 1ull << GPART_SH;
+    if (!host_import(HEAP_BASE + o, l, NULL, &gpart[i].buf, &gpart[i].mem)) { gpart[i].buf = VK_NULL_HANDLE; return VK_NULL_HANDLE; }
+    gpart_n++;
+    gpart_ns += SDL_GetTicksNS() - t0;
+    return gpart[i].buf;
+}
+static void gmem_whole(const char *why, uint64_t addr, uint64_t size) {   // parts off for good (those made stay: work in flight uses them)
+    uint64_t want = gmem_size;
+    LOG("[vk] guest heap: %llx +%llx %s: importing the whole heap\n", (unsigned long long)addr, (unsigned long long)size, why);
+    gmem_parts = false;
+    gmem_size = 0;
+    gmem_gen++;
+    if (!gmem_import(want)) LOG("[vk] guest heap import failed (%llu MB)\n", (unsigned long long)(want >> 20));
+}
+static void gpart_need(uint64_t addr, uint64_t size) {
+    if (!size || addr < HEAP_BASE || addr + size > HEAP_BASE + gmem_size) return;
+    for (uint64_t i = (addr - HEAP_BASE) >> GPART_SH, e = (addr + size - 1 - HEAP_BASE) >> GPART_SH; i <= e; i++)
+        if (!gpart_buf(i)) { gmem_whole("could not be imported alone", addr, size); return; }
+}
+static uint64_t gpart_inplace(uint64_t addr, uint64_t size) {   // a storage buffer used in place: its address within the part bound as gmem_
+    if (!size || addr < HEAP_BASE || addr + size > HEAP_BASE + gmem_size) return addr;
+    uint64_t o = addr - HEAP_BASE, i = o >> GPART_SH;
+    if ((o + size - 1) >> GPART_SH != i || (gpart_draw >= 0 && gpart_draw != (int)i) || !gpart_buf(i)) {
+        gmem_whole("is used in place beside another part", addr, size);
+        return addr;
+    }
+    gpart_draw = (int)i;
+    return HEAP_BASE + (o & ((1ull << GPART_SH) - 1));
+}
+// Copies between the heap (src or dst offsets from HEAP_BASE) and another buffer, whichever way the heap is imported.
+static void gmem_copy(VkCommandBuffer cb, VkBuffer other, bool to_heap, uint32_t n, const VkBufferCopy *bc) {
+    for (uint32_t i = 0; gmem_parts && i < n; i++) gpart_need(HEAP_BASE + (to_heap ? bc[i].dstOffset : bc[i].srcOffset), bc[i].size);
+    if (!gmem_parts) {
+        if (gmem_buf) vkCmdCopyBuffer(cb, to_heap ? other : gmem_buf, to_heap ? gmem_buf : other, n, bc);
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++)
+        for (uint64_t d = 0; d < bc[i].size;) {
+            uint64_t h = (to_heap ? bc[i].dstOffset : bc[i].srcOffset) + d, x = (to_heap ? bc[i].srcOffset : bc[i].dstOffset) + d;
+            uint64_t in = h & ((1ull << GPART_SH) - 1), l = bc[i].size - d < (1ull << GPART_SH) - in ? bc[i].size - d : (1ull << GPART_SH) - in;
+            VkBuffer b = gpart_buf(h >> GPART_SH);
+            if (b) vkCmdCopyBuffer(cb, to_heap ? other : b, to_heap ? b : other, 1, &(VkBufferCopy){to_heap ? x : in, to_heap ? in : x, l});
+            d += l;
+        }
+}
+int vk_heap_parts(uint64_t *heap, double *ms) {   // (device.c "[vram]")
+    *heap = gmem_size;
+    *ms = gpart_ns / 1e6;
+    return gmem_parts ? gpart_n : -1;
+}
 
 static bool gmem_import(uint64_t size) {
     VkBuffer buf;
@@ -5281,13 +5370,21 @@ static VkDescriptorBufferInfo gmem_info(void) {
     if (off < 0) off = getenv("LARECOMP_VK_NO_GMEM") != NULL || !g_vk.host_import;
     uint64_t want = (kernel_heap_size() + 0xFFFF) & ~0xFFFFull;
     if (want > HEAP_MAX) want = HEAP_MAX;
-    if (!off && want > gmem_size && !gmem_import(want)) {
+    static int parts = -1;
+    if (parts < 0 && !off && want) {
+        parts = gmem_parts = gpart_want();
+        if (parts) LOG("[vk] guest heap: imported in parts of %u MB, when the GPU needs them (INKSPLASH_HEAP_PARTS=0: whole)\n", 1u << (GPART_SH - 20));
+    }
+    if (gmem_parts) gmem_size = want;
+    else if (!off && want > gmem_size && !gmem_import(want)) {
         LOG("[vk] guest heap import failed (%llu MB): shader global memory reads return zero\n", (unsigned long long)(want >> 20));
         off = 1;
     }
     if (gmem_buf) return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_size};
     static uint32_t zero[1024];
-    VkSpan s = vk_transient_copy(zero, sizeof zero, 256);
+    static VkSpan s;
+    static uint64_t s_seq;
+    if (s_seq != submit_seq + 1) { s = vk_transient_copy(zero, sizeof zero, 256); s_seq = submit_seq + 1; }
     return (VkDescriptorBufferInfo){s.buf, s.off, sizeof zero};
 }
 
@@ -5310,7 +5407,7 @@ static VmaAllocation gdev_alloc;
 
 static bool gdev_ready(void) {
     static bool failed;
-    if (failed || !maxwell_gdev_size || !gmem_buf) return false;
+    if (failed || !maxwell_gdev_size || (!gmem_buf && !gmem_parts)) return false;
     if (!gdev_buf) {
         VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = GDEV_SIZE,
                                  .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
@@ -5530,7 +5627,7 @@ static bool live_pages(void) {
     if (on < 0) on = getenv("LARECOMP_LIVE_PAGES") != NULL;
     return on;
 }
-static uint64_t gdev_map(uint64_t addr, uint64_t size, bool write) {
+static uint64_t gdev_map_(uint64_t addr, uint64_t size, bool write) {
     if (write && addr >= HEAP_BASE && size) {
         static uint64_t la, ls, lseq;
         if (la != addr || ls != size || lseq != submit_seq + 1) {
@@ -5634,7 +5731,7 @@ static uint64_t gdev_map(uint64_t addr, uint64_t size, bool write) {
             vkCmdCopyBuffer(up, sp.buf, gdev_buf, 1, &bc);
             gdev_stat_snap += r->size;
         } else
-            vkCmdCopyBuffer(up, gmem_buf, gdev_buf, 1, &bc);
+            gmem_copy(up, gdev_buf, false, 1, &bc);
         if (gdev_chk_on()) vkCmdCopyBuffer(up, gmem_buf, chk_buf[0], 1, &bc);  // (LARECOMP_GDEV_CHECK: host at the upload)
         wb_init();  // (first use: the copy-back pipeline + shadow; gdev_shadow_sync fills the shadow at the end of the upload buffer)
         r->seq = cur;
@@ -5645,6 +5742,10 @@ static uint64_t gdev_map(uint64_t addr, uint64_t size, bool write) {
         gdev_stat_in += r->size;
     }
     return HEAP_BASE + HEAP_MAX + r->off + (addr - r->addr);
+}
+static uint64_t gdev_map(uint64_t addr, uint64_t size, bool write) {
+    uint64_t a = gdev_map_(addr, size, write);
+    return gmem_parts && a == addr ? gpart_inplace(addr, size) : a;
 }
 
 // LARECOMP_GDEV_CHECK=1 (diagnostic): does host memory of a region change while the GPU runs the submission that has
@@ -5707,6 +5808,42 @@ static void gdev_carry(uint64_t from, uint64_t to) {
     if (gdev_lv_seq == from) gdev_lv_seq = to;
 }
 
+static VkDescriptorSet gpart_wb_set(uint64_t i) {   // the copy-back's set for a part (never rewritten while the part lives)
+    if (gpart[i].wb_ok) return gpart[i].wb;
+    VkBuffer b = gpart_buf(i);
+    if (!b) return VK_NULL_HANDLE;
+    if (!gpart[i].wb) {
+        VkDescriptorSetAllocateInfo a = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = wb_pool, .descriptorSetCount = 1,
+                                         .pSetLayouts = &wb_dsl};
+        if (vkAllocateDescriptorSets(g_vk.dev, &a, &gpart[i].wb) != VK_SUCCESS) return gpart[i].wb = VK_NULL_HANDLE;
+    }
+    VkDescriptorBufferInfo bi[3] = {{gdev_buf, 0, GDEV_SIZE}, {gdev_shadow, 0, GDEV_SIZE}, {b, 0, VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet w[3];
+    for (uint32_t k = 0; k < 3; k++)
+        w[k] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = gpart[i].wb, .dstBinding = k, .descriptorCount = 1,
+                                      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[k]};
+    vkUpdateDescriptorSets(g_vk.dev, 3, w, 0, NULL);
+    gpart[i].wb_ok = true;
+    return gpart[i].wb;
+}
+static void gpart_writeback(VkCommandBuffer cb, const VkBufferCopy *bc, uint32_t n) {   // as below, each region cut at the parts' limits
+    uint64_t bound = ~0ull;
+    if (wb_mode == 1) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_pipe);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint64_t d = 0; d < bc[i].size;) {
+            uint64_t h = bc[i].dstOffset + d, k = h >> GPART_SH, in = h & ((1ull << GPART_SH) - 1), room = (1ull << GPART_SH) - in;
+            uint64_t l = bc[i].size - d < room ? bc[i].size - d : room, src = bc[i].srcOffset + d;
+            VkDescriptorSet ds = wb_mode == 1 && !((h | src | l) & 3) ? gpart_wb_set(k) : VK_NULL_HANDLE;
+            if (ds) {
+                if (bound != k) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_layout, 0, 1, &ds, 0, NULL);
+                bound = k;
+                uint32_t pc[3] = {(uint32_t)(src / 4), (uint32_t)(in / 4), (uint32_t)(l / 4)};
+                vkCmdPushConstants(cb, wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+                vkCmdDispatch(cb, (pc[2] + 255) / 256, 1, 1);
+            } else gmem_copy(cb, gdev_buf, true, 1, &(VkBufferCopy){src, h, l});
+            d += l;
+        }
+}
 static void gdev_writeback(VkCommandBuffer cb) {
     uint64_t cur = submit_seq + 1;
     VkBufferCopy bc[256];
@@ -5726,7 +5863,9 @@ static void gdev_writeback(VkCommandBuffer cb) {
         chk_n = (int)n;
         chk_seq = cur;
     }
-    if (wb_mode == 1 && wb_set_ready()) {  // diff copy-back: one dispatch per region; unaligned regions copied whole
+    for (uint32_t i = 0; gmem_parts && i < n; i++) gpart_need(HEAP_BASE + bc[i].dstOffset, bc[i].size);   // (there since gdev_map)
+    if (gmem_parts) gpart_writeback(cb, bc, n);
+    else if (wb_mode == 1 && wb_set_ready()) {  // diff copy-back: one dispatch per region; unaligned regions copied whole
         VkBufferCopy whole[256];
         uint32_t nw = 0;
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, wb_pipe);
@@ -5961,7 +6100,7 @@ static bool heap_mirror(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSiz
     if (!hm_state) {
         uint64_t probe;
         hm_state = -1;
-        if (!getenv("LARECOMP_VK_NO_HEAP_MIRROR") && gmem_buf && heap_mirror_take(HEAP_BASE, 0, NULL, NULL, 0, &probe) >= 0) {
+        if (!getenv("LARECOMP_VK_NO_HEAP_MIRROR") && (gmem_buf || gmem_parts) && heap_mirror_take(HEAP_BASE, 0, NULL, NULL, 0, &probe) >= 0) {
             uint64_t nblk = (gmem_size + (1ull << MBLK_SH) - 1) >> MBLK_SH;
             hm_blk = calloc(nblk, sizeof *hm_blk);
             hm_blk_mem = calloc(nblk, sizeof *hm_blk_mem);
@@ -6069,7 +6208,7 @@ static bool heap_mirror(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSiz
             if (barrier_seq != cur) { vk_full_barrier(up); barrier_seq = cur; }  // after the earlier submissions' reads of the mirror
             if (ns) vkCmdCopyBuffer(up, sp.buf, mb, (uint32_t)ns, sc);
             if (ns && n3) vk_full_barrier(up);   // (written ranges over their page's snapshot)
-            if (nb) vkCmdCopyBuffer(up, gmem_buf, mb, (uint32_t)nb, bc);
+            if (nb) gmem_copy(up, mb, false, (uint32_t)nb, bc);
         }
         prof_hm_syncs++;
         prof_hm_bytes += bytes;
@@ -6129,7 +6268,7 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
     }
     if (addr < HEAP_BASE) return false;
     if (addr + size > HEAP_BASE + gmem_size && kernel_heap_size() != gmem_tried) { gmem_tried = kernel_heap_size(); gmem_info(); }
-    if (!gmem_buf || addr + size > HEAP_BASE + gmem_size) {
+    if ((!gmem_buf && !gmem_parts) || addr + size > HEAP_BASE + gmem_size) {
         static int nlog;
         if (prof && nlog++ < 12)
             LOG("[vk] direct bind refused: range %llx +%llx ends past the heap import (%llx +%llx)\n", (unsigned long long)addr,
@@ -6163,8 +6302,15 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
         prof_vx_inflight++;
     }
     gmem_need(addr, size);
-    *buf = gmem_buf;
     *off = addr - HEAP_BASE;
+    if (gmem_parts && *off >> GPART_SH == (*off + size - 1) >> GPART_SH) {
+        *buf = gpart_buf(*off >> GPART_SH);
+        *off &= (1ull << GPART_SH) - 1;
+    } else {
+        if (gmem_parts) gmem_whole("(vertices in place) crosses two parts", addr, size);
+        if (!gmem_buf) return false;
+        *buf = gmem_buf;
+    }
     rc_record(1, addr, size);
     return true;
 }
@@ -6216,6 +6362,14 @@ void vk_exec_reset(void) {
         gmem_view = NULL;   // (gmem_old: collected after the next import)
 #endif
     }
+    for (uint64_t i = 0; i < GPART_N; i++) {
+        if (!gpart[i].buf) continue;
+        vkDestroyBuffer(g_vk.dev, gpart[i].buf, NULL);
+        vkFreeMemory(g_vk.dev, gpart[i].mem, NULL);
+        gpart[i].buf = VK_NULL_HANDLE;
+        gpart[i].wb_ok = false;   // (its set is written again with the new buffer)
+    }
+    gpart_n = 0;
     gmem_size = gmem_tried = 0;
     if (alias_buf) {
         vkDestroyBuffer(g_vk.dev, alias_buf, NULL);
@@ -6409,6 +6563,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (prof) prof_set_fill += prof_now() - z0;
         return m->ds;
     }
+    int gmem_at = -1;
+    gpart_draw = -1;
     for (int i = 0; i < p->nbinds; i++) {
         VkBindingInfo *b = &p->binds[i];
         if (b->set != set) continue;
@@ -6432,12 +6588,15 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             bi[n] = b->binding == GDEV_BUFFER_INDEX ? gdev_info() : gmem_info();
+            if (b->binding == GMEM_BUFFER_INDEX) gmem_at = n;
             w[n].pBufferInfo = &bi[n];
         } else {
             continue;  // rscale / tint: written below, once the textures (and their scales) are known
         }
         n++;
     }
+    // (the storage buffers' addresses were settled with uniform buffer 0: the part one of them is in, or the whole heap since)
+    if (gmem_at >= 0) bi[gmem_at] = gmem_parts && gpart_draw >= 0 ? (VkDescriptorBufferInfo){gpart_buf((uint64_t)gpart_draw), 0, VK_WHOLE_SIZE} : gmem_info();
     for (int i = 0; i < p->nbinds; i++) {
         VkBindingInfo *b = &p->binds[i];
         if (b->set != set || !UBO_DYN(b->type) || (b->binding != 18 && b->binding != 19)) continue;

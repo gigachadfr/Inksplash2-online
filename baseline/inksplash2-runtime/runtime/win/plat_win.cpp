@@ -8,6 +8,7 @@
 #include <string.h>
 #include <algorithm>
 #include <string>
+#include <atomic>
 #include <vector>
 
 extern "C" int rt_posix_readable(unsigned long long a, unsigned long long n) {
@@ -30,8 +31,20 @@ extern "C" void rt_sys_line(char* out, size_t n) {
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
     GlobalMemoryStatusEx(&ms);
-    snprintf(out, n, "game RSS %llu MB | RAM available %llu MB", (unsigned long long)pmc.WorkingSetSize >> 20,
-             (unsigned long long)ms.ullAvailPhys >> 20);
+    // Pages the whole PC read back from disk since the last line (SystemPerformanceInformation, PageReadCount): high in a game that
+    // runs = the RAM is full. An integrated GPU then waits for its own memory too.
+    static std::atomic<uint32_t> last{0};
+    uint32_t sp[128] = {}, reads = 0;
+    using Query = LONG(NTAPI*)(ULONG, void*, ULONG, ULONG*);
+    static const Query query = (Query)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQuerySystemInformation");
+    ULONG got = 0;
+    if (query && query(2, sp, sizeof sp, &got) >= 0 && got >= 84) {
+        uint32_t was = last.exchange(sp[20]);
+        reads = was ? sp[20] - was : 0;
+    }
+    snprintf(out, n, "game RSS %llu MB | RAM available %llu of %llu MB | read back from disk by the whole PC since the last line: %llu MB",
+             (unsigned long long)pmc.WorkingSetSize >> 20, (unsigned long long)ms.ullAvailPhys >> 20, (unsigned long long)ms.ullTotalPhys >> 20,
+             (unsigned long long)reads * 4 >> 10);
 }
 
 extern "C" void rt_cpu_line(char* out, size_t n) {

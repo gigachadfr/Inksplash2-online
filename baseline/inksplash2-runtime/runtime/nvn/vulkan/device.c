@@ -38,6 +38,7 @@ static volatile int g_present_tid;
 #include "../../linux/plat_posix.h"
 #else
 void rt_sys_line(char *out, size_t n);   // (runtime/win/plat_win.cpp)
+int vk_heap_parts(uint64_t *heap, double *ms);   // (exec.c: parts of the game heap imported so far, -1 = whole import)
 void rt_threads_dump(int bt_tid);
 #endif
 static void *hang_watch(void *arg);
@@ -1806,6 +1807,15 @@ void backend_present(NvnTexture *t) {
             int nrec, mu[4];
             uint64_t al, hm = vk_mirror_bytes(&al, mu), rec = vk_recycle_bytes(&nrec);
             LOG("[vram] mirrors used: heap %d MB in %d blocks of 64 MB, alias %d MB in %d blocks\n", mu[0], mu[2], mu[1], mu[3]);
+            uint64_t ph;
+            double pms;
+            int pn = vk_heap_parts(&ph, &pms);
+            if (pn >= 0) LOG("[vram] game heap shown to the GPU: %d MB of %llu MB (in parts, %.0f ms to import them)\n", pn * 4, (unsigned long long)(ph >> 20), pms);
+#ifdef _WIN32
+            char sysb[640];
+            rt_sys_line(sysb, sizeof sysb);
+            LOG("[sys] %s\n", sysb);
+#endif
             uint64_t b1 = vma_shim_tag_bytes(1, &c1), b2 = vma_shim_tag_bytes(2, &c2), b3 = vma_shim_tag_bytes(3, &c3);
             LOG("[vram] ours: astc->rgba8 %llu MB (%u), other images %llu MB (%u) of which recycle pool %llu MB (%d), block shadows "
                 "%llu MB (%u), heap mirror %llu MB, alias mirror %llu MB\n", (unsigned long long)(b1 >> 20), c1, (unsigned long long)(b2 >> 20), c2,
