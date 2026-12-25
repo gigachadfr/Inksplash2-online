@@ -8,6 +8,7 @@
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -731,6 +732,10 @@ void vk_pipeline_cache_save(void) {
             if (ok) { pcache_saved = sz; if (merged) pcache_split_saved = own; vk_archive_warm_commit(warm_n); }
             static int nlog;
             if (nlog++ < 8) LOG("[vk] pipeline cache saved: %zu KB%s\n", sz >> 10, ok ? "" : " (FAILED)");
+        } else {
+            static bool said;   // (a game folder in Program Files, without administrator rights)
+            if (!said) LOG("[vk] pipeline cache NOT saved: cannot write %s (%s): shaders are compiled again at every start\n", tmp, strerror(errno));
+            said = true;
         }
     }
     free(data);

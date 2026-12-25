@@ -110,11 +110,20 @@ def follow(ninja, bdir, install, env=None):
     r = subprocess.run([ninja, '-C', bdir, '-t', 'compdb'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     text = r.stdout.decode('utf-8', 'replace')
     cmds = {c['output'].replace('\\', '/'): c['command'] for c in json.loads(text[text.index('['):])}
+    # a path is quoted only when it has spaces (mkninja_windows.py): the command as it was written in the old folder
+    at = re.escape(new).replace('/', r'[/\\]') + r'[/\\]'
+    if ' ' in new and ' ' not in old:
+        asold = lambda c: re.sub(f'"({at}[^"]*)"', r'\1', c)
+    elif ' ' in old and ' ' not in new:   # ($out.d, $out.map, $out.rsp: "OUT".d...)
+        asold = lambda c: re.sub(rf'({at}[^\s"]*?)(\.d|\.map|\.rsp)?(?=[\s"]|$)', r'"\1"\2', c)
+    else:
+        asold = lambda c: c
     keep, lost = {}, 0
     for e in ent:   # (the last line of an output counts)
         out = _swap(e[3], old, new)
         cmd = cmds.get(out)
-        if cmd is not None and '%016x' % rapidhash(_swap(cmd, new, old).encode()) == e[4].rjust(16, '0'):
+        was = cmd and _swap(asold(cmd), new, old)
+        if cmd is not None and '%016x' % rapidhash(was.encode()) == e[4].rjust(16, '0'):
             keep[out] = '\t'.join(e[:3] + [out, '%x' % rapidhash(cmd.encode())])
         else:
             keep.pop(out, None)

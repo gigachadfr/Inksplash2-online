@@ -30,15 +30,19 @@ vkh = os.path.abspath(opt('--vkh', os.path.join(wd, 'include')))
 march = opt('--march', 'x86-64-v3')
 gen_pool = int(opt('--gen-pool', '2'))
 RT = os.path.join(root, 'runtime')
+def P(p):   # forward slashes: fine for clang and ninja on Windows too
+    return p.replace('\\', '/')
+def q(p):   # a path in a command: quoted only when it has spaces (C:/Program Files (x86)/...), so that the command, and what
+    return f'"{p}"' if ' ' in p else p   # ninja already compiled with it, stays the same everywhere else
+def tool(p):   # (CC / CXX: a program, or a command with options)
+    return q(p) if os.path.isfile(p) else p
 tgt = '' if 'mingw32' in os.environ.get('CXX', '') else ' --target=x86_64-w64-mingw32'
-CC = os.environ.get('CC', 'clang') + tgt
-CXX = os.environ.get('CXX', 'clang++') + tgt
+CC = tool(os.environ.get('CC', 'clang')) + tgt
+CXX = tool(os.environ.get('CXX', 'clang++')) + tgt
 win_host = os.name == 'nt'
 
 def esc(p):
     return p.replace('$', '$$').replace(' ', '$ ').replace(':', '$:')
-def P(p):   # forward slashes: fine for clang and ninja on Windows too
-    return p.replace('\\', '/')
 
 rt_cpp = sorted(glob.glob(os.path.join(RT, '*.cpp'))) + [os.path.join(RT, 'win', 'plat_win.cpp')]
 nvn_c = [s for s in sorted(glob.glob(os.path.join(RT, 'nvn', '*.c'))) if os.path.basename(s) != 'backend_null.c']
@@ -48,10 +52,10 @@ mw_c = sorted(glob.glob(os.path.join(RT, 'nvn', 'maxwell', '*.c')))
 
 os.makedirs(out, exist_ok=True)
 sdk_dir = os.path.join(os.path.dirname(gen), 'sdk')
-common = f'-O2 -march={march} -mtune=generic -Wno-everything -D_WIN32_WINNT=0x0A00 -DNOMINMAX -I{P(wd)}/include'
-cxxflags = f'-std=c++20 {common} -fno-exceptions -I{P(RT)} -I{P(RT)}/win'
-cflags = f'-std=gnu17 {common} -I{P(RT)}/nvn -I{P(RT)}/win'
-cvkflags = f'$cflags -I{P(vkh)} -I{P(RT)}/linux/vmashim -include {P(RT)}/linux/compat_posix.h'
+common = f'-O2 -march={march} -mtune=generic -Wno-everything -D_WIN32_WINNT=0x0A00 -DNOMINMAX -I{q(P(wd) + "/include")}'
+cxxflags = f'-std=c++20 {common} -fno-exceptions -I{q(P(RT))} -I{q(P(RT) + "/win")}'
+cflags = f'-std=gnu17 {common} -I{q(P(RT) + "/nvn")} -I{q(P(RT) + "/win")}'
+cvkflags = f'$cflags -I{q(P(vkh))} -I{q(P(RT) + "/linux/vmashim")} -include {q(P(RT) + "/linux/compat_posix.h")}'
 
 def retry(cmd):   # clang crashed on some generated functions with SLP + AVX2: retry such a TU without SLP
     alt = cmd.replace(' -c ', ' -fno-slp-vectorize -c ', 1)
@@ -83,7 +87,7 @@ with open(os.path.join(out, 'build.ninja'), 'w') as f:
     f.write('build objs-gen: phony ' + ' '.join(esc(P(o)) for o in gen_objs) + '\n')
     f.write('build objs-rt: phony ' + ' '.join(esc(P(o)) for o in objs) + '\n')
     # everything static except SDL3.dll, shaderc_shared.dll (C API, libstdc++ inside) and the system's vulkan-1.dll
-    libs = (f'-L{P(wd)}/lib {P(wd)}/lib/libSDL3.dll.a {P(wd)}/lib/libshaderc_shared.dll.a -lvulkan-1 -lopus -lvpx -lssl -lcrypto '
+    libs = (f'-L{q(P(wd) + "/lib")} {q(P(wd) + "/lib/libSDL3.dll.a")} {q(P(wd) + "/lib/libshaderc_shared.dll.a")} -lvulkan-1 -lopus -lvpx -lssl -lcrypto '
             '-lws2_32 -liphlpapi -lcrypt32 -lbcrypt -lwinmm -lole32 -loleaut32 -luuid -lshell32 -luser32 -lgdi32 -ladvapi32 '
             '-ldbghelp -lpsapi -lntdll -lsetupapi -lversion -limm32 -lmfplat -lmfuuid -lmf -lmfreadwrite -lstrmiids -lwinpthread')
     f.write('rule link\n  command = $cxx -fuse-ld=lld -static -Wl,--error-limit=0 -Wl,--stack,16777216 -Wl,-Map=$out.map -o $out @$out.rsp ' + libs + '\n'
@@ -111,7 +115,7 @@ with open(os.path.join(out, 'build.ninja'), 'w') as f:
         os.makedirs(out, exist_ok=True)
         open(rc, 'w').write('1 ICON "' + P(ico) + '"\n')
         res = os.path.join(out, 'app-res.o')
-        f.write(f'rule rc\n  command = {esc(P(windres))} --target=pe-x86-64 -O coff -i $in -o $out\n  description = RC $out\n')
+        f.write(f'rule rc\n  command = {q(P(windres))} --target=pe-x86-64 -O coff -i $in -o $out\n  description = RC $out\n')
         f.write(f'build {esc(P(res))}: rc {esc(P(rc))} | {esc(P(ico))}\n')
         icon_objs.append(res)
     elif os.path.exists(ico or ''):

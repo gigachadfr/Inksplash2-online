@@ -35,6 +35,14 @@ _MSG = {
     'failed': ('Mise à jour impossible : {e}', 'Update failed: {e}', 'Update fehlgeschlagen: {e}',
                'Aggiornamento non riuscito: {e}', 'No se pudo actualizar: {e}', 'Bijwerken mislukt: {e}',
                'Не удалось обновить: {e}', 'アップデートに失敗しました：{e}'),
+    'protected': ("Windows protège le dossier {dir} : impossible d'y écrire. Ferme le launcher, fais un clic droit dessus, « Exécuter en tant qu'administrateur », puis recommence.",
+                  'Windows protects the folder {dir}: nothing can be written there. Close the launcher, right-click it, "Run as administrator", then try again.',
+                  'Windows schützt den Ordner {dir}: Schreiben ist dort nicht möglich. Schließe den Launcher, klicke ihn mit der rechten Maustaste an, „Als Administrator ausführen“, und versuche es erneut.',
+                  'Windows protegge la cartella {dir}: non è possibile scriverci. Chiudi il launcher, fai clic destro su di esso, "Esegui come amministratore", poi riprova.',
+                  'Windows protege la carpeta {dir}: no se puede escribir en ella. Cierra el launcher, haz clic derecho en él, «Ejecutar como administrador», y vuelve a intentarlo.',
+                  'Windows beschermt de map {dir}: schrijven is daar niet mogelijk. Sluit de launcher, klik er met de rechtermuisknop op, "Als administrator uitvoeren", en probeer het opnieuw.',
+                  'Windows защищает папку {dir}: запись в неё невозможна. Закрой лаунчер, нажми на него правой кнопкой мыши, «Запуск от имени администратора», и попробуй ещё раз.',
+                  'Windows がフォルダー {dir} を保護しているため、書き込めません。ランチャーを閉じ、右クリックして「管理者として実行」を選び、もう一度試してください。'),
 }
 _UI = (os.environ.get('INKSPLASH_UI_LANG') or 'fr').split('-')[0].lower()
 
@@ -56,6 +64,21 @@ def read(p):
         return open(p, encoding='utf-8').read().strip()
     except OSError:
         return ''
+
+
+def protected(d):
+    """Windows refuses to write in this folder (Program Files without administrator rights)."""
+    if os.name != 'nt':
+        return False
+    p = os.path.join(d, '.inksplash2-write')
+    try:
+        open(p, 'w').close()
+        os.remove(p)
+    except PermissionError:
+        return True
+    except OSError:
+        pass   # (another problem: reported where it matters)
+    return False
 
 
 def latest(repo, timeout):
@@ -130,6 +153,9 @@ def main(argv):
             return 0
         print(f'@@update {sha} {have or "-"}', flush=True)
         return 10
+    if protected(inst):   # (before the download)
+        print('@@error ' + T('protected', dir=inst), flush=True)
+        sys.exit(T('protected', dir=inst))
     try:
         sha = latest(repo, 30)
         if sha == have and '--force' not in argv:

@@ -20,7 +20,7 @@ Run by the Inksplash2 launcher (install wizard, "Repair", updates) or, on Window
   5. the game folder, the launcher, install.json
 Nothing built from the game may be shared: the game folder is for this player only.
 """
-import ctypes, glob, hashlib, json, os, shutil, stat, subprocess, sys, tarfile, time, urllib.request, zipfile
+import ctypes, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 # UTF-8 output whatever the system's code page: the launcher reads it as UTF-8, and Windows gives a pipe its ANSI code
 # page (cp1252 cannot write Japanese or Russian: the first message failed); -I makes Python ignore PYTHONUTF8
@@ -149,6 +149,35 @@ def system_language():
         if low.startswith(pre):
             return code
     return 'en-US'
+
+
+# ---------------------------------------------------------------- a folder Windows protects (Program Files)
+def check_folder():
+    """There, without administrator rights, updates fail and the game cannot keep its compiled shaders (it compiles them
+    again at every start). Run once as administrator, the installer gives the player's own account the right to write in
+    the install folder, and in it only: nothing needs those rights afterwards."""
+    if not WIN:
+        return
+    p = os.path.join(INSTALL, '.inksplash2-write')
+    try:
+        open(p, 'w').close()
+        os.remove(p)
+    except PermissionError:
+        die(T('protected', dir=INSTALL))
+    except OSError:
+        return   # (another problem: reported where it matters)
+    roots = {os.path.normcase(os.path.abspath(os.environ[k])) for k in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432') if os.environ.get(k)}
+    if not any(os.path.normcase(INSTALL).startswith(r + os.sep) for r in roots) or not ctypes.windll.shell32.IsUserAnAdmin():
+        return
+    tool = lambda n: os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', n)
+    try:
+        who = subprocess.run([tool('whoami.exe'), '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, errors='replace').stdout
+        sid = re.search(r'S-1-5-[0-9-]+', who).group(0)
+        # (OI)(CI): inherited by everything in the folder, what is there and what comes; M: modify
+        r = subprocess.run([tool('icacls.exe'), INSTALL, '/grant', f'*{sid}:(OI)(CI)M', '/Q'], capture_output=True, text=True, errors='replace')
+        say('  ' + (T('rights', dir=INSTALL) if r.returncode == 0 else f'icacls: {r.returncode} {(r.stdout + r.stderr).strip()[:300]}'))
+    except (OSError, AttributeError) as e:
+        say(f'  icacls: {e!r}')
 
 
 # ---------------------------------------------------------------- downloads
@@ -584,6 +613,7 @@ def parse_args(argv):
 def main(argv=None):
     global LOG
     parse_args(sys.argv[1:] if argv is None else argv)
+    check_folder()
     os.makedirs(CACHE, exist_ok=True); os.makedirs(WORK, exist_ok=True)
     LOG = open(os.path.join(CACHE, 'setup.log'), 'a', encoding='utf-8')
     say(T('title', os='Windows' if WIN else 'Linux', dir=INSTALL))
