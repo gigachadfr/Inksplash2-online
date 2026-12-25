@@ -4,7 +4,7 @@
 
 {{range .Data.Boards}}{{$unit := .Unit}}
 <section class="card">
-  <h2 class="sticker{{if eq .Key "rank.ink"}} orange{{else}} pink{{end}}">{{t .Key}}</h2>
+  <h2 class="sticker{{if eq .Key "rank.ink"}} orange{{else if eq .Key "rank.splats"}} pink{{end}}">{{t .Key}}</h2>
   <div class="rank-periods">{{range .Periods}}
     <div class="rank-period">
       <h3>{{t .Key}}</h3>

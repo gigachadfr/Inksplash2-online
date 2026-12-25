@@ -126,6 +126,22 @@ func decodeVSResult(raw []byte, method int) (*VSResult, error) {
 	return v, nil
 }
 
+// winners: the accounts of the winning team; none in a battle nobody played against
+func (v *VSResult) winners() map[uint64]bool {
+	won := map[uint64]bool{}
+	if len(v.Opponents) == 0 {
+		return won
+	}
+	team := v.Opponents
+	if v.Win {
+		team = append([]vsPlayer{v.Me}, v.Team...)
+	}
+	for _, p := range team {
+		won[p.Account] = true
+	}
+	return won
+}
+
 // ---- views (website)
 
 type gearView struct {

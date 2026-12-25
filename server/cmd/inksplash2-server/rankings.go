@@ -2,8 +2,8 @@ package main
 
 // Rankings.
 //
-// Website (/classements): from the Turf War battles the game uploads (DataStore 51 / 61, vsresult.go), players ranked
-// by opponents splatted and by turf inked, today / this week (Paris time, from Monday) / all time. Every player of a
+// Website (/classements): from the Turf War battles the game uploads (vsresult.go), Splatfest ones included, players ranked
+// by opponents splatted, turf inked and battles won, today / this week (Paris time, from Monday) / all time. Every player of a
 // battle uploads it with everybody's numbers: a battle counts once (sameBattleKept).
 //
 // Game: the Splatoon 2 methods of the Ranking protocol (112; NintendoClients wiki, "Ranking Protocol (Splatoon 2)"):
@@ -46,7 +46,11 @@ type rankedBattle struct {
 	Start   time.Time
 	Stage   int64
 	Players []vsPlayer
+	Won     map[uint64]bool // accounts of the winning team (nobody when there was no opponent)
 }
+
+// the uploads of the modes that are always Turf War: regular battles, Splatfest battles (resultMethods)
+var turfMethods = []int{51, 61, 54, 59, 64, 68}
 
 var turfCache struct {
 	sync.Mutex
@@ -63,7 +67,7 @@ func (w *Web) turfBattles() []rankedBattle {
 	}
 	var out []rankedBattle
 	if w.app != nil && w.app.resultsDir != "" {
-		for _, m := range []int{51, 61} {
+		for _, m := range turfMethods {
 			files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, "*", fmt.Sprintf("*-%d-*.bin", m)))
 			for _, f := range files {
 				raw, err := os.ReadFile(f)
@@ -76,7 +80,7 @@ func (w *Web) turfBattles() []rankedBattle {
 				}
 				players := append(append([]vsPlayer{v.Me}, v.Team...), v.Opponents...)
 				if !sameBattleKept(out, v.Start, v.Stage, players) {
-					out = append(out, rankedBattle{Start: v.Start, Stage: v.Stage, Players: players})
+					out = append(out, rankedBattle{Start: v.Start, Stage: v.Stage, Players: players, Won: v.winners()})
 				}
 			}
 		}
@@ -154,17 +158,17 @@ func periodStarts(now time.Time) []time.Time {
 	return []time.Time{day, week, {}}
 }
 
-// turfRankings: opponents splatted and turf inked, per period, at most n players each
+// turfRankings: opponents splatted, turf inked and battles won, per period, at most n players each
 func (w *Web) turfRankings(now time.Time, n int) []rankBoard {
 	battles := w.turfBattles()
 	starts := periodStarts(now)
-	boards := []rankBoard{{Key: "rank.splats", Unit: "rank.unit_splats"}, {Key: "rank.ink", Unit: "rank.unit_ink"}}
+	boards := []rankBoard{{Key: "rank.splats", Unit: "rank.unit_splats"}, {Key: "rank.ink", Unit: "rank.unit_ink"}, {Key: "rank.wins", Unit: "rank.unit_wins"}}
 	for pi, from := range starts {
 		type acc struct {
-			name         string
-			last         time.Time
-			kills, inked uint64
-			battles      int
+			name    string
+			last    time.Time
+			values  [3]uint64 // (as boards)
+			battles int
 		}
 		per := map[uint64]*acc{}
 		for _, b := range battles {
@@ -180,19 +184,21 @@ func (w *Web) turfRankings(now time.Time, n int) []rankBoard {
 				if b.Start.After(a.last) {
 					a.name, a.last = p.Name, b.Start
 				}
-				a.kills += uint64(p.Kills)
-				a.inked += uint64(p.Inked)
+				a.values[0] += uint64(p.Kills)
+				a.values[1] += uint64(p.Inked)
+				if b.Won[p.Account] {
+					a.values[2]++
+				}
 				a.battles++
 			}
 		}
 		for bi := range boards {
 			var es []rankEntry
 			for id, a := range per {
-				v := a.kills
-				if bi == 1 {
-					v = a.inked
+				if bi == 2 && a.values[bi] == 0 {
+					continue
 				}
-				e := rankEntry{Name: a.name, Value: v, Battles: a.battles}
+				e := rankEntry{Name: a.name, Value: a.values[bi], Battles: a.battles}
 				if w.app != nil {
 					if acct := w.app.store.ByNSA(fmt.Sprintf("%016x", id)); acct != nil {
 						e.PID = acct.PID
