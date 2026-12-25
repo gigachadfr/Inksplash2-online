@@ -1,7 +1,7 @@
 package main
 
 // Splatfest votes, for the Discord bot's temporary team roles. The game publishes the player's team in its friend
-// presence (app value FestTeam: cNone, or cAlpha / cBravo once the player voted, the festival's Teams[0] / Teams[1]),
+// presence (app value FestTeam: Team_Alpha / Team_Bravo once the player voted, the festival's Teams[0] / Teams[1]),
 // so a vote is seen the first time the player is online after voting, while the festival is announced, running or
 // counting; it also uploads the vote itself (festonline.go). Kept in <data>/festvotes.json ({festival id: {pid: team}}, a few bytes per vote).
 //
@@ -47,9 +47,9 @@ func (v *festVotes) saveLocked() {
 // festTeamIndex: the presence value -> 0 / 1 (-1: no team)
 func festTeamIndex(val string) int {
 	switch strings.TrimSpace(val) {
-	case "cAlpha":
+	case "Team_Alpha", "cAlpha":
 		return 0
-	case "cBravo":
+	case "Team_Bravo", "cBravo":
 		return 1
 	}
 	return -1
@@ -63,7 +63,7 @@ func (w *Web) recordFestVote(pid uint64, app map[string]string) {
 	val := app["FestTeam"]
 	team := festTeamIndex(val)
 	if team < 0 {
-		if val != "" && val != "cNone" {
+		if val != "" && val != "cNone" && val != "Team_None" {
 			w.votes.mu.Lock()
 			if !w.votes.seen[val] {
 				w.votes.seen[val] = true
