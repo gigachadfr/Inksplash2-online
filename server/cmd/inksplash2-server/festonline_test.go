@@ -137,8 +137,8 @@ func TestFestivalResult(t *testing.T) {
 	if n := r.U32(); n != 4 {
 		t.Fatalf("%d totals", n)
 	}
-	got := map[[2]uint64]bool{{r.U64(), r.U64()}: true, {r.U64(), r.U64()}: true}
-	if !got[[2]uint64{106, 1100}] || !got[[2]uint64{0, 7}] || r.Err() != nil || r.Remaining() != 0 {
+	got := [4]uint64{r.U64(), r.U64(), r.U64(), r.U64()} // challenge, then normal
+	if got != [4]uint64{0, 7, 106, 1100} || r.Err() != nil || r.Remaining() != 0 {
 		t.Fatalf("totals %v, %v, %d bytes left", got, r.Err(), r.Remaining())
 	}
 }

@@ -101,8 +101,8 @@ func isFestLang(c string) bool {
 var festKinds = []struct{ Key, Label, Help string }{
 	{"Announce", "Annonce", "Dans les infos du jeu dès l'annonce, jusqu'au début."},
 	{"Start", "Début", "Au lancement du festival."},
-	{"ResultB", "Victoire de l'équipe 1", "Résultats quand la 1re équipe gagne (le jeu l'appelle ResultB)."},
-	{"ResultA", "Victoire de l'équipe 2", "Résultats quand la 2e équipe gagne (le jeu l'appelle ResultA)."},
+	{"ResultB", "Victoire de l'équipe 1", "Résultats quand la 1re équipe gagne."},
+	{"ResultA", "Victoire de l'équipe 2", "Résultats quand la 2e équipe gagne."},
 }
 
 // the game's special festival kinds (main: SpecialType), as seen in game (fest.py)

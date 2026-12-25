@@ -21,7 +21,7 @@ package main
 // List<u32> teamParticipants (2); List<u32> teamScores (4); DateTime updated; u8; List<u64> totals (4)}: asked in town once
 // the festival's result time has passed. The game reads that many entries without checking the lists' sizes, and ignores
 // another festival's answer. It compares three things and the team that wins two of them wins the festival: the votes
-// (teamParticipants), totals[2] / [3] and totals[0] / [1] (first / second team); teamScores (wins, before 4.0) is not read.
+// (teamParticipants), the normal battles (totals[2] / [3]) and the challenge ones (totals[0] / [1]), first / second team; teamScores (wins, before 4.0) is not read.
 //
 // 20 carries no points in a normal battle: a battle's contribution is in the result each player sends to DataStore (68).
 //
@@ -89,8 +89,8 @@ const (
 	festPro    = 1
 )
 
-// the four totals of FestivalResult: two teams per mode, in this order of modes
-var festTotalsOrder = [2]int{festNormal, festPro}
+// the four totals of FestivalResult: two teams per mode, challenge first (seen in the results show, 2026-12-25)
+var festTotalsOrder = [2]int{festPro, festNormal}
 
 func (s festScore) mode() int {
 	if s.Mode == 2 {

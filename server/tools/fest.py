@@ -8,9 +8,9 @@ FEST.json: {"id": 4901, "special": "SEL" (optional, see build), "announce": "...
 or, one script per language (the web editor's format; a language without one, or without one news: English, else
 French): "script": {"fr": {"Announce": [["Left", "Happy", "..."], ...], ...}, "de": {...}}; team "name" / "short":
 {"fr": ..., "en": ..., "de": ...}. Languages: fr en de es it nl ru ja (the game's EU and US versions share them).
-news: Left = Pearl, Right = Marina; emotions seen in the game's own files: Happy, Talk. ResultA is shown when the
-SECOND team wins, ResultB when the first one does (the game's FrostyFest, Family / Friends: ResultA = "the power of
-friendship was too much for Team Fam", ResultB = Pearl's rap for Team Family, the first team).
+news: Left = Pearl, Right = Marina; emotions seen in the game's own files: Happy, Talk. In FEST.json, ResultA is the
+dialogue for the SECOND team's victory and ResultB for the first one's. The game's own names are the other way round (main
+0x115f738: winner 0 = ResultA; seen in the results show, 2026-12-25): they are exchanged when Festival.byaml is written.
 art: one picture per team (PNG; transparent, or on a plain light background that is cut out). The tool styles both the
 same way (flat colours, sticker outline) and makes the five textures from fixed templates: the vote panel (910x540), the
 two team icons (128x128), the two Splatfest tee prints (480x480, our own tee template). BASE_FESDATA_DIR: an existing
@@ -367,6 +367,7 @@ def make_tee(art, colour, tint=0.45, size=480):
 LANGS = ['EUde', 'EUen', 'EUes', 'EUfr', 'EUit', 'EUnl', 'EUru', 'JPja', 'USen', 'USes', 'USfr']
 CODE = {l: l[2:] for l in LANGS}   # (the game's language -> ours: de en es fr it nl ru ja; EU and US share one text)
 KINDS = ('Announce', 'Start', 'ResultA', 'ResultB')
+NEWS_TYPE = {'ResultA': 'ResultB', 'ResultB': 'ResultA'}   # FEST.json's name -> the game's (see the top)
 
 def pick(text, lang):   # {code: text} -> the text for a game language (else English, else French)
     return text.get(CODE[lang]) or text.get('en') or text.get('fr')
@@ -450,7 +451,7 @@ def build(spec_path, out_dir, base_dir):
         root['Teams'][i]['Color'] = [T(0xD2, c / 255) for c in rgb] + [T(0xD2, 1.0)]
     news = []
     for kind in KINDS:
-        entry = {'NewsType': kind}
+        entry = {'NewsType': NEWS_TYPE.get(kind, kind)}
         for l in LANGS: entry[l] = news_lines(script(spec, kind, l))
         news.append(entry)
     root['News'] = news
