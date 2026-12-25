@@ -416,6 +416,124 @@ string make_shortcuts(const string& target, bool desktop, bool menu, const strin
     return err;
 }
 
+void shortcuts_to(const string& target, bool& desktop, bool& menu) {
+    auto same = [&](const string& p) {
+        std::error_code ec;
+        return !p.empty() && fs::equivalent(u8path(p), u8path(target), ec) && !ec;
+    };
+#ifdef _WIN32
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    auto starts = [](const string& lnk) -> string {
+        IShellLinkW* sl = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&sl))) return "";
+        IPersistFile* pf = nullptr;
+        wchar_t b[MAX_PATH] = L"";
+        if (SUCCEEDED(sl->QueryInterface(IID_IPersistFile, (void**)&pf))) {
+            if (SUCCEEDED(pf->Load(W(lnk).c_str(), STGM_READ))) sl->GetPath(b, MAX_PATH, nullptr, SLGP_RAWPATH);
+            pf->Release();
+        }
+        sl->Release();
+        return U(b);
+    };
+    desktop = same(starts(desktop_dir() + "\\Inksplash2.lnk"));
+    menu = same(starts(known_folder(FOLDERID_Programs) + "\\Inksplash2.lnk"));
+    if (SUCCEEDED(hr)) CoUninitialize();
+#else
+    auto starts = [](const string& entry) -> string {   // Exec="..."
+        string f = read_file(entry, 1 << 16);
+        size_t a = f.find("\nExec=\"");
+        return a == string::npos ? "" : f.substr(a + 7, f.find('"', a + 7) - a - 7);
+    };
+    string xdg = getenv("XDG_DATA_HOME") && *getenv("XDG_DATA_HOME") ? getenv("XDG_DATA_HOME") : home_dir() + "/.local/share";
+    desktop = same(starts(desktop_dir() + "/inksplash2.desktop"));
+    menu = same(starts(xdg + "/applications/inksplash2-launcher.desktop"));
+#endif
+}
+
+// ---------------------------------------------------------------- an install that moves (move.cpp)
+static fs::path nearest(const string& p) {   // the path, or its closest parent that exists
+    std::error_code ec;
+    fs::path d = u8path(p);
+    while (!fs::exists(d, ec) && d.has_relative_path()) d = d.parent_path();
+    return d;
+}
+bool same_volume(const string& a, const string& b) {
+#ifdef _WIN32
+    auto vol = [](const string& p) {
+        wchar_t v[MAX_PATH + 1] = L"";
+        GetVolumePathNameW(nearest(p).c_str(), v, MAX_PATH + 1);
+        return std::wstring(v);
+    };
+    std::wstring x = vol(a), y = vol(b);
+    return !x.empty() && _wcsicmp(x.c_str(), y.c_str()) == 0;
+#else
+    struct stat x, y;
+    return stat(nearest(a).c_str(), &x) == 0 && stat(nearest(b).c_str(), &y) == 0 && x.st_dev == y.st_dev;
+#endif
+}
+bool is_dir_link(const string& path) {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesW(W(path).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+    (void)path;
+    return false;
+#endif
+}
+#ifdef _WIN32
+static DWORD CALLBACK copy_progress(LARGE_INTEGER, LARGE_INTEGER done, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID fn) {
+    auto* f = (const std::function<bool(int64_t)>*)fn;
+    return *f && !(*f)(done.QuadPart) ? PROGRESS_CANCEL : PROGRESS_CONTINUE;
+}
+#endif
+string copy_file(const string& from, const string& to, const std::function<bool(int64_t)>& on_bytes) {
+#ifdef _WIN32
+    if (CopyFileExW(W(from).c_str(), W(to).c_str(), copy_progress, (void*)&on_bytes, nullptr, 0)) return "";   // (keeps the date)
+    return std::error_code((int)GetLastError(), std::system_category()).message();
+#else
+    int in = open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) return strerror(errno);
+    struct stat st;
+    string err;
+    int out = fstat(in, &st) == 0 ? open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600) : -1;
+    if (out < 0) err = strerror(errno);
+    static thread_local vector<char> b(4 << 20);
+    int64_t done = 0;
+    while (err.empty()) {
+        ssize_t n = read(in, b.data(), b.size());
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) err = strerror(errno);
+        if (n <= 0) break;
+        for (ssize_t o = 0; o < n && err.empty();) {
+            ssize_t w = write(out, b.data() + o, (size_t)(n - o));
+            if (w < 0 && errno != EINTR) err = strerror(errno);
+            if (w > 0) o += w;
+        }
+        done += n;
+        if (err.empty() && on_bytes && !on_bytes(done)) err = strerror(ECANCELED);
+    }
+    close(in);
+    if (out < 0) return err;
+    if (err.empty()) {
+        fchmod(out, st.st_mode & 07777);   // (a FAT disk has no rights: not an error)
+        struct timespec t[2] = {st.st_atim, st.st_mtim};   // (the date tells ninja what is already compiled)
+        futimens(out, t);
+    }
+    if (close(out) != 0 && err.empty()) err = strerror(errno);
+    return err;
+#endif
+}
+void flush_disk(const string& path) {
+#if defined(__linux__)
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    syncfs(fd);
+    close(fd);
+#else
+    (void)path;
+#endif
+}
+
 // ---- .inkshaders files (2026-12-06): shown with the launcher's icon, opened by it (--open FILE: imported). For this user
 // only, no admin rights: HKCU\Software\Classes on Windows; on Linux a MIME type (~/.local/share/mime), its icon and a
 // hidden .desktop entry that handles it. Rewritten only when something differs (the install may have moved).

@@ -80,6 +80,14 @@ void open_path(const string& path);   // a folder or file in the file manager
 void open_url(const string& url);
 // shortcuts to target (the launcher): desktop and/or the start menu / applications menu; icon_png: the app icon (Linux)
 string make_shortcuts(const string& target, bool desktop, bool menu, const string& icon_png);
+// which of those shortcuts start target (the launcher of an install about to move)
+void shortcuts_to(const string& target, bool& desktop, bool& menu);
+// for an install that moves (move.cpp): are the two folders on one disk (b may not exist yet)
+bool same_volume(const string& a, const string& b);
+bool is_dir_link(const string& path);   // Windows: a folder that is a junction or a link
+// one file with its date and rights; on_bytes(copied so far) may be null, false stops. "" when done, else why not
+string copy_file(const string& from, const string& to, const std::function<bool(int64_t)>& on_bytes);
+void flush_disk(const string& path);   // what was written near path is really on its disk
 // .inkshaders files: the launcher's icon, opened by it (--open FILE); for this user only (platform.cpp)
 void register_file_type(const string& launcher, const string& icon_png, const string& type_name);
 string exe_name(const string& base);  // base + ".exe" on Windows
@@ -186,6 +194,12 @@ void send_report();
 string account_name();   // online/account.txt name= (never the token)
 bool signed_in();
 void settings_env(Env& env);   // launcher_ui.cpp: the launcher's settings as environment variables
+
+// move.cpp: the install to another folder
+string move_target(const string& picked, string& problem);   // the folder it would get; problem: "" when it can go there
+int move_run(Job& j, const string& to);
+bool move_finish();     // at the launcher's start: deletes the old folder of a move that just ended; true when there was one
+string move_note();     // what to show about it
 
 void wizard_init();
 void wizard_frame();

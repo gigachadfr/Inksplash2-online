@@ -125,7 +125,7 @@ for f in $IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets
   [ "$o" -nt "$f" ] || $CXX $FLAGS -c "$f" -o "$o" &
   objs+=("$o")
 done
-for f in main ui i18n platform wizard launcher_ui game; do
+for f in main ui i18n platform wizard launcher_ui game move; do
   o="$OBJ/$f.o"
   $CXX $FLAGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -DINKSPLASH_LAUNCHER_VERSION="\"$VER\"" -c "$SRC/$f.cpp" -o "$o" &
   objs+=("$o")

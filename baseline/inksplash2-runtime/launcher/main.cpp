@@ -1,5 +1,6 @@
 // Inksplash2 launcher: window and loop; install wizard or launcher depending on install.json next to the program.
 //   Inksplash2 [--wizard] [--dir INSTALL_DIR] [--lang CODE] [--shot out.png [--page N] [--lang-menu] [--frames N]] [--version]
+//   Inksplash2 [--dir INSTALL_DIR] --move DIR   (no window)
 //   Inksplash2 --install DIR [--base GAME --update UPDATE --dlc DLC... --keys prod.keys]   (no window)
 #include "common.h"
 #include "embed.h"
@@ -73,6 +74,13 @@ int main(int argc, char** argv) {
             if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
             printf("%s\n", import_shader_cache(argv[i + 1], ipath(I.game), false).c_str());
             return 0;
+        } else if (string(argv[i]) == "--move") {   // (the install to another folder; the old one goes when the new launcher starts)
+            if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
+            string problem, to = move_target(argv[i + 1], problem);
+            if (!problem.empty()) { fprintf(stderr, "%s\n", problem.c_str()); return 2; }
+            g_job_echo = true;
+            g_job.reset(T("job.move"));
+            return move_run(g_job, to);
         } else if (string(argv[i]) == "--register-file-type") {   // (the .inkshaders association alone, then quit)
             string icon = argv[i + 1];
             plat::register_file_type(plat::exe_path(), icon, T("tools.sh_filter"));
@@ -179,6 +187,8 @@ int main(int argc, char** argv) {
     SDL_Quit();
     if (!next.empty()) {
         lg("open launcher %s", next.c_str());
+        std::error_code ec;   // (not from this one's folder: Windows cannot delete a folder a program was started in)
+        fs::current_path(u8path(next).parent_path(), ec);
         plat::spawn_detached({next});
     }
     lg("exit");

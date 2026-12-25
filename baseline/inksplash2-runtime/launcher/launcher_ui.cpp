@@ -167,6 +167,23 @@ void start_rebuild(bool update) {
     });
 }
 
+// the install to another folder (move.cpp), then its launcher instead of this one
+string g_move_to, g_move_problem;
+std::atomic<bool> g_moving{false};
+void start_move(const string& to) {
+    g_moving = true;
+    bool ok = job_start(T("job.move"), [to](Job& j) -> int { return move_run(j, to); }, [to](Job& j) {
+        g_moving = false;
+        if (j.status != 0) return;
+        g_move_to = to;
+        g_relaunch = true;
+        SDL_Event q{};
+        q.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&q);
+    });
+    if (!ok) g_moving = false;
+}
+
 // ---------------------------------------------------------------- account
 bool g_login_job = false;   // (the current job is a sign-in: its link is offered)
 void start_login(bool relogin) {
@@ -763,6 +780,27 @@ void page_tools() {
     if (ImGui::Button(T("tools.logs"))) plat::open_path(state(""));
     ImGui::SameLine();
     if (ImGui::Button(T("tools.install_dir"))) plat::open_path(I.dir);
+    section("tools.move_t");
+    ImGui::PushFont(F_small);
+    ImGui::PushTextWrapPos(0);
+    text_col(COL_DIM, "%s", TF("tools.move_h", I.dir.c_str()).c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopFont();
+    ImGui::BeginDisabled(G.running || G.starting || g_job.running || g_upd == 1);   // (1: update.py runs from the install)
+    if (ImGui::Button(T("tools.move"))) pick_folder("move", path_str(u8path(I.dir).parent_path()));
+    ImGui::EndDisabled();
+    {
+        vector<string> got;
+        if (picked("move", got) && !got.empty()) {
+            string to = move_target(got[0], g_move_problem);
+            if (g_move_problem.empty()) confirm(TF("move.confirm", I.dir.c_str(), to.c_str()), [to] { start_move(to); });
+        }
+        string n = move_note();
+        ImGui::PushTextWrapPos(0);
+        if (!g_move_problem.empty()) text_col(COL_BAD, "%s", g_move_problem.c_str());
+        else if (!n.empty()) text_col(COL_OK, "%s", n.c_str());
+        ImGui::PopTextWrapPos();
+    }
     section("tools.saves");
     if (ImGui::Button(T("tools.backup"))) g_tool_msg = backup_saves();
     if (!g_tool_msg.empty()) text_col(COL_DIM, "%s", g_tool_msg.c_str());
@@ -861,7 +899,7 @@ bool launcher_event(const SDL_Event& e) {
 // after an update or a repair: the launcher to start once this one has closed (main.cpp), else ""
 string launcher_relaunch_target() {
     if (!g_relaunch) return "";
-    string p = I.dir + "/" + plat::exe_name("Inksplash2");
+    string p = (g_move_to.empty() ? I.dir : g_move_to) + "/" + plat::exe_name("Inksplash2");
     std::error_code ec;
     if (fs::exists(u8path(p), ec)) return p;
     p = plat::exe_path();   // (a launcher outside the install folder: itself)
@@ -879,6 +917,7 @@ void launcher_init() {   // (launcher.ini: loaded by main.cpp)
         string icon = I.dir + "/icon.png";
         if (read_file(icon, 1 << 22) != string((const char*)k_icon_png, k_icon_png_len)) write_file(icon, string((const char*)k_icon_png, k_icon_png_len));
         plat::register_file_type(plat::exe_path(), icon, T("tools.sh_filter"));
+        if (move_finish()) g_tab = T_TOOLS;   // (this install was just moved here: the old folder goes)
     }
     if (!g_open_file.empty()) {   // (a .inkshaders file opened with the launcher: imported, on the Tools page)
         g_tab = T_TOOLS;
@@ -889,6 +928,11 @@ void launcher_init() {   // (launcher.ini: loaded by main.cpp)
 
 static bool g_quit_after_game = false, g_hidden = false;
 void launcher_quit_request(bool& quit) {
+    if (g_moving) {
+        quit = false;
+        confirm(T("move.confirm_stop"), [] { if (g_moving) job_cancel(); });
+        return;
+    }
     if (G.running || G.starting) {   // (closing while the game runs: hidden, then closed when the game ends)
         SDL_HideWindow(g_win);
         g_hidden = true;

@@ -373,6 +373,22 @@ def lift(t, data):
     return img, gen
 
 
+def follow_move(t, bdir, env):
+    """The install folder was moved since the last build: what is compiled stays valid (moved.py)."""
+    if LEGACY:
+        return
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('moved', os.path.join(HERE, 'moved.py'))
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        r = m.follow(t['ninja'], bdir, INSTALL, env)
+    except Exception as e:   # (only a matter of time: without it ninja compiles everything again)
+        say(f'  moved.py: {e!r}')
+        return
+    if r:
+        say('  ' + T('moved', old=r[0], n=r[1]))
+
+
 def build(t, gen):
     step(4, T('step4'))
     avx2 = has_avx2()
@@ -406,6 +422,7 @@ def build(t, gen):
              '--gen', os.path.join(gen, 'main'), '--out', bdir, '--obj', obj, '--deps', os.path.join(kit, 'deps'),
              '--syslib', os.path.join(kit, 'syslib', 'lib'), '--sysinc', os.path.join(kit, 'syslib', 'include'),
              '--march', march, '--gen-pool', str(pool)], 'mkninja.log', env=env)
+    follow_move(t, bdir, env)
     say('  ' + T('building', log=os.path.join(CACHE, 'ninja.log')))
     with open(os.path.join(CACHE, 'ninja.log'), 'w', encoding='utf-8', errors='replace') as lf:
         p = subprocess.Popen([t['ninja'], '-C', bdir, '-j', str(max(pool, min(cores, 8)))], stdout=subprocess.PIPE,
