@@ -58,6 +58,8 @@ type Session struct {
 	Codeword          string
 	Participants      []uint64
 	Created           time.Time
+	Opened            bool   // its host opened it at least once (a new versus session starts closed: awaitOpening)
+	Camp              uint32 // Splatfest versus session: attribute 3 when it was created (campMatches)
 }
 
 type matchmaker struct {
@@ -156,6 +158,25 @@ func readCriteria(r *nex.Reader) criteria {
 	return c
 }
 
+// A Splatfest versus session has its team's camp in attribute 3. Normal battles (game mode 13, teams gathered in mode 3):
+// 2 / 3 = first / second team of the festival, players who queued alone; 4 / 5 = the same, a group of friends. Challenge
+// battles (game mode 12, teams in mode 2): 0 / 1. A team searches the other camp's value of its own kind. After 20 s without opponents (Festival.byaml FesSameTeamMatchWaitTime) the host writes the OTHER camp's value,
+// so that teams of its own camp find it: from then on the real opponents would not any more. With few players both must:
+// the camp at the creation keeps counting, and groups and single players meet when there is nobody of their kind.
+const (
+	festChallenge = 12
+	festVersus    = 13
+	campAttrib    = 3
+)
+
+func (s *Session) festVersus() bool { return s.GameMode == festVersus || s.GameMode == festChallenge }
+
+func (s *Session) campMatches(spec string) bool {
+	v, err := strconv.ParseUint(strings.TrimSpace(spec), 10, 32)
+	return err == nil && s.festVersus() && len(s.Attribs) > campAttrib &&
+		(uint32(v)&1 == s.Camp&1 || uint32(v)&1 == s.Attribs[campAttrib]&1)
+}
+
 // "" = any, "v" = exact, "a,b" = range
 func matchValue(spec string, v uint32) bool {
 	spec = strings.TrimSpace(spec)
@@ -178,6 +199,9 @@ func (c criteria) matches(s *Session, count uint16) bool {
 		return false
 	}
 	for i, a := range c.Attribs {
+		if i == campAttrib && s.festVersus() && matchValue(a, s.Camp) {
+			continue
+		}
 		if i >= len(s.Attribs) || !matchValue(a, s.Attribs[i]) {
 			if i < len(s.Attribs) || strings.TrimSpace(a) != "" {
 				return false
@@ -200,7 +224,8 @@ func (c criteria) matches(s *Session, count uint16) bool {
 	return true
 }
 
-// matchesLoose: c.matches with the attribute criteria replaced by "the same first 5 attributes as the seeker's session".
+// matchesLoose: c.matches with the attribute criteria replaced by "the same first 5 attributes as the seeker's session";
+// an attribute the search asks for is kept as asked (Splatfest: the other camp, not the seeker's own).
 func (c criteria) matchesLoose(s, src *Session, count uint16) bool {
 	if s.GameMode != src.GameMode || s.SystemType != src.SystemType {
 		return false
@@ -213,7 +238,11 @@ func (c criteria) matchesLoose(s, src *Session, count uint16) bool {
 		if i < len(src.Attribs) {
 			b = src.Attribs[i]
 		}
-		if a != b {
+		if i < len(c.Attribs) && strings.TrimSpace(c.Attribs[i]) != "" {
+			if !matchValue(c.Attribs[i], a) && !(i == campAttrib && s.campMatches(c.Attribs[i])) {
+				return false
+			}
+		} else if a != b {
 			return false
 		}
 	}
@@ -284,10 +313,43 @@ func (a *App) createLocked(src *Session, owner uint64) *Session {
 	s.SessionKey = nex.RandomBytes(32)
 	s.Participants = nil
 	s.Created = time.Now()
+	if len(s.Attribs) > campAttrib {
+		s.Camp = s.Attribs[campAttrib]
+	}
 	s.Started = nex.DateTime(s.Created) // (the console servers stamp the creation time)
 	a.mm.sessions[s.ID] = &s
 	log.Printf("[match] pid %d created session %d", owner, s.ID)
 	return &s
+}
+
+// A host creates its Splatfest versus session closed and opens it when its own connection is ready, 1-2 s later. Another
+// team that searches in between would not see it, make its own session, and both would wait alone until the end (seen with
+// two teams closed in the same second, 2026-12-25). awaitOpening: the search waits for such a new session to open.
+const openingWait = 4 * time.Second
+
+func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16) {
+	fits := func(s *Session, opened bool) bool {
+		cp := *s
+		cp.Open = cp.Open || opened
+		return slices.ContainsFunc(crit, func(cr criteria) bool { return cr.matches(&cp, count) || cr.matchesLoose(&cp, src, count) })
+	}
+	for until := time.Now().Add(openingWait); time.Now().Before(until); {
+		var soon *Session
+		for _, s := range a.mm.sessions {
+			if fits(s, false) {
+				return // an open one is there
+			}
+			if !s.Open && !s.Opened && time.Since(s.Created) < openingWait && fits(s, true) {
+				soon = s
+			}
+		}
+		if soon == nil {
+			return
+		}
+		a.mm.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		a.mm.mu.Lock()
+	}
 }
 
 // removeLocked takes pid out of session s, with the owner rules, and returns notifications to send.
@@ -334,15 +396,32 @@ func (a *App) leaveAllLocked(pid uint64, reason uint32) {
 	}
 }
 
-func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg string, count uint16) *Session {
+// autoMatchmake: mates are the players the caller brings along (AutoMatchmakeParam: additional participants), team the
+// gathering they are all in. Splatoon 2 uses them for a Splatfest: a team is gathered first (game mode 3, up to 4 players
+// of one camp), then its host looks for the other camp's team for everyone (game mode 13, up to 8 players, criterion on
+// attribute 3 = the other camp).
+func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg string, count uint16, mates []uint64, team uint32) *Session {
 	a.mm.mu.Lock()
 	defer a.mm.mu.Unlock()
-	// a player is in one matchmake session at a time
+	mates = slices.DeleteFunc(slices.Clone(mates), func(p uint64) bool { return p == c.PID })
+	a.awaitOpeningLocked(src, crit, max(count, uint16(1+len(mates))))
+	if t := a.mm.sessions[team]; t != nil { // only players of that team, as the console servers check
+		mates = slices.DeleteFunc(mates, func(p uint64) bool { return !slices.Contains(t.Participants, p) })
+	} else {
+		mates = nil
+	}
+	// a player is in one matchmake session at a time, except a team looking for its opponents: its own session stays, even
+	// with one player. The game goes back to it when the battle ends: its host updates that session and, if it is gone,
+	// drops the connection before sending its festival score (seen 2026-12-25).
 	for _, s := range a.mm.sessions {
-		if slices.Contains(s.Participants, c.PID) {
+		if s.ID != team {
 			a.removeLocked(s, c.PID, notifEnded, "")
+			for _, p := range mates {
+				a.removeLocked(s, p, notifEnded, "")
+			}
 		}
 	}
+	count = max(count, uint16(1+len(mates)))
 	for i, cr := range crit {
 		log.Printf("[match] pid %d search %d/%d: mode %q players %q..%q type %q attribs %q vacant %v locked-out %v codeword %q",
 			c.PID, i+1, len(crit), cr.GameMode, cr.MinP, cr.MaxP, cr.SystemType, cr.Attribs, cr.VacantOnly, cr.ExcludeLocked, cr.Codeword)
@@ -380,6 +459,9 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 		best = a.createLocked(src, c.PID)
 	}
 	a.joinLocked(best, c.PID, msg, count)
+	for _, p := range mates {
+		a.joinLocked(best, p, msg, count)
+	}
 	return best
 }
 
@@ -397,9 +479,9 @@ func (a *App) registerMatchmaking() {
 	a.handle(protoMatchmakeExtension, 40, "MatchmakeExtension.AutoMatchmakeWithParam_Postpone", func(c *prudp.Conn, r *nex.Reader, w *nex.Writer) uint32 {
 		_, p := r.Struct()
 		src := readSession(p)
-		p.ListPID() // additional participants
-		p.U32()     // gid for participation check
-		p.U32()     // option
+		mates := p.ListPID() // additional participants
+		team := p.U32()      // gid for participation check
+		p.U32()              // option
 		msg := p.String()
 		count := p.U16()
 		n := int(p.U32())
@@ -411,7 +493,10 @@ func (a *App) registerMatchmaking() {
 			log.Printf("[match] bad AutoMatchmakeParam: %v", p.Err())
 			return nex.CoreInvalidArgument
 		}
-		s := a.autoMatchmake(c, src, crit, msg, count)
+		if team != 0 || len(mates) != 0 {
+			log.Printf("[match] pid %d looks for opponents: team session %d, mates %v, %d slots", c.PID, team, mates, count)
+		}
+		s := a.autoMatchmake(c, src, crit, msg, count, mates, team)
 		a.mm.mu.Lock()
 		writeSession(w, s)
 		a.mm.mu.Unlock()
@@ -429,7 +514,7 @@ func (a *App) registerMatchmaking() {
 		}
 		src := readSession(body)
 		msg := r.String()
-		s := a.autoMatchmake(c, src, crit, msg, 1)
+		s := a.autoMatchmake(c, src, crit, msg, 1, nil, 0)
 		a.mm.mu.Lock()
 		w.AnyData("MatchmakeSession", func(b *nex.Writer) { writeSession(b, s) })
 		a.mm.mu.Unlock()
@@ -526,6 +611,7 @@ func (a *App) registerMatchmaking() {
 			defer a.mm.mu.Unlock()
 			if s := a.mm.sessions[gid]; s != nil {
 				s.Open = open
+				s.Opened = s.Opened || open
 				log.Printf("[match] session %d participation open=%v", gid, open)
 				return ok
 			}
@@ -563,8 +649,11 @@ func (a *App) registerMatchmaking() {
 		a.mm.mu.Lock()
 		defer a.mm.mu.Unlock()
 		if s := a.mm.sessions[gid]; s != nil {
-			if int(idx) < len(s.Attribs) {
-				s.Attribs[idx] = v
+			// numbered from 1: the game changes its attribute 3 (the camp, 0x373f7c) and sends 4. Taken as 0-based until
+			// 2026-12-25: the version was overwritten instead, and nobody found the session any more.
+			if i := int(idx) - 1; i >= 0 && i < len(s.Attribs) {
+				log.Printf("[match] session %d: attribute %d: %d -> %d", gid, i, s.Attribs[i], v)
+				s.Attribs[i] = v
 			}
 			return ok
 		}
@@ -663,22 +752,26 @@ func (a *App) registerMatchmaking() {
 		var out nex.Writer
 		n := 0
 		for _, pid := range pids {
-			for _, s := range a.mm.sessions {
-				if slices.Contains(s.Participants, pid) {
-					out.Struct(0, func(x *nex.Writer) {
-						x.PID(pid)
-						x.U32(s.ID)
-						x.U32(s.GameMode)
-						at := uint32(0)
-						if len(s.Attribs) > 0 {
-							at = s.Attribs[0]
-						}
-						x.U32(at)
-					})
-					n++
-					break
+			var s *Session // the latest one: during a Splatfest battle a player is in the battle's and in its team's
+			for _, t := range a.mm.sessions {
+				if slices.Contains(t.Participants, pid) && (s == nil || t.ID > s.ID) {
+					s = t
 				}
 			}
+			if s == nil {
+				continue
+			}
+			out.Struct(0, func(x *nex.Writer) {
+				x.PID(pid)
+				x.U32(s.ID)
+				x.U32(s.GameMode)
+				at := uint32(0)
+				if len(s.Attribs) > 0 {
+					at = s.Attribs[0]
+				}
+				x.U32(at)
+			})
+			n++
 		}
 		w.U32(uint32(n))
 		w.Bytes(out.B)

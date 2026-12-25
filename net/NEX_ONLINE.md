@@ -161,6 +161,26 @@ Ranking (0x70) methods 16–26 are also Splatoon 2-specific (League, Festival,
 X Power). Nextendo's `ranking.go`/`ranking2.go` provide the framework; the
 Splatoon 2 method bodies need to be added or stubbed.
 
+### A Splatfest battle, call by call (own server, 2026-12-25)
+
+1. Opening the lobby: Ranking 25 `GetEventMatchResult(u32 festival)`. An error closes the connection (2306-0103), an
+   empty list is fine.
+2. A team of one camp: `AutoMatchmakeWithParam`, game mode 3, 1-4 players, attribute 3 = 2 + camp (4 + camp: a group of
+   friends). 91 s, then `CloseParticipation`.
+3. The team's host looks for the other camp's team, for everyone: game mode 13, 1-8 players, the team mates as additional
+   participants and the team's gathering as the one to check. The session is created with attribute 3 = own camp, the
+   search asks for the other camp's value. After 20 s alone (`FesSameTeamMatchWaitTime`) the host changes it with
+   `ModifyCurrentGameAttribute` (attributes numbered from **1**), which also lets its own camp in.
+4. **The team's gathering stays open during the battle**, even with one player. Afterwards its host updates it
+   (`UpdateMatchmakeSessionPart`, flags 0x41c1) and reopens it. If it is gone, the host drops the connection before
+   sending its result.
+5. The end: Ranking 20 `UploadFestivalScore` (no points in it) and DataStore 68 `UploadFesMatchResultV4`, whose last
+   structure has the mode, the contribution (turf inked, + 1000 for a win) and the player's total.
+6. Once the result time has passed, in the Square: Ranking 18 `GetFestivalResult`.
+
+The game wants two full teams of 4 (steps 2 and 3); `hle_online.cpp` ("Splatfest with teams of fewer than 4") starts with
+the players who are there. Methods and layouts: `server/cmd/inksplash2-server/festonline.go`.
+
 ## DNS / TLS / deployment
 
 A real console (or emulator) must resolve the retail hostnames to your server:

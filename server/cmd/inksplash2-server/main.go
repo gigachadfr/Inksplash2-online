@@ -82,6 +82,8 @@ func main() {
 	app.registerReplays(replays)
 	app.registerRanking(openLeagueStore(filepath.Join(*data, "league.json")))
 	app.registerOrders(openOrderStore(filepath.Join(*data, "orders.json")))
+	votes := openFestVotes(*data)
+	app.registerFestival(votes, &festScores{dir: filepath.Join(*data, "festscores")})
 	app.registerNATTraversal()
 
 	if *behindProxy {
@@ -116,7 +118,7 @@ func main() {
 	}
 	web.sched = newScheduler(web.bcatDir, *data)
 	web.fests = newFestStore(*data, web.bcatDir)
-	web.votes = openFestVotes(*data)
+	web.votes = votes
 	web.sched.fesDir = func() string { return web.bcatSub("fesdata") }
 	siteNames = web.sched.NamesFor
 	stageImages.dir = filepath.Join(*data, "stage-images")

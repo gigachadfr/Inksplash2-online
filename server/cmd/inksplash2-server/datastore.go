@@ -36,6 +36,9 @@ func (a *App) registerDataStore() {
 				}
 				pruneResults(dir, 300)
 			}
+			if m.id == 68 && a.fest != nil {
+				a.fest.battle(c.PID, raw)
+			}
 			log.Printf("[datastore] pid %d %s (%d bytes, kept)", c.PID, m.name, len(raw))
 			return nex.ResultSuccess
 		})

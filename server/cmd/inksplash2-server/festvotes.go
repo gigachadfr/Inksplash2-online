@@ -3,7 +3,7 @@ package main
 // Splatfest votes, for the Discord bot's temporary team roles. The game publishes the player's team in its friend
 // presence (app value FestTeam: cNone, or cAlpha / cBravo once the player voted, the festival's Teams[0] / Teams[1]),
 // so a vote is seen the first time the player is online after voting, while the festival is announced, running or
-// counting. Kept in <data>/festvotes.json ({festival id: {pid: team}}, a few bytes per vote).
+// counting; it also uploads the vote itself (festonline.go). Kept in <data>/festvotes.json ({festival id: {pid: team}}, a few bytes per vote).
 //
 //	GET /internal/festvotes   (internal.go) {"festival": id, "votes": [{"discord": "<user id>", "team": 0|1}]}
 //	                          the current festival's votes of the players signed in with Discord
@@ -77,18 +77,35 @@ func (w *Web) recordFestVote(pid uint64, app map[string]string) {
 	if f == nil || (f.State != "announced" && f.State != "running" && f.State != "counting") {
 		return
 	}
-	id, key := strconv.FormatInt(f.ID, 10), strconv.FormatUint(pid, 10)
-	w.votes.mu.Lock()
-	defer w.votes.mu.Unlock()
-	if w.votes.m[id] == nil {
-		w.votes.m[id] = map[string]int{}
+	w.votes.set(int64(f.ID), pid, team)
+}
+
+// set: a player's team for a festival (0 or 1), from the presence or the game's vote (festonline.go)
+func (v *festVotes) set(festival int64, pid uint64, team int) {
+	id, key := strconv.FormatInt(festival, 10), strconv.FormatUint(pid, 10)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.m[id] == nil {
+		v.m[id] = map[string]int{}
 	}
-	if old, ok := w.votes.m[id][key]; ok && old == team {
+	if old, ok := v.m[id][key]; ok && old == team {
 		return
 	}
-	w.votes.m[id][key] = team
+	v.m[id][key] = team
 	log.Printf("[fest] pid %d: team %d of festival %s", pid, team, id)
-	w.votes.saveLocked()
+	v.saveLocked()
+}
+
+// count: the votes for each team of a festival
+func (v *festVotes) count(festival int64) (n [2]uint32) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, team := range v.m[strconv.FormatInt(festival, 10)] {
+		if team == 0 || team == 1 {
+			n[team]++
+		}
+	}
+	return
 }
 
 type festVote struct {

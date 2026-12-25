@@ -33,6 +33,7 @@ type App struct {
 	resultsDir string       // (datastore.go: match results kept raw)
 	league     *leagueStore // (rankings.go: League points, Ranking protocol)
 	orders     *orderStore  // (orders.go: SplatNet gear orders, picked up from Murch)
+	fest       *festScores  // (festonline.go: contributions to the Splatfests, from the battle results)
 }
 
 func timeNow() time.Time { return time.Now() }
