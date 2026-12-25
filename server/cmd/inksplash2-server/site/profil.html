@@ -22,6 +22,22 @@
   {{end}}
 </section>
 
+{{with .Controls}}
+<section class="card" id="compte">
+  <h2 class="sticker pink">{{t "account.title"}}</h2>
+  <h3>{{t "cross.title"}}</h3>
+  <p>{{t "cross.help"}}</p>
+  <form method="post" action="/compte" class="choices">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <label><input type="radio" name="cross" value=""{{if eq .Choice ""}} checked{{end}}><span><b>{{t "cross.auto"}}</b><small>{{t "cross.auto_h"}}</small></span></label>
+    <label><input type="radio" name="cross" value="on"{{if eq .Choice "on"}} checked{{end}}><span><b>{{t "cross.on"}}</b><small>{{t "cross.on_h"}}</small></span></label>
+    <label><input type="radio" name="cross" value="off"{{if eq .Choice "off"}} checked{{end}}><span><b>{{t "cross.off"}}</b><small>{{t "cross.off_h"}}</small></span></label>
+    <button class="btn">{{t "cross.save"}}</button>
+  </form>
+  <p class="muted small">{{t "cross.last"}} <b>{{if .KBM}}{{t "cross.kbm"}}{{else}}{{t "cross.pad"}}{{end}}</b>. {{t "cross.now"}} <b>{{if .On}}{{t "cross.is_on"}}{{else}}{{t "cross.is_off"}}{{end}}</b>.<br>{{t "cross.note"}}</p>
+</section>
+{{end}}
+
 {{if .Gear}}
 <section class="card">
   <h2 class="sticker purple">{{t "profile.gear"}}</h2>

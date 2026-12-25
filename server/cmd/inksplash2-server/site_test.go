@@ -36,7 +36,7 @@ func TestSiteTemplates(t *testing.T) {
 		"festival":   fest,
 		"statut":     statusData{MemTotal: 8, MemUsed: 4, MemPct: 50, CheckedNow: now},
 		"amis":       friendsView{Me: me, Friends: []PlayerView{friend}, Incoming: []PlayerView{friend}, Outgoing: []PlayerView{friend}},
-		"profil": profileData{P: me, IsMe: true, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
+		"profil": profileData{P: me, IsMe: true, Controls: &controlsView{Choice: "on", KBM: true, On: true}, Posts: []postView{{ID: 3, Owner: 1, Author: "Moi", Created: now}},
 			Coop: []coopView{{PlayedAt: now, Stage: "S", Weapons: []string{"A", "B"}, Special: "J", GradeChange: -10, Team: []string{"X"},
 				Kills: []coopKill{{"Dorax", 2}}}}, CoopMore: []coopView{{PlayedAt: now, Stage: "S"}},
 			VS: battles, VSGroups: groupBattles(battles), Gear: []gearView{{Slot: "x", Name: "y", Subs: []string{"a", ""}}, {Slot: "z", Name: "Aloha Shirt", Wiki: "https://splatoonwiki.org/wiki/Aloha_Shirt", Image: "https://cdn.wikimg.net/a.png", Kind: 1, ID: 1, Skill: 3, Price: 1200}},

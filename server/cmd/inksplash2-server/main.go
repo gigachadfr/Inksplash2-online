@@ -116,6 +116,7 @@ func main() {
 	if web.graph, err = openFriendGraph(*data); err != nil {
 		log.Fatal(err)
 	}
+	app.friends = web.graph.AreFriends
 	web.sched = newScheduler(web.bcatDir, *data)
 	web.fests = newFestStore(*data, web.bcatDir)
 	web.votes = votes

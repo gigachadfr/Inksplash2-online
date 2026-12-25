@@ -36,6 +36,9 @@ type Account struct {
 	FriendCode string    `json:"friend_code,omitempty"`
 	LastSeen   time.Time `json:"last_seen,omitzero"`
 	Region     uint8     `json:"region,omitempty"`
+	// controls and matchmaking (crossinput.go)
+	KBM   bool   `json:"kbm,omitempty"`   // the game was last started in keyboard / mouse mode
+	Cross string `json:"cross,omitempty"` // cross-device: "" automatic, "on", "off"
 }
 
 type UniqueID struct {

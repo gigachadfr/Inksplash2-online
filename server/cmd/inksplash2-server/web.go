@@ -121,6 +121,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)
 	mux.HandleFunc("POST /api/presence", w.presenceUpdate)
+	mux.HandleFunc("POST /api/input", w.inputReport)              // (crossinput.go: keyboard / mouse or pad)
 	mux.HandleFunc("POST /api/schedule/report", w.scheduleReport) // (ranked.go: Ranked / League as the game drew them)
 	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)

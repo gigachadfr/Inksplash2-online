@@ -60,6 +60,7 @@ type Session struct {
 	Created           time.Time
 	Opened            bool   // its host opened it at least once (a new versus session starts closed: awaitOpening)
 	Camp              uint32 // Splatfest versus session: attribute 3 when it was created (campMatches)
+	Auto              bool   // made by a search, not by a player who opens a room (crossinput.go)
 }
 
 type matchmaker struct {
@@ -340,8 +341,11 @@ func (s *Session) openingWait() time.Duration {
 	return openingWait
 }
 
-func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16) {
+func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16, pids []uint64) {
 	fits := func(s *Session, opened bool) bool {
+		if !a.controlsAllow(s, pids...) {
+			return false
+		}
 		cp := *s
 		cp.Open = cp.Open || opened
 		return slices.ContainsFunc(crit, func(cr criteria) bool { return cr.matches(&cp, count) || cr.matchesLoose(&cp, src, count) })
@@ -419,7 +423,7 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 	mates = slices.DeleteFunc(slices.Clone(mates), func(p uint64) bool { return p == c.PID })
 	inTeam := func() bool { t := a.mm.sessions[team]; return t != nil && slices.Contains(t.Participants, c.PID) }
 	had := inTeam()
-	a.awaitOpeningLocked(src, crit, max(count, uint16(1+len(mates))))
+	a.awaitOpeningLocked(src, crit, max(count, uint16(1+len(mates))), append([]uint64{c.PID}, mates...))
 	if c.Closed() || had && !inTeam() {
 		log.Printf("[match] pid %d left during its search", c.PID)
 		return nil
@@ -445,11 +449,23 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 		log.Printf("[match] pid %d search %d/%d: mode %q players %q..%q type %q attribs %q vacant %v locked-out %v codeword %q",
 			c.PID, i+1, len(crit), cr.GameMode, cr.MinP, cr.MaxP, cr.SystemType, cr.Attribs, cr.VacantOnly, cr.ExcludeLocked, cr.Codeword)
 	}
+	pids := append([]uint64{c.PID}, mates...)
+	told := map[uint32]bool{}
 	pick := func(ok func(cr criteria, s *Session) bool) *Session {
 		var best *Session
 		for _, s := range a.mm.sessions {
 			for _, cr := range crit {
-				if ok(cr, s) && (best == nil || len(s.Participants) > len(best.Participants)) {
+				if !ok(cr, s) {
+					continue
+				}
+				if !a.controlsAllow(s, pids...) {
+					if !told[s.ID] {
+						log.Printf("[match] pid %d: session %d left out, other controls (keyboard / mouse against pad) and no cross-device on both sides", c.PID, s.ID)
+					}
+					told[s.ID] = true
+					break
+				}
+				if best == nil || len(s.Participants) > len(best.Participants) {
 					best = s
 				}
 			}
@@ -476,6 +492,7 @@ func (a *App) autoMatchmake(c *prudp.Conn, src *Session, crit []criteria, msg st
 			src = &cp
 		}
 		best = a.createLocked(src, c.PID)
+		best.Auto = true
 	}
 	a.joinLocked(best, c.PID, msg, count)
 	for _, p := range mates {
@@ -587,6 +604,10 @@ func (a *App) registerMatchmaking() {
 		}
 		if len(s.Participants)+int(max(count, 1)) > int(s.MaxP) && !slices.Contains(s.Participants, c.PID) {
 			return nil, 0x8006000C // (session full)
+		}
+		if !a.mayJoin(s, c.PID) {
+			log.Printf("[match] pid %d may not join session %d: other controls and no cross-device on both sides", c.PID, gid)
+			return nil, 0x8006000C
 		}
 		a.joinLocked(s, c.PID, msg, count)
 		return s, ok

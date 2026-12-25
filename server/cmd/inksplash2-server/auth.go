@@ -32,10 +32,11 @@ type App struct {
 	online     presence
 	mm         matchmaker
 	cids       atomic.Uint32
-	resultsDir string       // (datastore.go: match results kept raw)
-	league     *leagueStore // (rankings.go: League points, Ranking protocol)
-	orders     *orderStore  // (orders.go: SplatNet gear orders, picked up from Murch)
-	fest       *festScores  // (festonline.go: contributions to the Splatfests, from the battle results)
+	resultsDir string                 // (datastore.go: match results kept raw)
+	league     *leagueStore           // (rankings.go: League points, Ranking protocol)
+	orders     *orderStore            // (orders.go: SplatNet gear orders, picked up from Murch)
+	friends    func(a, b uint64) bool // (crossinput.go: joining a friend's session)
+	fest       *festScores            // (festonline.go: contributions to the Splatfests, from the battle results)
 }
 
 func timeNow() time.Time { return time.Now() }

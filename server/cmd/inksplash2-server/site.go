@@ -331,10 +331,16 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /statut", w.pageStatus)
 	mux.HandleFunc("GET /amis", w.pageFriends)
 	mux.HandleFunc("POST /amis", w.postFriends)
+	mux.HandleFunc("POST /compte", w.postAccount)  // (crossinput.go: cross-device matchmaking)
 	mux.HandleFunc("POST /commander", w.postOrder) // (orders.go: SplatNet gear orders)
 	mux.HandleFunc("GET /profil", func(rw http.ResponseWriter, r *http.Request) {
 		if a := w.signedIn(rw, r); a != nil {
 			http.Redirect(rw, r, fmt.Sprintf("/profil/%d", a.PID), http.StatusSeeOther)
+		}
+	})
+	mux.HandleFunc("GET /compte", func(rw http.ResponseWriter, r *http.Request) { // (the launcher's button)
+		if a := w.signedIn(rw, r); a != nil {
+			http.Redirect(rw, r, fmt.Sprintf("/profil/%d#compte", a.PID), http.StatusSeeOther)
 		}
 	})
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
@@ -561,11 +567,12 @@ type profileData struct {
 	Pending  bool
 	Posts    []postView
 	Coop     []coopView
-	CoopMore []coopView // (the older ones, behind "see more")
-	VS       []vsView   // (vsresult.go: battles, newest first)
-	VSGroups []vsGroup  // (the same by battle kind)
-	Gear     []gearView // (the gear of the newest battle)
-	Order    *orderView // (orders.go: the viewer's current SplatNet order)
+	CoopMore []coopView    // (the older ones, behind "see more")
+	VS       []vsView      // (vsresult.go: battles, newest first)
+	VSGroups []vsGroup     // (the same by battle kind)
+	Gear     []gearView    // (the gear of the newest battle)
+	Order    *orderView    // (orders.go: the viewer's current SplatNet order)
+	Controls *controlsView // (own profile: crossinput.go)
 }
 
 // vsGroup: the battles of one kind (Turf War, Ranked...): the newest ones shown, the others behind "see more"
@@ -617,6 +624,10 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 				d.Pending = true
 			}
 		}
+	}
+	if isMe {
+		c := w.store.controls(me.PID)
+		d.Controls = &controlsView{Choice: me.Cross, KBM: c.kbm, On: c.cross}
 	}
 	d.Order = w.orderViewOf(me.PID, langOf(r))
 	d.Coop = w.coopResults(a.PID, 30, langOf(r))
