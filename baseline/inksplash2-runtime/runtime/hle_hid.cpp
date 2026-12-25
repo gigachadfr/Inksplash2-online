@@ -106,10 +106,7 @@ static u64 scripted_buttons() {
 // Pad: XInput (Xbox controllers; a DualSense / Pro Controller shows up through Steam Input or DS4Windows). Face buttons
 // map by POSITION like Eden's SDL default (pad B = right = Switch A, pad A = bottom = Switch B, Y = top = X, X = left
 // = Y), so on-screen prompts match where the button sits; INKSPLASH_PAD_LABELS=1 maps by label instead (pad A -> Switch A).
-// Keyboard (only while the game window is in front): WASD move (Ctrl = walk), arrows / IJKL camera, Space X (jump),
-// Shift B (sprint / back), E or Enter A (action / confirm), F Y (attack), Q L (abilities), R R (throw / use),
-// Z ZL (target / shield), C ZR (bow), V LS (crouch), G RS (look), Esc PLUS (menu), M MINUS (map), 1-4 D-pad L U R D,
-// Backspace B.
+// Keyboard and mouse: hle_kbm.inc.
 enum : u64 { BtnA = 1u << 0, BtnB = 1u << 1, BtnX = 1u << 2, BtnY = 1u << 3, BtnLS = 1u << 4, BtnRS = 1u << 5,
              BtnL = 1u << 6, BtnR = 1u << 7, BtnZL = 1u << 8, BtnZR = 1u << 9, BtnPlus = 1u << 10, BtnMinus = 1u << 11,
              BtnLeft = 1u << 12, BtnUp = 1u << 13, BtnRight = 1u << 14, BtnDown = 1u << 15 };
@@ -477,11 +474,22 @@ static void motion_fuse(HidPad* pad, Fusion* f, const float acc[3], const float 
 static bool ds_haptics_on() { static const bool on = getenv("INKSPLASH_DS_HAPTICS") && atoi(getenv("INKSPLASH_DS_HAPTICS")) != 0; return on; }
 static bool gyro_on() { static const bool on = !getenv("INKSPLASH_GYRO") || strcmp(getenv("INKSPLASH_GYRO"), "0") != 0; return on; }
 // (shared by both platforms: Linux adds the SDL gamepad check in stick_gyro below, Windows calls it directly)
+static bool kbm_on();                              // (hle_kbm.inc)
+static void kbm_turn(double yaw, double pitch);
 static void stick_gyro_pitch(s32 ry) {
     static const bool on = gyro_on() && (!getenv("INKSPLASH_STICK_GYRO") || strcmp(getenv("INKSPLASH_STICK_GYRO"), "0") != 0);
     if (!on) return;
     static const float speed = (getenv("INKSPLASH_STICK_GYRO_SPEED") ? (float)atof(getenv("INKSPLASH_STICK_GYRO_SPEED")) : 0.35f) *
                                (getenv("INKSPLASH_STICK_GYRO_INVERT") && atoi(getenv("INKSPLASH_STICK_GYRO_INVERT")) ? -1.0f : 1.0f);
+    if (kbm_on()) {   // (a pad beside the mouse: its stick tilts the same virtual pad)
+        static auto t0 = std::chrono::steady_clock::now();
+        auto t = std::chrono::steady_clock::now();
+        double d = std::chrono::duration<double>(t - t0).count();
+        t0 = t;
+        float v = ry / 32767.0f;
+        if (ry && d < 0.1) kbm_turn(0, v * fabsf(v) * speed * d);
+        return;
+    }
 #ifdef _WIN32
     for (auto& hp : g_hidpad)   // a Pro Controller / Joy-Con / DualSense read directly over HID has its own gyro: leave it alone
         if (hp.live && hp.real_imu) { g_stick_gyro_live = false; return; }
@@ -868,7 +876,7 @@ static void pad_read(HostInput* in) {
 static void stick_gyro(s32 ry) {
     {
         std::lock_guard<std::mutex> l(g_gp_mu);
-        if (g_gp && g_gp_has_gyro) { g_stick_gyro_live = false; return; }   // (no pad at all: keyboard + mouse aim, same problem)
+        if (g_gp && g_gp_has_gyro && !kbm_on()) { g_stick_gyro_live = false; return; }
     }
     stick_gyro_pitch(ry);
 }
@@ -1089,139 +1097,31 @@ static void skip_restart() {
     done = false;
 }
 #endif
-// Keyboard / mouse play (2026-12-03, user: "remove keyboard / mouse inputs, the mouse is only touch input to draw"):
-// off by default; INKSPLASH_KBM=1 brings back the keyboard mapping and the mouse aim / fire below.
-static bool kbm_on() {
-    static const bool on = [] { const char* e = getenv("INKSPLASH_KBM"); bool v = e && *e && *e != '0';
-                                printf("[hid] keyboard / mouse play %s (INKSPLASH_KBM); the mouse is the touch screen\n", v ? "on" : "off"); return v; }();
-    return on;
-}
-#ifdef _WIN32
+#include "hle_kbm.inc"
+// The runtime's own keys (only while the game window has focus): F9 = capture the next frame (pass dumps + [draw] log, as
+// LARECOMP_DEBUG_FRAME does), F2 = skip-opening toggle (host_input), F10 = Graphics menu (hle_osd.cpp). Then keyboard / mouse play.
 static void keyboard_read(HostInput* in) {
+#ifdef _WIN32
     DWORD pid = 0;
     HWND fg = GetForegroundWindow();
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;   // game window not in front
     auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    if (!kbm_on()) {   // keyboard / mouse play off (default): only the runtime's F keys; the mouse is the touch screen
-        static bool f9w = false;
-        bool f9 = down(VK_F9);
-        if (f9 && !f9w) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
-        f9w = f9;
-        g_f2_down = down(VK_F2);
-        g_f10_down = down(VK_F10);
-        return;
-    }
-    static const struct { int vk; u64 b; } keys[] = {
-        {VK_SPACE, BtnX}, {VK_SHIFT, BtnB}, {VK_BACK, BtnB}, {'E', BtnA}, {VK_RETURN, BtnA}, {'F', BtnY}, {'Q', BtnL},
-        {'R', BtnR}, {'Z', BtnZL}, {'C', BtnZR}, {'V', BtnLS}, {'G', BtnRS}, {VK_ESCAPE, BtnPlus}, {'M', BtnMinus},
-        {'1', BtnLeft}, {'2', BtnUp}, {'3', BtnRight}, {'4', BtnDown}};
-    for (auto& k : keys) if (down(k.vk)) in->buttons |= k.b;
-    // F9: capture the next frame (pass dumps + [draw] log, as LARECOMP_DEBUG_FRAME does), for bugs seen while playing
-    static bool f9_was = false;
-    bool f9 = down(VK_F9);
-    if (f9 && !f9_was) {
-        g_debug_frame_request = 1;
-        printf("[hid] F9: frame capture requested\n");
-    }
-    f9_was = f9;
-    g_f2_down = down(VK_F2);   // skip-opening toggle (host_input)
-    g_f10_down = down(VK_F10);   // Graphics menu (hle_osd.cpp)
-    auto axis = [&](int neg, int pos, int neg2, int pos2) { return (down(pos) || down(pos2) ? 1 : 0) - (down(neg) || down(neg2) ? 1 : 0); };
-    int mx = axis('A', 'D', 0, 0), my = axis('S', 'W', 0, 0);
-    int cx = axis(VK_LEFT, VK_RIGHT, 'J', 'L'), cy = axis(VK_DOWN, VK_UP, 'K', 'I');
-    float walk = down(VK_CONTROL) ? 0.45f : 1.0f;
-    if (mx || my) {   // keys win over the pad stick while held
-        float k = 32767.0f * walk / sqrtf((float)(mx * mx + my * my));
-        in->lx = (s32)lrintf(mx * k); in->ly = (s32)lrintf(my * k);
-    }
-    if (cx || cy) {
-        float k = 32767.0f / sqrtf((float)(cx * cx + cy * cy));
-        in->rx = (s32)lrintf(cx * k); in->ry = (s32)lrintf(cy * k);
-    }
-}
+    const bool f9 = down(VK_F9), f2 = down(VK_F2), f10 = down(VK_F10);
 #else
-// Keyboard (only while the game window has focus): SDL scancodes = physical key positions (QWERTY), same keys as above.
-static void keyboard_read(HostInput* in) {
     if (!SDL_GetKeyboardFocus()) return;                        // game window not in front (or no window: headless)
     int nk = 0;
     const bool* ks = SDL_GetKeyboardState(&nk);
     if (!ks) return;
-    auto down = [&](SDL_Scancode sc) { return sc != SDL_SCANCODE_UNKNOWN && (int)sc < nk && ks[sc]; };
-    if (!kbm_on()) {   // keyboard / mouse play off (default): only the runtime's F keys; the mouse is the touch screen
-        static bool f9w = false;
-        bool f9 = down(SDL_SCANCODE_F9);
-        if (f9 && !f9w) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
-        f9w = f9;
-        g_f2_down = down(SDL_SCANCODE_F2);
-        g_f10_down = down(SDL_SCANCODE_F10);
-        return;
-    }
-    const SDL_Scancode U = SDL_SCANCODE_UNKNOWN;
-    static const struct { SDL_Scancode a, b; u64 btn; } keys[] = {
-        {SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, BtnX}, {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, BtnB}, {SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_UNKNOWN, BtnB},
-        {SDL_SCANCODE_E, SDL_SCANCODE_UNKNOWN, BtnA}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_UNKNOWN, BtnA}, {SDL_SCANCODE_F, SDL_SCANCODE_UNKNOWN, BtnY},
-        {SDL_SCANCODE_Q, SDL_SCANCODE_UNKNOWN, BtnL}, {SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN, BtnR}, {SDL_SCANCODE_Z, SDL_SCANCODE_UNKNOWN, BtnZL},
-        {SDL_SCANCODE_C, SDL_SCANCODE_UNKNOWN, BtnZR}, {SDL_SCANCODE_V, SDL_SCANCODE_UNKNOWN, BtnLS}, {SDL_SCANCODE_G, SDL_SCANCODE_UNKNOWN, BtnRS},
-        {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN, BtnPlus}, {SDL_SCANCODE_M, SDL_SCANCODE_UNKNOWN, BtnMinus}, {SDL_SCANCODE_1, SDL_SCANCODE_UNKNOWN, BtnLeft},
-        {SDL_SCANCODE_2, SDL_SCANCODE_UNKNOWN, BtnUp}, {SDL_SCANCODE_3, SDL_SCANCODE_UNKNOWN, BtnRight}, {SDL_SCANCODE_4, SDL_SCANCODE_UNKNOWN, BtnDown}};
-    // PC-style mapping (INKSPLASH_PC_INPUT, default on for this port): WASD move, mouse aim, Space jump (B),
-    // Shift ink-dive/squid (ZL), F bomb (R), LMB fire (ZR). The old TotK mapping stays under INKSPLASH_PC_INPUT=0.
-    static const bool pc = !getenv("INKSPLASH_PC_INPUT") || strcmp(getenv("INKSPLASH_PC_INPUT"), "0") != 0;
-    if (pc) {
-        static const struct { SDL_Scancode a, b; u64 btn; } pckeys[] = {
-            {SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN, BtnB},                                  // jump
-            {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, BtnZL},                                 // ink dive / squid
-            {SDL_SCANCODE_F, SDL_SCANCODE_UNKNOWN, BtnR},                                      // bomb
-            {SDL_SCANCODE_E, SDL_SCANCODE_UNKNOWN, BtnA}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_UNKNOWN, BtnA},
-            {SDL_SCANCODE_Q, SDL_SCANCODE_UNKNOWN, BtnL}, {SDL_SCANCODE_V, SDL_SCANCODE_UNKNOWN, BtnLS},
-            {SDL_SCANCODE_G, SDL_SCANCODE_UNKNOWN, BtnRS},
-            {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN, BtnPlus}, {SDL_SCANCODE_M, SDL_SCANCODE_UNKNOWN, BtnMinus},
-            {SDL_SCANCODE_UP, SDL_SCANCODE_UNKNOWN, BtnUp}, {SDL_SCANCODE_DOWN, SDL_SCANCODE_UNKNOWN, BtnDown},
-            {SDL_SCANCODE_LEFT, SDL_SCANCODE_UNKNOWN, BtnLeft}, {SDL_SCANCODE_RIGHT, SDL_SCANCODE_UNKNOWN, BtnRight}};
-        for (auto& k : pckeys) if (down(k.a) || down(k.b)) in->buttons |= k.btn;
-        if (SDL_GetMouseFocus() && (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK)) in->buttons |= BtnZR;   // fire
-    } else {
-        for (auto& k : keys) if (down(k.a) || down(k.b)) in->buttons |= k.btn;
-    }
-    static bool f9_was = false;
-    bool f9 = down(SDL_SCANCODE_F9);
-    if (f9 && !f9_was) {
-        g_debug_frame_request = 1;
-        printf("[hid] F9: frame capture requested\n");
-    }
-    f9_was = f9;
-    g_f2_down = down(SDL_SCANCODE_F2);   // skip-opening toggle (host_input)
-    g_f10_down = down(SDL_SCANCODE_F10);   // Graphics menu (hle_osd.cpp)
-    auto axis = [&](SDL_Scancode neg, SDL_Scancode pos, SDL_Scancode neg2, SDL_Scancode pos2) { return (down(pos) || down(pos2) ? 1 : 0) - (down(neg) || down(neg2) ? 1 : 0); };
-    int mx = axis(SDL_SCANCODE_A, SDL_SCANCODE_D, U, U), my = axis(SDL_SCANCODE_S, SDL_SCANCODE_W, U, U);
-    int cx = axis(SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_J, SDL_SCANCODE_L), cy = axis(SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, SDL_SCANCODE_K, SDL_SCANCODE_I);
-    float walk = down(SDL_SCANCODE_LCTRL) || down(SDL_SCANCODE_RCTRL) ? 0.45f : 1.0f;
-    if (mx || my) {   // keys win over the pad stick while held
-        float k = 32767.0f * walk / sqrtf((float)(mx * mx + my * my));
-        in->lx = (s32)lrintf(mx * k); in->ly = (s32)lrintf(my * k);
-    }
-    if (pc) {
-        // "gyro to mouse": the mouse drives the camera like motion aim — a leaky integrator turns mouse speed
-        // into a right-stick deflection (so it keeps turning while the mouse moves and stops when it doesn't).
-        SDL_Window* w = SDL_GetKeyboardFocus();
-        static bool rel = false; static float ax = 0, ay = 0;
-        if (w && !rel) { SDL_SetWindowRelativeMouseMode(w, true); rel = true; printf("[hid] PC input: relative mouse aim\n"); }
-        float dx = 0, dy = 0; SDL_GetRelativeMouseState(&dx, &dy);
-        static const float sens = getenv("INKSPLASH_MOUSE_SENS") ? (float)atof(getenv("INKSPLASH_MOUSE_SENS")) : 2.0f;
-        ax = ax * 0.9f + dx * sens; ay = ay * 0.9f + dy * sens;
-        // Deadband + snap to 0: an idle mouse must not keep overriding a gamepad's right stick (the leaky
-        // integrator never reaches exactly 0, so without this a connected Xbox pad's camera would freeze).
-        if (fabsf(ax) < 150.0f && fabsf(ay) < 150.0f) { ax = ay = 0; }
-        else {
-            auto cl = [](float v) { return v < -32767.0f ? -32767.0f : v > 32767.0f ? 32767.0f : v; };
-            in->rx = (s32)cl(ax); in->ry = (s32)cl(ay);
-        }
-    } else if (cx || cy) {
-        float k = 32767.0f / sqrtf((float)(cx * cx + cy * cy));
-        in->rx = (s32)lrintf(cx * k); in->ry = (s32)lrintf(cy * k);
-    }
-}
+    auto down = [&](SDL_Scancode sc) { return (int)sc < nk && ks[sc]; };
+    const bool f9 = down(SDL_SCANCODE_F9), f2 = down(SDL_SCANCODE_F2), f10 = down(SDL_SCANCODE_F10);
 #endif
+    static bool f9_was = false;
+    if (f9 && !f9_was) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
+    f9_was = f9;
+    g_f2_down = f2;
+    g_f10_down = f10;
+    if (kbm_on()) kbm_read(in);
+}
 
 // ---------------------------------------------------------------- host-driven virtual controller
 // A host-side sequencer (tools/input_sequencer.py) writes a 24-byte state file ~60/s and the runtime merges it here,
@@ -1924,11 +1824,58 @@ static HidPad* imu_pad(u32 handle) {
     }
     return any;
 }
+// Keyboard / mouse play: the sensor of the virtual pad the mouse turns, like the real one a sample every 5 ms in a history of 16
+// that every reader sees whole (the game reads it from several places and keeps the samples newer than its last). Samples are
+// made when it is read: the rotation asked for since the last one is shared between the new ones, so none of it is lost.
+// Accelerometer, angular velocity (in the pad's own axes) and direction agree with each other.
+static s32 kbm_six_axis(SixAxisState* s, s32 n) {
+    struct Sample { double yaw = 0, pitch = 0, dy = 0, dp = 0; };   // revolutions; dy, dp: since the sample before
+    static std::mutex mu;
+    static Sample ring[16];
+    static s64 seq = 16;
+    static double yaw0 = 0, pitch0 = 0;
+    static auto at = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> l(mu);
+    const auto now = std::chrono::steady_clock::now();
+    const double el = std::chrono::duration<double, std::milli>(now - at).count();
+    if (el >= 5.0) {
+        const s64 k = (s64)(el / 5.0), fresh = k < 16 ? k : 16;
+        at = k <= 16 ? at + std::chrono::milliseconds(5 * k) : now;
+        double yaw, pitch;
+        {
+            std::lock_guard<std::mutex> a(g_aim_mu);
+            kbm_motion_option(el / 1000 < 0.1 ? el / 1000 : 0.1);
+            yaw = g_aim_yaw; pitch = g_aim_pitch;
+        }
+        const double dy = (yaw - yaw0) / fresh, dp = (pitch - pitch0) / fresh;
+        for (s64 i = 1; i <= fresh; i++) ring[++seq & 15] = {yaw0 + dy * i, pitch0 + dp * i, dy, dp};
+        yaw0 = yaw; pitch0 = pitch;
+    }
+    const int fill = n < 16 ? n : 16;
+    for (int i = 0; i < fill; i++) {   // newest first
+        SixAxisState& o = s[i];
+        memset(&o, 0, sizeof o);
+        const Sample& r = ring[(seq - i) & 15];
+        // (1e-5: sead::NinSixAxisSensorAddon drops a batch with an exactly level pad, see below)
+        const double Y = (r.yaw - floor(r.yaw)) * 6.283185307179586, P = (r.pitch + 1e-5) * 6.283185307179586;
+        const float cy = (float)cos(Y), sy = (float)sin(Y), cp = (float)cos(P), sp = (float)sin(P);
+        const float wy = (float)(r.dy / 0.005), wp = (float)(r.dp / 0.005);   // revolutions per second
+        o.sampling_number = seq - i; o.delta_time = 5000000;
+        o.gyro[0] = wp; o.gyro[1] = wy * sp; o.gyro[2] = wy * cp;
+        o.angle[0] = (float)r.pitch; o.angle[2] = (float)r.yaw;
+        o.acc[1] = -sp; o.acc[2] = -cp;
+        const float m[9] = {cy, -sy * cp, sy * sp, sy, cy * cp, -cy * sp, 0, sp, cp};   // Rz(yaw) Rx(pitch)
+        for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) o.dir[c * 3 + k] = m[k * 3 + c];
+        o.attributes = 1;
+    }
+    return fill;
+}
 HLE_AS(hid_GetSixAxisSensorStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE") {
     SixAxisState* s = (SixAxisState*)c->x[0]; s32 n = (s32)c->x[1];
+    if (n > 0 && kbm_on()) { c->x[0] = (u64)kbm_six_axis(s, n); return; }
     HidPad* p = imu_pad(*(u32*)c->x[2]);
     if (n > 0 && g_stick_gyro_live) {
-        p = &g_hidpad[0];   // stick_gyro writes pad 0's motion (also with no pad connected: mouse aim)
+        p = &g_hidpad[0];   // stick_gyro writes pad 0's motion (also with no pad connected)
         // Stick-to-gyro: hand out the samples real hardware would have produced since this handle's last read (one per
         // 5 ms, newest first, consecutive sampling numbers), so a game that sums every new sample's rotation sees the
         // full motion instead of one 1 ms slice per poll.
@@ -2039,6 +1986,7 @@ HLE_AS(hid_ShowControllerSupport, "_ZN2nn3hid21ShowControllerSupportEPNS0_27Cont
 // picture in the window (fractions), so letterboxing and window size do not matter.
 extern "C" float g_present_rect[4];
 static bool mouse_touch(float* tx, float* ty) {
+    if (inksplash_mouse_capture()) return false;   // (keyboard / mouse play: it aims, F8 frees it)
     float fx, fy;   // mouse position as fractions of the window's client area
 #ifdef _WIN32
     DWORD pid = 0;

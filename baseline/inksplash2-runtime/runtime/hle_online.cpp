@@ -26,6 +26,7 @@ HLE_AS(pctl_CheckFreeCommunicationPermission, "_ZN2nn4pctl32CheckFreeCommunicati
 // u32 0, then "key\0value\0...\0" in 0xC0 bytes}.
 int inks_api(const char* method, const char* path, const std::string& token, const std::string& body, std::string* resp);
 std::string inks_account_token();
+bool inks_kbm_on();   // (hle_kbm.inc)
 namespace {
 struct FriendRec { u64 nsa = 0, pid = 0; int status = 0; std::string name; std::vector<std::pair<std::string, std::string>> app; };
 std::mutex g_fr_m;
@@ -152,9 +153,22 @@ static void rot_report(const std::string& tok) {
     else { tries++; printf("[sched] schedule report: HTTP %d\n", st); }
 }
 
+// Tells the server whether this run is in keyboard / mouse mode: matchmaking follows each account's cross-device setting
+// (server: crossinput.go). Again every 5 s until it is taken; an older server does not know it (404).
+static void input_report(const std::string& tok) {
+    static bool done;
+    static int last = -1;
+    if (done) return;
+    int st = inks_api("POST", "/api/input", tok, inks_kbm_on() ? "kbm 1\n" : "kbm 0\n", nullptr);
+    done = st == 204 || st == 404;
+    if (st != last) printf("[online] controls told to the server (%s): HTTP %d\n", inks_kbm_on() ? "keyboard / mouse" : "pad", st);
+    last = st;
+}
+
 void fr_thread() {
     std::string tok = inks_account_token();
     for (;;) {
+        input_report(tok);
         std::string push;
         {
             std::unique_lock<std::mutex> l(g_fr_m);

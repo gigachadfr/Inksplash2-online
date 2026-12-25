@@ -100,15 +100,15 @@ podman run --rm -v "$PWD:/w:z" --device /dev/dri \
 
 ### Input (PC mapping + Xbox pad + scripted harness)
 
-- **PC mapping** (`TOTK_PC_INPUT`, default on; `=0` restores TotK's keys): WASD move (Ctrl walk), **mouse
-  aims** (relative-mouse leaky integrator → right stick, `TOTK_MOUSE_SENS`, default 2.0), **Space**
-  jump (B), **Shift** ink-dive/squid (ZL), **F** bomb (R), **LMB** fire (ZR), E/Enter confirm (A),
-  Esc `+`, M `−`, Q `L`, V/G stick clicks, arrows d-pad. `hle_hid.cpp keyboard_read`.
+- **Keyboard / mouse play** (`INKSPLASH_KBM=1`, off by default; launcher option): `runtime/hle_kbm.inc`, the same code on
+  Linux and Windows, fed by the window's SDL events (`linux/shim_sdl3.c`). The mouse turns a virtual pad whose motion
+  sensor the game reads (`kbm_six_axis`); `INKSPLASH_MOUSE_SENS` (default 2.0). The game's motion control option is
+  overridden in memory for the run (`kbm_motion_option`), never in the save. Actions and default keys: `runtime/kbm_keys.h`,
+  shared with the launcher's Keys page; `INKSPLASH_KEYS` holds what the player changed. `INKSPLASH_KBM_LOG=1` traces the mouse.
 - **Xbox controller**: the Linux `pad_read` already opens the first SDL3 gamepad and maps face buttons
   by position, shoulders→L/R, triggers→ZL/ZR, sticks (dead zones), start/back→+/−, d-pad. The
   container just needs the device nodes, hence `-v /dev/input:/dev/input -v /run/udev:/run/udev:ro`
-  above (the runtime logs `[hid] …` on open). The mouse's deadband keeps an idle mouse from
-  overriding the pad's right stick.
+  above (the runtime logs `[hid] …` on open).
 - **Scripted harness**: `tools/input_sequencer.py` writes a `PAD1` state file that the runtime merges
   when `TOTK_PAD_FILE` is set (`hle_hid.cpp vpad_*`); it has a line DSL (`wait`, `press`, `hold`,
   `release`, `stick`, `waitfor <log text>`, `loop … end`), an `--interactive` keyboard mode, and

@@ -18,6 +18,13 @@
 #undef SDL_SavePNG
 
 extern void inksplash_hid_sensor(int type, const float *data, Uint64 ts_ns);   // runtime/hle_hid.cpp
+// keyboard / mouse play (runtime/hle_kbm.inc)
+extern bool inksplash_mouse_capture(void);
+extern void inksplash_key(int scancode, bool down);
+extern void inksplash_mouse_button(int button, bool down);
+extern void inksplash_mouse_motion(float dx, float dy);
+extern void inksplash_mouse_wheel(float y);
+extern void inksplash_input_lost(void);
 
 // ------------------------------------------------------------------ window requests from other threads
 // device.c calls SDL_SetWindowTitle from the present thread every 0.5 s: the text goes through g_title and is applied by the UI
@@ -59,7 +66,19 @@ static void apply_fullscreen(bool fs) {
 // the hook device.c does not have: SDL_SetWindowFullscreen from the present thread goes through here (not called today)
 void shim_request_fullscreen(bool fs) { atomic_store(&g_fs_req, fs ? 1 : 0); }
 
+// Keyboard / mouse play: the window holds the mouse (relative motion, no cursor) while it aims.
+static void apply_mouse(void) {
+    static bool held;
+    bool want = inksplash_mouse_capture();
+    SDL_Window *w = ui_window();
+    if (!w || want == held) return;
+    held = want;
+    if (!SDL_SetWindowRelativeMouseMode(w, want)) fprintf(stderr, "[win] relative mouse mode: %s\n", SDL_GetError());
+    if (!want) SDL_ShowCursor();   // (also in fullscreen, where it is hidden: the player asked for it)
+}
+
 static void apply_requests(void) {
+    apply_mouse();
     int fs = atomic_exchange(&g_fs_req, -1);
     if (fs >= 0) apply_fullscreen(fs != 0);
     if (atomic_exchange(&g_title_dirty, 0)) {
@@ -91,9 +110,16 @@ bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
             break;
         case SDL_EVENT_KEY_DOWN:
             if (e.key.repeat) break;
+            inksplash_key((int)e.key.scancode, !(e.key.mod & SDL_KMOD_ALT));   // (Alt+Enter, Alt+Tab are not the game's)
             if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) apply_fullscreen(!shim_window_fullscreen());
             else if (e.key.key == SDLK_F3) atomic_store(&g_fps_osd, shim_fps_overlay() ? 0 : 1);
             break;
+        case SDL_EVENT_KEY_UP: inksplash_key((int)e.key.scancode, false); break;
+        case SDL_EVENT_MOUSE_MOTION: inksplash_mouse_motion(e.motion.xrel, e.motion.yrel); break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: inksplash_mouse_button(e.button.button, e.button.down); break;
+        case SDL_EVENT_MOUSE_WHEEL: inksplash_mouse_wheel(e.wheel.y); break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST: inksplash_input_lost(); break;
         default: break;
         }
         apply_requests();

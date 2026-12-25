@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lance Splatoon 2 (Inksplash2, runtime dérivé de totk-recomp) avec la config du HANDOFF.md.
 # Saves + log : ~/.local/share/inksplash2  (log : run/splat2.log)
-# Options utiles (variables d'env) : INKSPLASH_FULLSCREEN=1, INKSPLASH_MOUSE_SENS=2.0, INKSPLASH_PC_INPUT=0 (désactive le mapping PC)
+# Options utiles (variables d'env) : INKSPLASH_FULLSCREEN=1, INKSPLASH_KBM=1 (clavier et souris), INKSPLASH_MOUSE_SENS=2.0
 set -u
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 work="$here/work"
