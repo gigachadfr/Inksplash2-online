@@ -27,6 +27,7 @@ type nameTable struct {
 	Stages     map[string]string `json:"stages"`
 	CoopStages map[string]string `json:"coop_stages"`
 	Weapons    map[string]string `json:"weapons"`
+	Subs       map[string]string `json:"subs"`
 	Specials   map[string]string `json:"specials"`
 	Grades     map[string]string `json:"coop_grades"`
 	Enemies    map[string]string `json:"coop_enemies"`
@@ -36,7 +37,9 @@ type nameTable struct {
 	Shoes      map[string]string `json:"gear_shoes"`
 	Abilities  map[string]string `json:"abilities"`
 	// shop price of the gear Murch can order, by kind ("0" head, "1" clothes, "2" shoes) then id (orders.go)
-	Prices map[string]map[string]int `json:"gear_price"`
+	Prices map[string]map[string]int `json:"gear_price,omitempty"`
+	// the names of the pictures in the game's own files, by table then id (names.py): the launcher shows the player's
+	Images map[string]map[string]string `json:"images,omitempty"`
 }
 
 type Stage struct {

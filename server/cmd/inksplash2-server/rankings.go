@@ -424,9 +424,13 @@ func (w *Web) leagueViews(n int) []leagueView {
 	return out
 }
 
+func (w *Web) rankingsNow() rankingsData {
+	return rankingsData{Boards: w.turfRankings(time.Now(), 20), League: w.leagueViews(6)}
+}
+
 func (w *Web) pageRankings(rw http.ResponseWriter, r *http.Request) {
 	if w.signedIn(rw, r) == nil {
 		return
 	}
-	w.render(rw, r, "classements", "nav.rankings", "classements", rankingsData{Boards: w.turfRankings(time.Now(), 20), League: w.leagueViews(6)})
+	w.render(rw, r, "classements", "nav.rankings", "classements", w.rankingsNow())
 }

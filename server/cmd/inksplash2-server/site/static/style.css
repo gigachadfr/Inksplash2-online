@@ -503,3 +503,9 @@ main.wide { width: min(2400px, 100%); }
 .rp-events .now button { box-shadow: inset 0 0 0 2px var(--purple); }
 .rp-events .later { opacity: .6; }
 .rp-at { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .85rem; min-width: 2.4rem; }
+
+/* performance figures (administrators) */
+.scroll-x { overflow-x: auto; }
+table.perf { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.perf th, table.perf td { padding: .55rem .7rem; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, .08); white-space: nowrap; }
+table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2), table.perf td:nth-child(2) { text-align: left; }

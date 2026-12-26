@@ -1,6 +1,8 @@
 """names.py OUT.json ROMFS... [-lang EUfr] [-all]: stage, Salmon Run stage, weapon, gear and ability display names from the player's own game files
 (Message/CommonMsg_<LANG>*.szs: Yaz0 > SARC > MSBT), for the website and the bot. The output stays on the server
 (data/names.json), never in git.
+"images": the names of their pictures in the game's own files (Layout/*.Nin_NX_NVN.szs), by table then id: the launcher shows the
+player's own pictures (it cannot read the 5.5.2 id tables, which are encrypted).
 -all: also every language of the game under "langs" ({"USen": {...}, "JPja": {...}}, same keys), for the website's
 languages; the top level stays the -lang one (the bot)."""
 import json, struct, sys, glob, os
@@ -109,8 +111,25 @@ def main():
                 t.pop('stage_codes', None)
                 res['langs'][l] = t
         print('languages:', ' '.join(res['langs']))
+    res['images'] = images(romfs)
     json.dump(res, open(out, 'w'), ensure_ascii=False, indent=1)
     print({k: len(v) for k, v in res.items() if isinstance(v, dict)})
+
+SKILLS = {0: 'MainInk_Save', 1: 'SubInk_Save', 2: 'InkRecovery_Up', 3: 'HumanMove_Up', 4: 'SquidMove_Up', 5: 'SpecialIncrease_Up',
+          6: 'RespawnSpecialGauge_Save', 7: 'SpecialTime_Up', 8: 'RespawnTime_Save', 9: 'JumpTime_Save', 10: 'BombDistance_Up',
+          11: 'OpInkEffect_Reduction', 12: 'BombDamage_Reduction', 13: 'MarkingTime_Reduction', 100: 'StartAllUp', 101: 'EndAllUp',
+          102: 'MinorityUp', 103: 'ComeBack', 104: 'SquidMoveSpatter_Reduction', 105: 'DeathMarking', 106: 'ThermalInk',
+          107: 'Exorcist', 108: 'ExSkillDouble', 109: 'SuperJumpSign_Hide', 110: 'ObjectEffect_Up', 111: 'SomersaultLanding'}
+
+def images(romfs):
+    res = {'abilities': {str(i): n for i, n in SKILLS.items()}}
+    for key, info in (('weapons', 'WeaponInfo_Main'), ('subs', 'WeaponInfo_Sub'), ('specials', 'WeaponInfo_Special'),
+                      ('gear_head', 'GearInfo_Head'), ('gear_clothes', 'GearInfo_Clothes'), ('gear_shoes', 'GearInfo_Shoes')):
+        res[key] = {str(g['Id']): g['Name'] for g in byml_list(romfs, info) if g.get('Id', -1) >= 0 and g.get('Name')}
+    res['stages'] = {}
+    for m in byml_list(romfs, 'MapInfo'):
+        if m.get('MapFileName', '').startswith('Fld_') and m.get('Id', -1) >= 0: res['stages'][str(m['Id'])] = m['MapFileName'][4:]
+    return res
 
 def table(romfs, lang):
     path = sorted(p for r in romfs for p in glob.glob(os.path.join(r, 'Message', 'CommonMsg_%s*.szs' % lang)))[-1]
@@ -150,12 +169,7 @@ def table(romfs, lang):
                 res[key][str(g['Id'])] = msgs[msg][g['Name']]
                 if g.get('HowToGet') in ('cShop', 'cOrder') and (g.get('Price') or 0) > 0:
                     res['gear_price'][str(kind)][str(g['Id'])] = g['Price']
-    skills = {0: 'MainInk_Save', 1: 'SubInk_Save', 2: 'InkRecovery_Up', 3: 'HumanMove_Up', 4: 'SquidMove_Up', 5: 'SpecialIncrease_Up',
-              6: 'RespawnSpecialGauge_Save', 7: 'SpecialTime_Up', 8: 'RespawnTime_Save', 9: 'JumpTime_Save', 10: 'BombDistance_Up',
-              11: 'OpInkEffect_Reduction', 12: 'BombDamage_Reduction', 13: 'MarkingTime_Reduction', 100: 'StartAllUp', 101: 'EndAllUp',
-              102: 'MinorityUp', 103: 'ComeBack', 104: 'SquidMoveSpatter_Reduction', 105: 'DeathMarking', 106: 'ThermalInk',
-              107: 'Exorcist', 108: 'ExSkillDouble', 109: 'SuperJumpSign_Hide', 110: 'ObjectEffect_Up', 111: 'SomersaultLanding'}
-    res['abilities'] = {str(i): msgs['GearSkillName'][l] for i, l in skills.items() if msgs['GearSkillName'].get(l)}
+    res['abilities'] = {str(i): msgs['GearSkillName'][l] for i, l in SKILLS.items() if msgs['GearSkillName'].get(l)}
     return res
 
 main()

@@ -6,6 +6,7 @@
 // First run: Discord sign-in in the browser (device flow), the long-lived credential is kept in <state>/credential.
 // Every run: a fresh game token (<state>/account.txt, read by the runtime), the BCAT content (<state>/bcat) and the
 // network settings for the runtime (<state>/online.env: INKSPLASH_SERVER_IP, INKSPLASH_NAT_IP, INKSPLASH_TLS_PIN).
+// -agent: stays open and carries the launcher's requests (agent.go).
 // -report: send these files (the game's log after a crash) to the server (POST /api/crash) and stop, no sign-in.
 package main
 
@@ -37,6 +38,8 @@ var (
 	state    = flag.String("state", "", "folder for the credential, the account file and the BCAT content")
 	relogin  = flag.Bool("relogin", false, "forget the saved login and sign in again")
 	insecure = flag.Bool("insecure", false, "accept a self-signed server certificate (local tests)")
+	agent    = flag.Bool("agent", false, "stay open for the launcher: requests on the standard input (agent.go)")
+	cache    = flag.String("cache", "", "-agent: folder for the answers kept")
 	reports  multiFlag
 	client   *http.Client
 	spkiPin  string
@@ -70,6 +73,11 @@ func main() {
 	client = &http.Client{Timeout: 20 * time.Second, Transport: tr}
 	if err := os.MkdirAll(*state, 0o700); err != nil {
 		fail(err)
+	}
+	if *agent {
+		client.Timeout = 90 * time.Second // (the feed answers after 50 s at most)
+		runAgent()
+		return
 	}
 	if len(reports) > 0 {
 		if err := sendReports(); err != nil {

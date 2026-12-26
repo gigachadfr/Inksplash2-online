@@ -16,6 +16,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"html"
@@ -504,14 +505,18 @@ type statusData struct {
 	CheckedNow time.Time
 }
 
-func (w *Web) pageStatus(rw http.ResponseWriter, r *http.Request) {
-	st, lang := w.status(), langOf(r)
-	d := statusData{Status: st, CPU: hostCPU(), Load: hostLoad(), SysUptime: fmtUptime(lang, hostUptime()),
-		ServerUp: fmtUptime(lang, time.Duration(st.UptimeSec)*time.Second), BCATOK: st.BCATFiles == 3, CheckedNow: time.Now()}
-	used, total := hostMem()
-	if total > 0 {
+func (w *Web) statusNow() statusData {
+	st := w.status()
+	d := statusData{Status: st, CPU: hostCPU(), Load: hostLoad(), BCATOK: st.BCATFiles == 3, CheckedNow: time.Now()}
+	if used, total := hostMem(); total > 0 {
 		d.MemUsed, d.MemTotal, d.MemPct = float64(used)/1024, float64(total)/1024, 100*float64(used)/float64(total)
 	}
+	return d
+}
+
+func (w *Web) pageStatus(rw http.ResponseWriter, r *http.Request) {
+	d := w.statusNow()
+	d.SysUptime, d.ServerUp = fmtUptime(langOf(r), hostUptime()), fmtUptime(langOf(r), time.Duration(d.Status.UptimeSec)*time.Second)
 	w.render(rw, r, "statut", "nav.status", "statut", d)
 }
 
@@ -523,39 +528,51 @@ func (w *Web) pageFriends(rw http.ResponseWriter, r *http.Request) {
 	w.render(rw, r, "amis", "nav.friends", "amis", w.friendsOf(a))
 }
 
+var errBadCode = errors.New("code ami invalide")
+
+// friendRequest: a friend operation as the player asked for it (a friend code or a player): the website and the launcher (app.go).
+// other is nil when there is no such player.
+func (w *Web) friendRequest(me *Account, op, code string, pid uint64) (res string, other *Account, err error) {
+	if code != "" {
+		c, ok := ParseFriendCode(code)
+		if !ok {
+			return "", nil, errBadCode
+		}
+		other = w.store.ByFriendCode(c)
+	} else if pid != 0 {
+		other = w.store.ByPID(pid)
+	}
+	res, err = w.friendAction(op, me, other)
+	return res, other, err
+}
+
+// friendResultText: what the player reads after friendRequest
+func friendResultText(lang, res string, other *Account, err error) string {
+	switch {
+	case err == errBadCode:
+		return tr(lang, "flash.bad_code")
+	case err != nil:
+		return "❌ " + friendErrText(lang, err)
+	case res == "sent":
+		return tr(lang, "flash.sent", other.Name)
+	case res == "accepted":
+		return tr(lang, "flash.now_friends", other.Name)
+	case res == "declined":
+		return tr(lang, "flash.declined")
+	case res == "removed":
+		return tr(lang, "flash.removed", other.Name)
+	}
+	return ""
+}
+
 func (w *Web) postFriends(rw http.ResponseWriter, r *http.Request) {
 	me := w.checkForm(rw, r)
 	if me == nil {
 		return
 	}
-	op, lang := r.PostFormValue("op"), langOf(r)
-	var other *Account
-	if code := r.PostFormValue("code"); code != "" {
-		if c, ok := ParseFriendCode(code); ok {
-			other = w.store.ByFriendCode(c)
-		} else {
-			w.flash(rw, tr(lang, "flash.bad_code"))
-			http.Redirect(rw, r, "/amis", http.StatusSeeOther)
-			return
-		}
-	} else if pid, err := strconv.ParseUint(r.PostFormValue("pid"), 10, 64); err == nil {
-		other = w.store.ByPID(pid)
-	}
-	res, err := w.friendAction(op, me, other)
-	msg := ""
-	switch {
-	case err != nil:
-		msg = "❌ " + friendErrText(lang, err)
-	case res == "sent":
-		msg = tr(lang, "flash.sent", other.Name)
-	case res == "accepted":
-		msg = tr(lang, "flash.now_friends", other.Name)
-	case res == "declined":
-		msg = tr(lang, "flash.declined")
-	case res == "removed":
-		msg = tr(lang, "flash.removed", other.Name)
-	}
-	w.flash(rw, msg)
+	pid, _ := strconv.ParseUint(r.PostFormValue("pid"), 10, 64)
+	res, other, err := w.friendRequest(me, r.PostFormValue("op"), r.PostFormValue("code"), pid)
+	w.flash(rw, friendResultText(langOf(r), res, other, err))
 	http.Redirect(rw, r, "/amis", http.StatusSeeOther)
 }
 
@@ -604,27 +621,46 @@ func groupBattles(vs []vsView) []vsGroup {
 	return out
 }
 
+// profileAccount: the player whose profile me may open (local test accounts only show theirs), else nil
+func (w *Web) profileAccount(me *Account, pid uint64) *Account {
+	a := w.store.ByPID(pid)
+	if a == nil || (!strings.HasPrefix(a.DiscordID, "discord:") && a.PID != me.PID) {
+		return nil
+	}
+	return a
+}
+
+// between: friends, or a request waiting on one side
+func (w *Web) between(me, a *Account) (friends, pending bool) {
+	if a.PID == me.PID {
+		return false, false
+	}
+	if w.graph.AreFriends(me.PID, a.PID) {
+		return true, false
+	}
+	in, out := w.graph.Pending(me.PID)
+	for _, q := range append(in, out...) {
+		if q.From == a.PID || q.To == a.PID {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 	me := w.signedIn(rw, r)
 	if me == nil {
 		return
 	}
 	pid, _ := strconv.ParseUint(r.PathValue("pid"), 10, 64)
-	a := w.store.ByPID(pid)
-	if a == nil || (!strings.HasPrefix(a.DiscordID, "discord:") && a.PID != me.PID) {
+	a := w.profileAccount(me, pid)
+	if a == nil {
 		http.NotFound(rw, r)
 		return
 	}
 	isMe := a.PID == me.PID
-	d := profileData{P: w.view(a, isMe), Friends: len(w.graph.Friends(a.PID)), IsMe: isMe, IsFriend: w.graph.AreFriends(me.PID, a.PID)}
-	if !d.IsFriend && !isMe {
-		in, out := w.graph.Pending(me.PID)
-		for _, q := range append(in, out...) {
-			if q.From == a.PID || q.To == a.PID {
-				d.Pending = true
-			}
-		}
-	}
+	d := profileData{P: w.view(a, isMe), Friends: len(w.graph.Friends(a.PID)), IsMe: isMe}
+	d.IsFriend, d.Pending = w.between(me, a)
 	if isMe {
 		c := w.store.controls(me.PID)
 		d.Controls = &controlsView{Choice: me.Cross, KBM: c.kbm, On: c.cross}
@@ -687,12 +723,16 @@ func (w *Web) pagePlaza(rw http.ResponseWriter, r *http.Request) {
 
 // postImage: /post/<id>.png, the 320x120 1-bit drawing (zlib, LSB first) as a PNG.
 func (w *Web) postImage(rw http.ResponseWriter, r *http.Request) {
-	if a, _ := w.sessionAccount(r); a == nil || w.posts == nil {
+	id, err := strconv.ParseUint(strings.TrimSuffix(r.PathValue("file"), ".png"), 10, 64)
+	if a, _ := w.sessionAccount(r); a == nil || err != nil || !strings.HasSuffix(r.PathValue("file"), ".png") {
 		http.NotFound(rw, r)
 		return
 	}
-	id, err := strconv.ParseUint(strings.TrimSuffix(r.PathValue("file"), ".png"), 10, 64)
-	if err != nil || !strings.HasSuffix(r.PathValue("file"), ".png") {
+	w.servePost(rw, r, id)
+}
+
+func (w *Web) servePost(rw http.ResponseWriter, r *http.Request, id uint64) {
+	if w.posts == nil {
 		http.NotFound(rw, r)
 		return
 	}

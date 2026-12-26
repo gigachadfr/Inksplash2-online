@@ -1,0 +1,10 @@
+{{define "content"}}
+<h1 class="tilt">Performances</h1>
+<section class="card">
+  <p class="muted">Parties envoyées par les joueurs qui ont accepté, sans leur compte ni leur adresse. Médianes de toutes leurs parties d'au moins une minute, gardées 6 mois.</p>
+  {{if .Data}}<div class="scroll-x"><table class="perf">
+    <thead><tr><th>Carte graphique</th><th>Système</th><th>Installations</th><th>Parties</th><th>Heures</th><th>Images/s</th><th>Moments bas</th><th>Blocages/h</th><th>Plantages</th></tr></thead>
+    <tbody>{{range .Data}}<tr><td>{{.Name}}</td><td>{{.OS}}</td><td>{{.Installs}}</td><td>{{.Games}}</td><td>{{printf "%.1f" .Hours}}</td><td><b>{{printf "%.0f" .FPS}}</b></td><td>{{printf "%.0f" .Low}}</td><td>{{printf "%.1f" .StallsPerHour}}</td><td>{{.Crashes}}</td></tr>{{end}}</tbody>
+  </table></div>{{else}}<p>Aucune partie reçue pour le moment.</p>{{end}}
+</section>
+{{end}}

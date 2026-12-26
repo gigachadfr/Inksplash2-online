@@ -95,21 +95,26 @@ type controlsView struct {
 	KBM, On bool
 }
 
+// setCross: the player's cross-device choice; false when it is not one
+func (w *Web) setCross(me *Account, v string) bool {
+	if v != "" && v != "on" && v != "off" {
+		return false
+	}
+	w.store.Update(me.PID, func(a *Account) { a.Cross = v })
+	c := w.store.controls(me.PID)
+	log.Printf("[input] pid %d: cross-device setting %q (keyboard / mouse %v, cross-device %v)", me.PID, v, c.kbm, c.cross)
+	return true
+}
+
 func (w *Web) postAccount(rw http.ResponseWriter, r *http.Request) {
 	me := w.checkForm(rw, r)
 	if me == nil {
 		return
 	}
-	lang := langOf(r)
-	switch v := r.PostFormValue("cross"); v {
-	case "", "on", "off":
-		w.store.Update(me.PID, func(a *Account) { a.Cross = v })
-		c := w.store.controls(me.PID)
-		log.Printf("[input] pid %d: cross-device setting %q (keyboard / mouse %v, cross-device %v)", me.PID, v, c.kbm, c.cross)
-		w.flash(rw, tr(lang, "cross.saved"))
-	default:
+	if !w.setCross(me, r.PostFormValue("cross")) {
 		http.Error(rw, "bad request", http.StatusBadRequest)
 		return
 	}
+	w.flash(rw, tr(langOf(r), "cross.saved"))
 	http.Redirect(rw, r, "/profil/"+strconv.FormatUint(me.PID, 10)+"#compte", http.StatusSeeOther)
 }

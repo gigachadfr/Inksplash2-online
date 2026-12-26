@@ -15,12 +15,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -160,6 +160,28 @@ func (w *Web) orderViewOf(pid uint64, lang string) *orderView {
 	return v
 }
 
+var errNoOrder = errors.New("this gear cannot be ordered")
+
+// placeOrder: me orders the gear (kind 0 head, 1 clothes, 2 shoes) owner wore in their newest battle: as the server knows it,
+// never ids from the request. The website and the launcher (app.go).
+func (w *Web) placeOrder(me, owner *Account, kind int, lang string) (gearView, error) {
+	if w.app == nil || w.app.orders == nil || owner == nil || kind < 0 || kind > 2 {
+		return gearView{}, errNoOrder
+	}
+	vs := w.vsResults(owner.PID, 1, lang)
+	if len(vs) == 0 || len(vs[0].Gear) != 3 || vs[0].Gear[kind].Price <= 0 || vs[0].Gear[kind].Skill < 0 {
+		return gearView{}, errNoOrder
+	}
+	g := vs[0].Gear[kind]
+	w.app.orders.Set(me.PID, gearOrder{Kind: kind, ID: g.ID, Skill: g.Skill, Price: g.Price, From: owner.PID, At: time.Now().UTC()})
+	log.Printf("[order] %s (pid %d) ordered %s (kind %d id %d, ability %d, %d coins) seen on %s", me.Name, me.PID, g.Name, kind, g.ID, g.Skill, g.Price, owner.Name)
+	return g, nil
+}
+
+func (w *Web) cancelOrder(me *Account) bool {
+	return w.app != nil && w.app.orders != nil && w.app.orders.Clear(me.PID)
+}
+
 func (w *Web) postOrder(rw http.ResponseWriter, r *http.Request) {
 	me := w.checkForm(rw, r)
 	if me == nil {
@@ -167,12 +189,8 @@ func (w *Web) postOrder(rw http.ResponseWriter, r *http.Request) {
 	}
 	lang := langOf(r)
 	back := "/profil/" + fmt.Sprint(me.PID)
-	if w.app == nil || w.app.orders == nil {
-		http.Redirect(rw, r, back, http.StatusSeeOther)
-		return
-	}
 	if r.PostFormValue("op") == "cancel" {
-		if w.app.orders.Clear(me.PID) {
+		if w.cancelOrder(me) {
 			w.flash(rw, tr(lang, "order.cancelled"))
 		}
 		http.Redirect(rw, r, back, http.StatusSeeOther)
@@ -180,22 +198,16 @@ func (w *Web) postOrder(rw http.ResponseWriter, r *http.Request) {
 	}
 	pid, _ := strconv.ParseUint(r.PostFormValue("pid"), 10, 64)
 	kind, err := strconv.Atoi(r.PostFormValue("kind"))
-	owner := w.store.ByPID(pid)
-	if owner == nil || err != nil || kind < 0 || kind > 2 || (!strings.HasPrefix(owner.DiscordID, "discord:") && owner.PID != me.PID) {
+	owner := w.profileAccount(me, pid)
+	if owner == nil || err != nil || kind < 0 || kind > 2 {
 		http.Error(rw, tr(lang, "order.impossible"), http.StatusBadRequest)
 		return
 	}
 	back = "/profil/" + fmt.Sprint(owner.PID)
-	// the gear as the server knows it (the owner's newest battle), never ids from the form
-	vs := w.vsResults(owner.PID, 1, lang)
-	if len(vs) == 0 || len(vs[0].Gear) != 3 || vs[0].Gear[kind].Price <= 0 || vs[0].Gear[kind].Skill < 0 {
+	if g, err := w.placeOrder(me, owner, kind, lang); err != nil {
 		w.flash(rw, "❌ "+tr(lang, "order.impossible"))
-		http.Redirect(rw, r, back, http.StatusSeeOther)
-		return
+	} else {
+		w.flash(rw, tr(lang, "order.done", g.Name))
 	}
-	g := vs[0].Gear[kind]
-	w.app.orders.Set(me.PID, gearOrder{Kind: kind, ID: g.ID, Skill: g.Skill, Price: g.Price, From: owner.PID, At: time.Now().UTC()})
-	log.Printf("[order] %s (pid %d) ordered %s (kind %d id %d, ability %d, %d coins) seen on %s", me.Name, me.PID, g.Name, kind, g.ID, g.Skill, g.Price, owner.Name)
-	w.flash(rw, tr(lang, "order.done", g.Name))
 	http.Redirect(rw, r, back, http.StatusSeeOther)
 }

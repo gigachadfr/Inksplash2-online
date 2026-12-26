@@ -249,21 +249,19 @@ func (w *Web) vsPlayerViewOf(p vsPlayer, n nameTable) vsPlayerView {
 var resultMethods = map[int]string{51: "mode.regular", 52: "mode.ranked", 53: "mode.league", 54: "mode.fest", 59: "mode.fest",
 	60: "mode.x", 61: "mode.regular", 62: "mode.ranked", 63: "mode.league", 64: "mode.fest", 65: "mode.x", 68: "mode.fest"}
 
-// vsResults: a player's newest n battles, decoded from the kept uploads (those that do not decode are skipped).
-func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
+// eachBattle: a player's battles, newest first, at most n
+func (w *Web) eachBattle(pid uint64, n int, f func(v *VSResult, kind string, replay *replayUpload)) {
 	if w.app == nil || w.app.resultsDir == "" {
-		return nil
+		return
 	}
 	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*.bin"))
-	sort.Sort(sort.Reverse(sort.StringSlice(files)))
-	names := w.sched.NamesFor(lang)
-	var out []vsView
-	for _, f := range files {
-		if len(out) >= n {
-			break
+	sort.Sort(sort.Reverse(sort.StringSlice(files))) // (names start with the date)
+	for _, name := range files {
+		if n <= 0 {
+			return
 		}
 		var method int
-		parts := strings.Split(filepath.Base(f), "-")
+		parts := strings.Split(filepath.Base(name), "-")
 		if len(parts) < 4 {
 			continue
 		}
@@ -272,7 +270,7 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		if !ok {
 			continue
 		}
-		raw, err := os.ReadFile(f)
+		raw, err := os.ReadFile(name)
 		if err != nil {
 			continue
 		}
@@ -281,9 +279,19 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 			continue
 		}
 		replay := w.replays.find(pid, v.Start, v.Stage)
-		if v.Rule < 0 && replay != nil {
+		if v.Rule < 0 && replay != nil { // (ranked and league: the rule is in the replay)
 			v.Rule = replay.Rule
 		}
+		f(v, kind, replay)
+		n--
+	}
+}
+
+// vsResults: the battles of a player for the website, newest first, at most n
+func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
+	names := w.sched.NamesFor(lang)
+	var out []vsView
+	w.eachBattle(pid, n, func(v *VSResult, kind string, replay *replayUpload) {
 		rule := ruleCodes[v.Rule] // (the game's rule enum: ranked.go)
 		view := vsView{Start: v.Start, Kind: kind, Mode: tr(lang, kind), Stage: nameOr(names.Stages, v.Stage, fmt.Sprint("Stage ", v.Stage)), StageID: v.Stage,
 			Win: v.Win, Me: w.vsPlayerViewOf(v.Me, names), Gear: w.gearViews(v.Me, names, lang)}
@@ -314,6 +322,6 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 			view.Opponents = append(view.Opponents, w.vsPlayerViewOf(p, names))
 		}
 		out = append(out, view)
-	}
+	})
 	return out
 }

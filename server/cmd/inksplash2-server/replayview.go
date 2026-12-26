@@ -22,6 +22,7 @@ type replayPlayerView struct {
 	Name    string       `json:"name"`
 	PID     uint64       `json:"pid,omitempty"` // (an account of this server)
 	Weapon  string       `json:"weapon,omitempty"`
+	Main    *uint32      `json:"weapon_id,omitempty"` // (its picture in the launcher)
 	Image   string       `json:"image,omitempty"`
 	Pos     [][4]float64 `json:"pos"` // frame, x, y, z
 	Painted [][2]float64 `json:"painted,omitempty"`
@@ -62,6 +63,8 @@ type replayMap struct {
 	URL    string     `json:"url"`
 	Relief string     `json:"relief,omitempty"`
 	Area   [4]float64 `json:"area"`
+	Code   string     `json:"code"` // (the map's name, and Version: the launcher keeps its pictures)
+	Ver    string     `json:"ver"`
 	Ground float64    `json:"ground,omitempty"` // (square units of ground that take ink: <data>/stage-maps/ground.json)
 }
 
@@ -209,7 +212,10 @@ func (w *Web) replayOf(id uint64, lang string) *replayView {
 	v.Stage = nameOr(n.Stages, u.StageID, mapCode(u.Stage))
 	v.Rule = nameOr(n.Rules, ruleCodes[u.Rule], "")
 	if f, area := w.stageMap(mapCode(u.Stage)); f != "" {
-		v.Map = &replayMap{URL: fmt.Sprintf("/replay/%d/map%s", u.ID, filepath.Ext(f)), Area: area, Ground: stageGround(filepath.Dir(f), mapCode(u.Stage))}
+		v.Map = &replayMap{URL: fmt.Sprintf("/replay/%d/map%s", u.ID, filepath.Ext(f)), Area: area, Ground: stageGround(filepath.Dir(f), mapCode(u.Stage)), Code: mapCode(u.Stage)}
+		if st, err := os.Stat(f); err == nil {
+			v.Map.Ver = fmt.Sprintf("%x-%x", st.ModTime().Unix(), st.Size())
+		}
 		if f, a := w.stageMap(mapCode(u.Stage) + ".relief"); f != "" && a == area {
 			v.Map.Relief = fmt.Sprintf("/replay/%d/relief%s", u.ID, filepath.Ext(f))
 		}
@@ -242,7 +248,7 @@ func (w *Web) replayOf(id uint64, lang string) *replayView {
 	for i := range v.Players {
 		p := &v.Players[i]
 		if id, ok := weapons[p.Slot]; ok {
-			p.Weapon = nameOr(n.Weapons, id, fmt.Sprint("#", id))
+			p.Weapon, p.Main = nameOr(n.Weapons, id, fmt.Sprint("#", id)), &id
 			p.Image = weaponWiki(id, nameOr(siteNames("en-US").Weapons, id, ""))
 		}
 		if a := accounts[p.Slot]; a != 0 && w.store != nil {
@@ -282,35 +288,44 @@ func (w *Web) replayRoutes(mux *http.ServeMux) {
 			writeJSON(rw, 200, v)
 		}
 	})
-	mux.HandleFunc("GET /replay/{id}/{file}", func(rw http.ResponseWriter, r *http.Request) { // map.png, relief.png, ink
-		id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
-		what, _, _ := strings.Cut(r.PathValue("file"), ".")
-		if a, _ := w.sessionAccount(r); a == nil || w.replays == nil || (what != "map" && what != "relief" && what != "ink") {
+	mux.HandleFunc("GET /replay/{id}/{file}", func(rw http.ResponseWriter, r *http.Request) {
+		if a, _ := w.sessionAccount(r); a == nil {
 			http.NotFound(rw, r)
 			return
 		}
-		ups := w.replays.battle(id)
-		if len(ups) == 0 {
-			http.NotFound(rw, r)
-			return
-		}
-		code, f := mapCode(ups[0].Stage), ""
-		switch what {
-		case "map":
-			f, _ = w.stageMap(code)
-		case "relief":
-			f, _ = w.stageMap(code + ".relief")
-		case "ink":
-			if u := inkOf(ups); u != nil {
-				f = w.replays.path(u.ID, "ink")
-				rw.Header().Set("Content-Type", "application/octet-stream")
-			}
-		}
-		if f == "" {
-			http.NotFound(rw, r)
-			return
-		}
-		rw.Header().Set("Cache-Control", "private, max-age=86400")
-		http.ServeFile(rw, r, f)
+		w.replayFile(rw, r)
 	})
+}
+
+// replayFile: {file} of the replay {id}: map.png, relief.png, ink (the website and the launcher)
+func (w *Web) replayFile(rw http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	what, _, _ := strings.Cut(r.PathValue("file"), ".")
+	if w.replays == nil || (what != "map" && what != "relief" && what != "ink") {
+		http.NotFound(rw, r)
+		return
+	}
+	ups := w.replays.battle(id)
+	if len(ups) == 0 {
+		http.NotFound(rw, r)
+		return
+	}
+	code, f := mapCode(ups[0].Stage), ""
+	switch what {
+	case "map":
+		f, _ = w.stageMap(code)
+	case "relief":
+		f, _ = w.stageMap(code + ".relief")
+	case "ink":
+		if u := inkOf(ups); u != nil {
+			f = w.replays.path(u.ID, "ink")
+			rw.Header().Set("Content-Type", "application/octet-stream")
+		}
+	}
+	if f == "" {
+		http.NotFound(rw, r)
+		return
+	}
+	rw.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(rw, r, f)
 }

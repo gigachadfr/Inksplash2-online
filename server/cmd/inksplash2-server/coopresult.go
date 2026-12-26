@@ -259,25 +259,9 @@ func nameOr(m map[string]string, id any, def string) string {
 
 // coopResults: a player's newest n Salmon Run results, decoded from the kept uploads.
 func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
-	if w.app == nil || w.app.resultsDir == "" {
-		return nil
-	}
-	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*-69-*.bin"))
-	sort.Sort(sort.Reverse(sort.StringSlice(files)))
 	names := w.sched.NamesFor(lang)
 	var out []coopView
-	for _, f := range files {
-		if len(out) >= n {
-			break
-		}
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		c, err := decodeCoopResult(raw)
-		if err != nil {
-			continue
-		}
+	w.eachShift(pid, n, func(c *CoopResult) {
 		v := coopView{PlayedAt: c.PlayedAt, Stage: nameOr(names.CoopStages, c.Stage, fmt.Sprint("Stage ", c.Stage)),
 			Special: nameOr(names.Specials, c.Me.Special, ""), GoldenEggs: c.Me.GoldenEggs, PowerEggs: c.Me.PowerEggs,
 			Waves: len(c.Waves), Grade: nameOr(names.Grades, c.Grade, ""), GradePoints: c.GradePoints, GradeChange: c.GradeChange,
@@ -296,6 +280,30 @@ func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 			v.Team = append(v.Team, t.Name)
 		}
 		out = append(out, v)
-	}
+	})
 	return out
+}
+
+// eachShift: a player's Salmon Run shifts, newest first, at most n
+func (w *Web) eachShift(pid uint64, n int, f func(c *CoopResult)) {
+	if w.app == nil || w.app.resultsDir == "" {
+		return
+	}
+	files, _ := filepath.Glob(filepath.Join(w.app.resultsDir, fmt.Sprint(pid), "*-69-*.bin"))
+	sort.Sort(sort.Reverse(sort.StringSlice(files))) // (names start with the date)
+	for _, name := range files {
+		if n <= 0 {
+			return
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		c, err := decodeCoopResult(raw)
+		if err != nil {
+			continue
+		}
+		f(c)
+		n--
+	}
 }

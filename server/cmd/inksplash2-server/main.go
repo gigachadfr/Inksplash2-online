@@ -122,6 +122,7 @@ func main() {
 	web.votes = votes
 	web.sched.fesDir = func() string { return web.bcatSub("fesdata") }
 	siteNames = web.sched.NamesFor
+	web.openApp(*data)
 	stageImages.dir = filepath.Join(*data, "stage-images")
 	web.startInternal(*internalListen)
 	if *devLogin {

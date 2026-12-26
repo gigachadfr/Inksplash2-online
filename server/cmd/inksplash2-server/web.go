@@ -58,6 +58,9 @@ type Web struct {
 	fests      *festStore   // (festadmin.go: Splatfests made on the website)
 	votes      *festVotes   // (festvotes.go: the players' Splatfest teams, for the bot's team roles)
 	started    time.Time
+	news       *newsStore      // (app.go: the launcher's news)
+	saves      *saveStore      // (saves.go)
+	telemetry  *telemetryStore // (telemetry.go)
 }
 
 type device struct {
@@ -127,6 +130,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)
 	w.siteRoutes(mux)                  // (site.go: the website)
+	w.appRoutes(mux)                   // (app.go: the same for the launcher)
 }
 
 func randCode(n int) string {

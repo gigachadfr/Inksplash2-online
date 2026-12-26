@@ -12,6 +12,7 @@ package main
 //	POST /internal/friends/request  {"from":discord, "to":discord | "code":friend code}
 //	POST /internal/friends/accept   {"from":discord (who accepts), "to":discord (who asked)}
 //	POST /internal/friends/decline  (same)     POST /internal/friends/remove (same)
+//	POST /internal/news  {"title":..., "text":...}    an announcement, for the launchers' notifications (app.go)
 
 import (
 	"crypto/subtle"
@@ -278,6 +279,19 @@ func (w *Web) internalHandler(key string) http.Handler {
 			return
 		}
 		http.ServeFile(rw, r, w.fests.path(r.PathValue("slug"), "fesdata", "preview", "Panel_"+strconv.Itoa(bi.ID)+".png"))
+	})
+	mux.HandleFunc("POST /internal/news", func(rw http.ResponseWriter, r *http.Request) {
+		var q struct{ Title, Text string }
+		if json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&q) != nil || strings.TrimSpace(q.Title) == "" {
+			writeJSON(rw, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		it, err := w.news.add(strings.TrimSpace(q.Title), strings.TrimSpace(q.Text))
+		if err != nil {
+			writeJSON(rw, 500, map[string]string{"error": "storage"})
+			return
+		}
+		writeJSON(rw, 200, it)
 	})
 	mux.HandleFunc("GET /internal/player/{discord}", func(rw http.ResponseWriter, r *http.Request) {
 		a := w.store.ByDiscord(r.PathValue("discord"))
