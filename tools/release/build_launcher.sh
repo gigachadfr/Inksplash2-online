@@ -75,7 +75,12 @@ for w in 500 700 900; do
   if newer "$D/rubik/Rubik-wght.ttf" "$G/rubik-$w.ttf"; then
     fonttools varLib.instancer -q "$D/rubik/Rubik-wght.ttf" "wght=$w" -o "$G/rubik-$w.all.ttf"
     pyftsubset "$G/rubik-$w.all.ttf" --unicodes='U+0020-024F,U+0300-036F,U+0400-052F,U+1E00-1EFF,U+2000-206F,U+20A0-20BF,U+2100-2122,U+2190-2193,U+2212,U+2026' \
-      --output-file="$G/rubik-$w.ttf" --layout-features='' --no-hinting
+      --output-file="$G/rubik-$w.sub.ttf" --layout-features='' --no-hinting
+    # (Rubik's space gets narrower as the letters get heavier, 186 / 1000 in the black cut: two words read as one in the titles)
+    python3 -I -c 'import sys; from fontTools.ttLib import TTFont
+f = TTFont(sys.argv[1]); m = f["hmtx"]; c = f.getBestCmap()
+for g in {c[0x20], c[0xa0]}: m[g] = (270, m[g][1])
+f.save(sys.argv[2])' "$G/rubik-$w.sub.ttf" "$G/rubik-$w.ttf"
   fi
 done
 newer "$G/jp-chars.txt" "$G/jp-Bold.otf" && pyftsubset "$D/notojp/NotoSansJP-Bold.otf" --text-file="$G/jp-chars.txt" --output-file="$G/jp-Bold.otf" \

@@ -457,7 +457,7 @@ bool segmented(const char* id, const vector<string>& items, int* sel, float widt
     vector<float> w(n);
     float total = 0, pad = px(height * 0.45f), H = px(height), m = px(4);
     for (size_t i = 0; i < n; i++) total += w[i] = ImGui::CalcTextSize(items[i].c_str()).x + pad * 2;
-    if (width < 0) width = ImGui::GetContentRegionAvail().x / g_scale;
+    if (width < 0 || (width == 0 && total + 2 * m > ImGui::GetContentRegionAvail().x)) width = ImGui::GetContentRegionAvail().x / g_scale;
     if (width > 0) {
         float k = (px(width) - 2 * m - total) / (float)n;
         for (auto& x : w) x += k;

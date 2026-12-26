@@ -136,9 +136,10 @@ bool play_button(ImVec2 p, ImVec2 s, const char* label, const string& sub, const
     // a light goes across it
     if (enabled && !anim::reduced()) {
         float k = std::fmod(t * 0.22f, 1.f) * 2.2f - 0.6f;
-        if (k > -0.2f && k < 1.2f) {
+        float R = s.y * 0.9f, near = std::clamp(std::min(k, 1 - k) * (b.x - a.x) / R, 0.f, 1.f);   // (it fades at both ends: no edge where it is cut)
+        if (near > 0) {
             dl->PushClipRect(ImVec2(a.x + rd * 0.35f, a.y), ImVec2(b.x - rd * 0.35f, b.y), true);
-            fx_glow(dl, ImVec2(a.x + (b.x - a.x) * k, c.y), s.y * 0.9f, ImVec4(1, 1, 1, 1), 0.30f);
+            fx_glow(dl, ImVec2(a.x + (b.x - a.x) * k, c.y), R, ImVec4(1, 1, 1, 1), 0.30f * near * near);
             dl->PopClipRect();
         }
     }
@@ -192,15 +193,18 @@ bool side_head(const char* title, const ImVec4& c, const string& right) {   // a
     bool r = ImGui::InvisibleButton(title, ImVec2(w, px(26)), ImGuiButtonFlags_EnableNav);
     float h = anim::to(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f);
     dl->AddRectFilled(ImVec2(p.x, p.y + px(4)), ImVec2(p.x + px(5), p.y + px(21)), U(c), px(3));
-    float rw = 0;
+    float rw = 0, tw;
+    { Font f(F_bold, 18.5f); tw = ImGui::CalcTextSize(title).x; }
+    { Font f(F_bold, 15); rw = right.empty() ? 0 : ImGui::CalcTextSize(right.c_str()).x + px(20); }
+    bool tight = tw > w - rw - px(20);   // (both a little smaller rather than cut)
     if (!right.empty()) {
-        Font f(F_bold, 15);
+        Font f(F_bold, tight ? 13.f : 15.f);
         rw = ImGui::CalcTextSize(right.c_str()).x + px(20);
         text_at(dl, ImVec2(p.x + w - rw + px(4) - px(2) * h, p.y + px(5)), U(COL_DIM), right);
     }
     icon_at(dl, ImVec2(p.x + w - px(7) + px(2) * h, p.y + px(13)), 15, U(mix(COL_DIM, COL_TEXT, h)), ICO_CARET_RIGHT, false);
-    Font f(F_bold, 18.5f);
-    text_at(dl, ImVec2(p.x + px(14), p.y + px(2)), U(COL_TEXT), elide(title, w - rw - px(20)));
+    Font f(F_bold, tight ? 16.5f : 18.5f);
+    text_at(dl, ImVec2(p.x + px(14), p.y + px(tight ? 3.f : 2.f)), U(COL_TEXT), elide(title, w - rw - px(18)));
     return r;
 }
 const J& current(const J& list) {   // (the period we are in)
@@ -463,12 +467,22 @@ void page_play() {
         for (ImVec2 d : {ImVec2(px(1), px(1)), ImVec2(0, px(2)), ImVec2(-px(1), px(1))}) text_at(dl, ImVec2(at.x + d.x, at.y + d.y), U(COL_BG, 0.45f), s);
         text_at(dl, at, c, s);
     };
+    auto shade = [&](const string& one, const string& two) {   // (behind both lines: the picture has white places)
+        float w;
+        { Font f(T_H2); w = ImGui::CalcTextSize(one.c_str()).x; }
+        { Font f(T_BODY); w = std::min(lw, std::max(w, ImGui::CalcTextSize(two.c_str()).x)); }
+        dl->PushClipRectFullScreen();
+        fx_shadow(dl, ImVec2(o.x, y0 - px(64)), ImVec2(o.x + w, y0 - px(two.empty() ? 52.f : 30.f)), px(20), px(34), 0.60f);
+        dl->PopClipRect();
+    };
     if (!busy) {
         string who = !online ? T("home.offline") : a.in && !a.name.empty() ? TF("home.signed_in", a.name.c_str()) : T("home.not_signed_in");
         string more = T(!online ? "home.offline_sub" : a.in ? "home.online_sub" : "home.login_sub");
+        shade(who, more);
         { Font f(T_H2); over_picture(ImVec2(o.x, y0 - px(74)), U(COL_TEXT), elide(who, lw)); }
         { Font f(T_BODY); over_picture(ImVec2(o.x, y0 - px(42)), U(mix(COL_DIM, COL_TEXT, 0.5f)), elide(more, lw)); }
     } else {
+        shade(T(st.empty() ? "game.playing" : st.c_str()), link.empty() ? "" : T("home.browser_login"));
         { Font f(T_H2); over_picture(ImVec2(o.x, y0 - px(74)), U(theme().a), elide(T(st.empty() ? "game.playing" : st.c_str()), lw)); }
         if (!link.empty()) {
             Font f(T_BODY);
