@@ -123,6 +123,8 @@ string TF(const char* key, ...) {
     va_start(a, key);
     vsnprintf(b, sizeof b, T(key), a);
     va_end(a);
+    size_t n = strlen(b);
+    if (n > 2 && b[n - 1] == '.' && b[n - 2] == '.' && b[n - 3] != '.') b[n - 1] = 0;   // ("... le 5 juil." at the end of a sentence)
     return b;
 }
 
