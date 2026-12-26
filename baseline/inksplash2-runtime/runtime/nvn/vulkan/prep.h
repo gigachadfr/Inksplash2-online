@@ -17,6 +17,7 @@ bool vk_prep_writing(void);
 bool vk_prep_has(uint64_t key);
 VkPipelineCache vk_prep_cache(uint64_t key);    // a cache holding that entry (the caller destroys it); preparation: an empty one; NULL: no entry
 void vk_prep_store(uint64_t key, VkPipelineCache c);   // preparation: the entry = what c holds now
+bool vk_prep_full(void);                        // preparation: this process must end, a new one goes on (prep.c has_dictionary)
 bool vk_prep_claim(uint64_t key);
 void vk_prep_release(uint64_t key);
 bool vk_prep_wait(uint64_t key);

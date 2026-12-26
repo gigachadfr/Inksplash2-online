@@ -42,19 +42,19 @@ const State& look(bool now = false) {
 int run(Job& j, const string& exe, const string& game, const Env& env) {
     std::ofstream log(u8path(state("prepare.log")), std::ios::binary | std::ios::trunc);
     std::error_code ec;
-    int last = -1, same = 0;
+    int last = -1, same = 0, before = 0;
+    std::deque<std::pair<double, int>> seen;   // (the last minute: how fast it goes)
     for (;;) {
-        std::deque<std::pair<double, int>> seen;   // (the last minute: how fast it goes)
         string err;
         int rc = plat::run({exe, "--prepare-shaders"}, env, game, [&](const string& l) {
             int a = 0, b = 0, c = 0, d = 0;
-            float s = 0;
             if (sscanf(l.c_str(), "@@PREP scan %d %d", &a, &b) == 2) {
                 std::lock_guard<std::mutex> g(j.mu);
                 j.step_text = T("prep.scan");
                 j.prog_done = a, j.prog_total = b;
-            } else if (sscanf(l.c_str(), "@@PREP build %d %d %d %d %f", &a, &b, &c, &d, &s) == 5) {
-                g_ready = a, g_total = b, g_failed = d, g_built = c;
+            } else if (sscanf(l.c_str(), "@@PREP build %d %d %d %d", &a, &b, &c, &d) == 4) {
+                double s = (double)SDL_GetTicks() / 1000;
+                g_ready = a, g_total = b, g_failed = d, g_built = before + c;
                 seen.push_back({s, a + d});
                 while (seen.size() > 2 && s - seen.front().first > 60) seen.pop_front();
                 double dt = s - seen.front().first;
@@ -80,15 +80,17 @@ int run(Job& j, const string& exe, const string& game, const Env& env) {
             j.push("@@error " + string(T(err == "write" ? "prep.err_write" : "prep.err_files")));
             return rc;
         }
-        // the graphics driver died on a shader: started again, it tries the ones it was on alone and leaves the culprit aside
+        // 8: it asks for a new process (prep_run.h). Else the graphics driver died on a shader: started again, it tries the ones it was on
+        // alone and leaves the culprit aside
         int done = g_ready + g_failed;
+        before = g_built;
         same = done > last ? 0 : same + 1;
         last = done;
         if (same >= 6) {
             j.push("@@error " + string(T("prep.err_driver")));
             return rc;
         }
-        j.push(T("prep.again"));
+        if (rc != 8) j.push(T("prep.again"));
     }
 }
 }  // namespace
@@ -188,7 +190,7 @@ void prep_card() {
                 flow(T("prep.erase"));
                 if (btn(T("prep.erase"), ICO_TRASH, B_GHOST)) confirm(T("prep.confirm_erase"), [] {
                     std::error_code ec;
-                    for (const char* n : {"bin", "idx", "txt", "try"}) fs::remove(u8path(ipath(I.game) + "/cache/prepared." + n), ec);
+                    for (const char* n : {"bin", "idx", "txt", "try", "code"}) fs::remove(u8path(ipath(I.game) + "/cache/prepared." + n), ec);
                     C.set("prep", "0");
                     look(true);
                 });

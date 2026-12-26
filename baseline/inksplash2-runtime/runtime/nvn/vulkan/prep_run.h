@@ -6,6 +6,8 @@
 // Lines for the launcher (stdout): "@@PREP scan <files done> <files>", "@@PREP build <ready> <total> <built now> <failed> <seconds>",
 // "@@PREP done <ready> <total> <built now> <failed>", "@@PREP error <why>". cache/prepared.txt: "<ready> <total> <failed>" after each
 // run (and every few seconds of one), "stale" when the game found the file made for another driver or card.
+// Ends with 0: done; 8: to be started again at once, it goes on in a new process (prep.c has_dictionary; cache/prepared.code keeps what
+// was found in the game's files meanwhile); 7: the driver hangs; 2 to 4: see "error"; anything else: the driver crashed.
 
 typedef struct { uint64_t hash, fp; uint32_t cmax, csize, compute, pad; } PrepShader;   // (as in the list)
 int prep_scan(const PrepShader *sh, int n, uint8_t **code, int threads, void (*progress)(int done, int total));   // runtime/prep_scan.cpp
@@ -27,11 +29,13 @@ static bool prep_open(bool write) {
     }
     return ok;
 }
-void vk_prep_stats(char *s, size_t n) {   // (log line at intervals: vk_prof_frame)
-    int h = atomic_load(&stat_prep_hit), m = atomic_load(&stat_prep_miss);
-    s[0] = 0;
-    if (h + m) snprintf(s, n, "[prep] %d shaders taken from the prepared file (%.2f ms each), %d refused by the driver and compiled again\n", h,
-                        atomic_load(&stat_prep_ns) / 1e6 / (h + m), m);
+void vk_prep_stats(void) {   // (vk_prof_frame, every 10 s: a line when something new was built)
+    static int last;
+    int h = atomic_load(&stat_prep_hit), m = atomic_load(&stat_prep_miss), o = atomic_load(&stat_prep_none);
+    if (h + m + o == last) return;
+    last = h + m + o;
+    LOG("[prep] since the start: %d shaders taken from the prepared file (%.2f ms each), %d refused by the driver, %d not in it\n", h,
+        h + m ? atomic_load(&stat_prep_ns) / 1e6 / (h + m) : 0.0, m, o);
 }
 
 static struct {
@@ -109,6 +113,37 @@ static bool sl_load(const char *path) {
     free(pk);
     return true;
 }
+// cache/prepared.code: from a process of the preparation to the next: hash, sizes, code; sizes 0: not in the game's files
+static void sl_code_save(const uint8_t *want) {
+    FILE *f = fopen("cache/prepared.code", "wb");
+    if (!f) return;
+    for (uint32_t i = 0; i < sl.nsh; i++) {
+        if (!want[i]) continue;
+        struct { uint64_t hash; uint32_t cmax, csize; } h = {sl.sh[i].hash, sl.code[i] ? sl.sh[i].cmax : 0, sl.code[i] ? sl.sh[i].csize : 0};
+        fwrite(&h, sizeof h, 1, f);
+        if (sl.code[i]) fwrite(sl.code[i], 1, (size_t)h.cmax + h.csize, f);
+    }
+    fclose(f);
+}
+static void sl_code_load(uint8_t *want) {   // (what it has is no longer wanted)
+    FILE *f = fopen("cache/prepared.code", "rb");
+    if (!f) return;
+    struct { uint64_t hash; uint32_t cmax, csize; } h;
+    while (fread(&h, sizeof h, 1, f) == 1) {
+        int k = sl_find(h.hash);
+        if (k < 0 || (h.cmax && (h.cmax != sl.sh[k].cmax || h.csize != sl.sh[k].csize))) break;
+        uint8_t *c = NULL;
+        if (h.cmax) {
+            size_t n = (size_t)h.cmax + h.csize;
+            c = malloc(n);
+            if (!c || fread(c, 1, n, f) != n || hash_words(0x6a09e667f3bcc908ull ^ h.cmax, c, h.cmax) != h.hash) { free(c); break; }   // (a damaged file: the rest is looked for again)
+        }
+        if (!want[k] || sl.code[k]) { free(c); continue; }
+        sl.code[k] = c;
+        want[k] = 0;
+    }
+    fclose(f);
+}
 // "this program is done" for this build of the translator: nothing to look at again (another build translates it to see)
 static uint64_t sl_done_key(uint64_t ckey) {
     uint64_t v[5] = {ckey, HEAP_BASE, gdev_window_size(), sl.stamp, (uint64_t)maxwell_plain};
@@ -171,7 +206,7 @@ static bool sl_program(uint32_t i) {   // false: failed
         build_pipeline_body(&pp);
         if (pp.pipe) vkDestroyPipeline(g_vk.dev, pp.pipe, NULL);
     }
-    if (ok) { vk_prep_mark(prep_mark_key(kv, kf)); sl_done(r.p.ckey); }
+    if (ok && !vk_prep_full()) { vk_prep_mark(prep_mark_key(kv, kf)); sl_done(r.p.ckey); }   // (full: an entry may not have been kept)
     prog_free(p);
     return ok;
 }
@@ -192,7 +227,7 @@ static void sl_compute(uint32_t i) {
     cp->p.vi = cp->si;
     if (cp->si->msl) {
         build_compute(cp);
-        if (atomic_load(&cp->p.state) == 1) {
+        if (atomic_load(&cp->p.state) == 1 && !vk_prep_full()) {
             vk_prep_mark(prep_mark_key(vk_spirv_key(cp->si->msl, STAGE_COMPUTE), 0));
             sl_done(r.ckey);
             vkDestroyPipeline(g_vk.dev, cp->pipe, NULL);
@@ -202,7 +237,8 @@ static void sl_compute(uint32_t i) {
     free(cp);
 }
 static void sl_one(uint32_t i) {
-    atomic_fetch_add(sl_program(i) ? &sl_ready : &sl_failed, 1);
+    bool ok = sl_program(i);
+    if (!vk_prep_full()) atomic_fetch_add(ok ? &sl_ready : &sl_failed, 1);
     atomic_store(&sl_beat, SDL_GetTicksNS());
 }
 static void *sl_worker(void *arg) {
@@ -212,11 +248,11 @@ static void *sl_worker(void *arg) {
 #endif
     SetThreadPriority(GetCurrentThread(), -2);
     if (arg) {   // (the first of them)
-        for (uint32_t i = 0; i < sl.nprog; i++) if (sl.state[i] == 4) sl_one(i);
+        for (uint32_t i = 0; i < sl.nprog && !vk_prep_full(); i++) if (sl.state[i] == 4) sl_one(i);
         atomic_store(&sl_alone, 0);
     }
     while (atomic_load(&sl_alone)) SDL_Delay(20);
-    for (;;) {
+    while (!vk_prep_full()) {
         int i = atomic_fetch_add(&sl_at, 1);
         if (i < (int)sl.ncomp) { sl_compute((uint32_t)i); continue; }
         i -= (int)sl.ncomp;
@@ -289,6 +325,9 @@ static int sl_check(int n) {
             continue;
         }
         un += atomic_load(&p->state) != 2 && !prep_ready(vk_spirv_key(p->vi->msl, STAGE_VERTEX), vk_spirv_key(p->fi->msl, STAGE_FRAGMENT));
+        static int fresh = -1;
+        if (fresh < 0) fresh = getenv("INKSPLASH_PREP_FRESH") ? atoi(getenv("INKSPLASH_PREP_FRESH")) : 0;   // the first n without the file
+        prep_bypass = done < fresh;
         pa_tm_on = true;
         if (atomic_load(&p->state) != 2) compile_program(p);
         pa_tm_on = false;
@@ -357,6 +396,9 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
         if (k >= 0 && !vk_prep_has(sl_done_key(r.ckey))) want[k] = 1;
     }
     free(tried);
+    uint8_t *need = malloc(sl.nsh + 1);
+    memcpy(need, want, sl.nsh + 1);
+    sl_code_load(want);
     int total = (int)sl.nprog, ncpu = SDL_GetNumLogicalCPUCores(), nt = ncpu > 2 ? ncpu - 1 : 1, ram = SDL_GetSystemRAM();
     int by_ram = (ram - 3000) / 450;   // (a driver's compiler takes a few hundred MB per thread)
     if (nt > by_ram) nt = by_ram < 1 ? 1 : by_ram;
@@ -370,7 +412,7 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
         uint8_t **c = calloc(sl.nsh + 1, sizeof *c);
         uint32_t *back = malloc((size_t)(sl.nsh + 1) * 4), nw = 0;
         for (uint32_t i = 0; i < sl.nsh; i++) if (want[i]) { back[nw] = i; w[nw++] = sl.sh[i]; }
-        int found = prep_scan(w, (int)nw, c, nt, sl_scan_progress);
+        int found = nw ? prep_scan(w, (int)nw, c, nt, sl_scan_progress) : 0;
         for (uint32_t i = 0; i < nw; i++) sl.code[back[i]] = c[i];
         free(w); free(c); free(back);
         LOG("[prep] %d of %u shaders found in the game's files in %.1f s\n", found, nw, (SDL_GetTicksNS() - t) / 1e9);
@@ -397,7 +439,15 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
         }
         if (sl_try) fclose(sl_try);
         remove("cache/prepared.try");
+        if (vk_prep_full()) {
+            sl_status(total);
+            struct stat sb;
+            if (stat("cache/prepared.code", &sb)) sl_code_save(need);
+            LOG("[prep] %d of %d ready after %.1f s: a new process goes on\n", atomic_load(&sl_ready), total, (SDL_GetTicksNS() - sl_t0) / 1e9);
+            return 8;
+        }
     }
+    remove("cache/prepared.code");
     sl_status(total);
     uint64_t bytes;
     uint32_t n = vk_prep_count(&bytes);

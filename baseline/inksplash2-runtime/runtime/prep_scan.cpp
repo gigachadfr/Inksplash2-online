@@ -191,6 +191,8 @@ int prep_main() {
 #endif
     };
     // everything else on the PC goes first
+    if (getenv("INKSPLASH_PREP_CHECK")) {}   // (that test measures times)
+    else {
 #ifdef _WIN32
     // (not the idle class: Windows 11 would put the program in "efficiency mode", many times slower; that mode is refused explicitly)
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
@@ -203,6 +205,7 @@ int prep_main() {
     sched_param sp{};
     (void)!sched_setscheduler(0, SCHED_IDLE, &sp);
 #endif
+    }
     env("LARECOMP_HIDDEN", "1");
     env("__GL_SHADER_DISK_CACHE", "0");       // (ours is the only copy needed: the driver's own cache is shared by every game and limited in size)
     env("MESA_SHADER_CACHE_DISABLE", "true");

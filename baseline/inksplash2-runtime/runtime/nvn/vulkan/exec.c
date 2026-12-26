@@ -513,6 +513,7 @@ static void ring_retire(void);
 // ---- LARECOMP_GPUPROF_AT=<frame>: GPU time per pass / dispatch / copy of that frame, logged as "[gpuprof]".
 // A timestamp (ALL_COMMANDS: after everything before it) at each mark; a row = the work since the previous mark.
 bool g_gpuprof_frame;
+void vk_prep_stats(void);   // (prep_run.h)
 volatile int g_gpuprof_request;   // (vk_prof_frame, LARECOMP_GPUPROF_SLOW: profile the next frame)
 static VkQueryPool gp_qp;
 static int gp_n;
@@ -1547,6 +1548,7 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
             if (total || queued)
                 LOG("[compile] last 10 s: %s; up to %d at once; game shader work queued %d; %s%s\n", total ? line : "no builds", most, queued,
                     g_vk.gpl ? "pipeline libraries" : "no pipeline libraries", getenv("LARECOMP_VK_OPT") ? ", SPIR-V optimised" : "");
+            vk_prep_stats();
         }
     }
     static uint64_t hitch_ns;  // LARECOMP_HITCH_MS: log threshold (default 50 ms; 20 shows the late frames of a 60 fps run)
@@ -2683,10 +2685,16 @@ static uint64_t prep_mark_key(uint64_t a, uint64_t b) {
     return hash_words(0x9b05688c2b3e6c1full, v, sizeof v) | 1;
 }
 static bool prep_ready(uint64_t a, uint64_t b) { return vk_prep_has(prep_mark_key(a, b)); }
-static _Atomic int stat_prep_hit, stat_prep_miss;   // entries the driver took / compiled again all the same
+static _Atomic int stat_prep_hit, stat_prep_miss, stat_prep_none;   // entries the driver took / compiled again all the same / not in the file
 static _Atomic uint64_t stat_prep_ns;
 // What a pipeline is created with: its prepared entry (or, in the preparation, an empty cache to fill), else the common cache.
-static VkPipelineCache prep_begin(uint64_t key) { return key ? vk_prep_cache(key) : VK_NULL_HANDLE; }
+static bool prep_bypass;   // (tests)
+static VkPipelineCache prep_begin(uint64_t key) {
+    if (prep_bypass) return VK_NULL_HANDLE;
+    VkPipelineCache c = key ? vk_prep_cache(key) : VK_NULL_HANDLE;
+    if (key && !c) atomic_fetch_add(&stat_prep_none, 1);
+    return c;
+}
 static void prep_end(uint64_t key, VkPipelineCache c, bool ok, const VkPipelineCreationFeedback *fb, uint64_t t0) {
     if (!c) return;
     if (vk_prep_writing()) {
@@ -2697,6 +2705,9 @@ static void prep_end(uint64_t key, VkPipelineCache c, bool ok, const VkPipelineC
         atomic_fetch_add(hit ? &stat_prep_hit : &stat_prep_miss, 1);
         atomic_fetch_add(&stat_prep_ns, SDL_GetTicksNS() - t0);
         if (!hit) vkMergePipelineCaches(g_vk.dev, g_vk.pcache, 1, &c);   // (compiled just now: into the session's cache)
+        static int why = -1;
+        if (why < 0) why = getenv("INKSPLASH_PREP_WHY") != NULL;   // (tests) which entries the driver took or refused
+        if (why) LOG("[prepwhy] %016llx %s %.2f ms flags %x\n", (unsigned long long)key, hit ? "taken" : "refused", (SDL_GetTicksNS() - t0) / 1e6, fb->flags);
     }
     vkDestroyPipelineCache(g_vk.dev, c, NULL);
 }
