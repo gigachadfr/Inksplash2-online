@@ -187,9 +187,7 @@ int bind_row(const string& label, const vector<string>& names, int slots, int wa
         }
         ImGui::PopID();
     }
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + H));
-    ImGui::Dummy(ImVec2(W, 0));
-    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + H));
+    row_end(ImVec2(p.x, p.y + H), W);
     return clicked;
 }
 void hint_line(const string& wait_text, const char* hint) {

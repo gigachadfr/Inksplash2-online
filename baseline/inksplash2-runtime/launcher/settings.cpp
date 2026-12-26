@@ -142,9 +142,7 @@ void set_row(const string& label, const string& help, float cw, const std::funct
     ImGui::PushID(label.c_str());
     control(w);
     ImGui::PopID();
-    ImGui::SetCursorScreenPos(ImVec2(p.x, y + h + px(9)));
-    ImGui::Dummy(ImVec2(W, 0));
-    ImGui::SetCursorScreenPos(ImVec2(p.x, y + h + px(9)));
+    row_end(ImVec2(p.x, y + h + px(9)), W);
 }
 bool set_toggle(const string& label, const string& help, bool* v) {
     bool r = false;

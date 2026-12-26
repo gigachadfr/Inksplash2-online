@@ -253,6 +253,9 @@ int main(int argc, char** argv) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigInputTextCursorBlink = false;   // (the window is not drawn again while nothing moves)
     io.IniFilename = nullptr;
+#ifndef INKSPLASH_DEV_BUILD
+    io.ConfigErrorRecoveryEnableTooltip = io.ConfigErrorRecoveryEnableDebugLog = false;   // (ImGui's messages for programmers)
+#endif
     auto scale = [&] {   // the interface follows the screen's scale and the player's zoom (settings)
         float d = shot.empty() ? SDL_GetWindowDisplayScale(g_win) / std::max(0.5f, SDL_GetWindowPixelDensity(g_win)) : 1.f;
         float z = (float)atof(C.get("ui_zoom", "1").c_str());

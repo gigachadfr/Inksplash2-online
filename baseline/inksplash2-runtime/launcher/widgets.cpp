@@ -347,6 +347,14 @@ void gap(float h) {   // (h more than the usual space)
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(h) - ImGui::GetStyle().ItemSpacing.y);
     ImGui::Dummy(ImVec2(0, 0));
 }
+// Not SetCursorScreenPos() alone after the last item: at 125 % or 150 % the point falls between two pixels, just past what
+// ImGui counted, and it then shows its red message for programmers over the page.
+void row_end(ImVec2 at, float w) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));
+    ImGui::SetCursorScreenPos(ImVec2(at.x, std::floor(at.y)));
+    ImGui::Dummy(ImVec2(w, 0));
+    ImGui::PopStyleVar();
+}
 void label_dim(const string& s, Txt t) {
     Font f(t);
     ImGui::PushStyleColor(ImGuiCol_Text, COL_DIM);

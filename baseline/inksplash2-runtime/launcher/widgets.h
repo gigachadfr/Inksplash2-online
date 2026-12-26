@@ -112,6 +112,7 @@ void empty_state(const char* icon, const string& title, const string& text);
 void title_sub(const string& title, const string& sub);
 void label_dim(const string& s, Txt t = T_SMALL);      // small grey text, wrapped
 void gap(float h);
+void row_end(ImVec2 at, float w);   // (the next item starts exactly there; the window grows to it)
 void avatar_draw(ImDrawList* dl, ImVec2 center, float r, SDL_Texture* t, const string& name, float a = 1);
 
 // a card: rounded panel with its padding, as wide as asked (0: what is left), as high as its content (0) or h
