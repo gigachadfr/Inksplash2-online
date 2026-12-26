@@ -58,6 +58,15 @@ void updates_frame();                // the hourly check, a build to resume, the
 bool rebuild_paused();
 void rebuild_pause_for_game(bool online);   // Play during a build: stops it, starts the game, resumes afterwards
 bool job_is_rebuild();
+void paused_for_game(const char* what);     // (prepare.cpp: its task has just been stopped for the game)
+const char* paused_what();
+
+// ---------------------------------------------------------------- prepare.cpp: the game's shaders, built before playing
+void prep_start();
+void prep_pause(bool online);        // stops it, starts the game; it goes on afterwards
+void prep_frame();                   // goes on by itself: after a game, an update, a new graphics driver
+bool prep_offer();                   // to propose on the Play page: never answered
+void prep_card();                    // (tools page)
 
 // ---------------------------------------------------------------- accounts.cpp
 struct Acct {

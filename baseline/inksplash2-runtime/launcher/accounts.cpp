@@ -134,7 +134,7 @@ void account_seen(const string& name, uint64_t pid, const string& avatar) {
 bool login_running() { return g_login; }
 // inksplash2-login into dir; then, on the main thread, done(ok)
 static void login_into(const string& dir, bool relogin, const char* title, std::function<void(bool)> done) {
-    if (g_job.running) { toast(TK_INFO, T("job.busy")); return; }
+    if (job_busy()) { toast(TK_INFO, T("job.busy")); return; }
     std::error_code ec;
     fs::create_directories(u8path(dir + "/online"), ec);
     g_login = true;

@@ -1112,7 +1112,7 @@ static void emit_tld4(Ctx *c, uint64_t w) {
     int target = (int)bits(w, 29, 2), toff = (int)bits(w, 54, 2), comp = (int)bits(w, 56, 2);
     bool array = bits(w, 28, 1), dc = bits(w, 50, 1);
     if (bits(w, 51, 3) != 7) { fail(c, "tld4 with a sparse predicate"); return; }
-    if (toff >= 2) { fail(c, "tld4 ptp offsets"); return; }
+    if (toff == 3) { fail(c, "tld4 offset mode 3"); return; }
     int type = tex_type_of(target, array), ncoord = target == 0 ? 1 : target == 1 ? 2 : 3;
     int slot = tex_slot(c, index, type, dc, array);
     char cs[3][40], lay[96], offv[96], drv[48], cmp[4], gcall[4096];
@@ -1121,8 +1121,22 @@ static void emit_tld4(Ctx *c, uint64_t w) {
     if (array) { sprintf(lay, "min(uint(r%d) & 0xffffu, uint(tsize%d(0).z) - 1u)", a, slot); c->reg_used[a] = 1; ar = a + 1; layp = lay; }
     for (int i = 0; i < ncoord; i++) { sprintf(cs[i], "as_type<float>(r%d)", ar + i); c->reg_used[ar + i] = 1; co[i] = cs[i]; }
     if (toff == 1) { c->reg_used[p] = 1; sprintf(offv, "int2(int(r%d << 26) >> 26, int(r%d << 18) >> 26)", p, p); offp = offv; p++; }
+    int four = p;
+    if (toff == 2) { c->reg_used[p] = c->reg_used[p + 1] = 1; p += 2; }
     if (dc) { c->reg_used[p] = 1; sprintf(drv, "as_type<float>(r%d)", p); drp = drv; p++; }
     sprintf(cmp, "%d", comp);
+    if (toff == 2) {   // .PTP (Splatoon 2): an offset per component, (x, y) in signed 6-bit fields every 8 bits; each takes the i0j0 texel there
+        sp(&c->body, "    { vec4 g_;\n");
+        for (int i = 0; i < 4; i++) {
+            int o = four + i / 2, sh = i & 1 ? 10 : 26;
+            sprintf(offv, "int2(int(r%d << %d) >> 26, int(r%d << %d) >> 26)", o, sh, o, sh - 8);
+            glsl_sample(c, gcall, slot, co, layp, drp, 3, cmp, offv);
+            sp(&c->body, "    g_[%d] = (%s).w;\n", i, gcall);
+        }
+        write_tex_result(c, slot, "g_", mask, d, RZ, false, false);
+        sp(&c->body, "    }\n");
+        return;
+    }
     glsl_sample(c, gcall, slot, co, layp, drp, 3, cmp, offp);
     write_tex_result(c, slot, gcall, mask, d, RZ, false, false);
 }
@@ -1146,10 +1160,25 @@ static void emit_tld4s(Ctx *c, uint64_t w) {
     write_tex_result(c, slot, gcall, 0xF, da, db, true, f16);
 }
 // TMML: elements 0/1 (LOD, LOD relative to the base level) as 8.8 fixed point, 2/3 as float; compacted writes.
-static void emit_tmml(Ctx *c, uint64_t w) {
+// TMML.B (Splatoon 2, ~1 % of its programs; every draw of theirs was skipped before 2026-12-26): the handle is in Rb. The game only takes
+// it from the bound textures' own handles, MOV Rb, c2[0x20 + 8 * slot] a few instructions before: the same as TMML with that index.
+static int handle_index(const Ctx *c, int reg, uint32_t pc) {   // -1: from somewhere else
+    const uint64_t *code = (const uint64_t *)c->code;
+    for (size_t k = pc / 8; k-- > 0;) {
+        if (k % 4 == 0) continue;
+        uint64_t v = code[k], op = v >> 52;
+        if (op == 0xe24 || op == 0xe25 || op == 0xe34 || op == 0xe35 || (v & 0xfff8000000000000ull) == 0xf0f8000000000000ull) return -1;   // (flow)
+        if ((int)bits(v, 0, 8) != reg) continue;
+        if ((v & 0xfff8000000000000ull) != 0x4c98000000000000ull || bits(v, 16, 4) != PT || bits(v, 39, 4) != 15 || bits(v, 34, 5) != 2) return -1;
+        uint32_t o = (uint32_t)bits(v, 20, 14) * 4;
+        return o >= 0x20 && o < 0x20 + 32 * 8 && !(o & 7) ? (int)(o / 4) : -1;
+    }
+    return -1;
+}
+static void emit_tmml(Ctx *c, uint64_t w, int handle) {   // handle: the texture's index (.B), else -1
     if (!c->glsl) { fail(c, "tmml without glsl"); return; }
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
-    uint32_t index = (uint32_t)bits(w, 36, 13), mask = (uint32_t)bits(w, 31, 4);
+    uint32_t index = handle >= 0 ? (uint32_t)handle : (uint32_t)bits(w, 36, 13), mask = (uint32_t)bits(w, 31, 4);
     int target = (int)bits(w, 29, 2);
     bool array = bits(w, 28, 1);
     int ncoord = target == 0 ? 1 : target == 1 ? 2 : 3;
@@ -1322,7 +1351,11 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0xdf00000000000000ull, 0xff40000000000000ull)) {  // TLD4S (TotK)
         emit_tld4s(c, w);
     } else if (OPM(0xdf58000000000000ull, 0xfff8000000000000ull)) {  // TMML (TotK)
-        emit_tmml(c, w);
+        emit_tmml(c, w, -1);
+    } else if (OPM(0xdf60000000000000ull, 0xfff8000000000000ull)) {  // TMML.B
+        int h = handle_index(c, (int)bits(w, 20, 8), pc);
+        if (h < 0) fail(c, "tmml.b with a handle from elsewhere");
+        else emit_tmml(c, w, h);
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull)) {  // TXQ
         uint32_t index = (uint32_t)bits(w, 36, 13);
         int qt = (int)bits(w, 22, 6);
@@ -3070,6 +3103,8 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     // find the end: the last EXIT followed by self-branch padding, or max_size
     size_t n = (max_size - (code - blob)) / 8;
     if (n > 65536) n = 65536;
+    c->code = code;
+    c->ninsts = n;
     size_t end = 0;
     for (size_t i = 0; i < n; i++) {
         uint64_t w = ((const uint64_t *)code)[i];

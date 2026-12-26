@@ -49,7 +49,7 @@ static Env read_env_file(const string& p) {
     }
     return e;
 }
-static void env_set(Env& e, const string& k, const string& v) {
+void env_set(Env& e, const string& k, const string& v) {
     for (auto& kv : e)
         if (kv.first == k) {
             kv.second = v;
@@ -123,6 +123,33 @@ static void rotate_logs(const string& st) {
     for (const char* n : {"splat2.more.log", "splat2.more.prev.log", "splat2.short.log"}) fs::remove(d / n, ec);
 }
 
+Env game_env() {
+    string game = ipath(I.game), st = state("");
+    Env env = {
+        {"INKSPLASH_IMG", game + "/data/img"},
+        {"INKSPLASH_ROMFS", game + "/data/romfs"},
+        {"INKSPLASH_AOC_DIR", game + "/data/aoc"},
+        {"INKSPLASH_USERDATA", userdata_dir()},   // (of the account in use)
+        {"INKSPLASH_LANG", C.get("INKSPLASH_LANG").empty() ? g_lang : C.get("INKSPLASH_LANG")},   // ("": the launcher's)
+        {"INKSPLASH_LIFT_ALL", "1"},
+        {"INKSPLASH_NVN_INT", "0=53"},
+        {"INKSPLASH_FPS", "0"},
+        {"INKSPLASH_AUX", "bypass"},
+        {"INKSPLASH_SHADOW_SCALE", "1"},
+        {"LARECOMP_SYNC_SHADERS", "persistent"},
+        {"LARECOMP_OCCLUSION", "real"},
+        {"-INKSPLASH_SETTINGS_FILE", ""},
+    };
+    settings_env(env);   // (the launcher's settings; the graphics ones are in recomp_settings.ini)
+    for (auto& kv : read_env_file(st + "/options.txt")) env_set(env, kv.first, kv.second);   // (advanced, as Play.bat)
+#ifndef _WIN32
+    string lib = game + "/lib";
+    const char* old = getenv("LD_LIBRARY_PATH");
+    env_set(env, "LD_LIBRARY_PATH", lib + (old && *old ? ":" + string(old) : ""));
+#endif
+    return env;
+}
+
 void game_start(bool online) {
     if (G.running || G.starting) return;
     G.starting = true;
@@ -153,28 +180,7 @@ void game_start(bool online) {
                 return;
             }
         }
-        Env env = {
-            {"INKSPLASH_IMG", game + "/data/img"},
-            {"INKSPLASH_ROMFS", game + "/data/romfs"},
-            {"INKSPLASH_AOC_DIR", game + "/data/aoc"},
-            {"INKSPLASH_USERDATA", user},
-            {"INKSPLASH_LANG", C.get("INKSPLASH_LANG").empty() ? g_lang : C.get("INKSPLASH_LANG")},   // ("": the launcher's)
-            {"INKSPLASH_LIFT_ALL", "1"},
-            {"INKSPLASH_NVN_INT", "0=53"},
-            {"INKSPLASH_FPS", "0"},
-            {"INKSPLASH_AUX", "bypass"},
-            {"INKSPLASH_SHADOW_SCALE", "1"},
-            {"LARECOMP_SYNC_SHADERS", "persistent"},
-            {"LARECOMP_OCCLUSION", "real"},
-            {"-INKSPLASH_SETTINGS_FILE", ""},
-        };
-        settings_env(env);   // (the launcher's settings; the graphics ones are in recomp_settings.ini)
-        for (auto& kv : read_env_file(st + "/options.txt")) env_set(env, kv.first, kv.second);   // (advanced, as Play.bat)
-#ifndef _WIN32
-        string lib = game + "/lib";
-        const char* old = getenv("LD_LIBRARY_PATH");
-        env_set(env, "LD_LIBRARY_PATH", lib + (old && *old ? ":" + string(old) : ""));
-#endif
+        Env env = game_env();
         // online: the account and the server's settings (inksplash2-login: Discord in the browser the first time)
         if (online && !I.server.empty()) {
             status("game.connecting");

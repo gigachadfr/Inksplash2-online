@@ -244,9 +244,14 @@ vector<string> Job::tail(size_t n) {
     for (size_t i = s; i < lines.size(); i++) o.push_back(lines[i]);
     return o;
 }
-bool job_start(const string& title, std::function<int(Job&)> fn, std::function<void(Job&)> on_done) {
-    if (g_job.running) return false;
+static std::atomic<bool> g_yields{false};
+static std::mutex g_next_mu;
+static std::function<void()> g_next;   // waits for the job that gives way to it
+bool job_yields() { return g_job.running && g_yields; }
+bool job_busy() { return g_job.running && !g_yields; }
+static void job_begin(const string& title, std::function<int(Job&)> fn, std::function<void(Job&)> on_done, bool yields) {
     g_job.reset(title);
+    g_yields = yields;
     g_job.running = true;
     g_job.done = false;
     lg("job start: %s", title.c_str());
@@ -254,10 +259,34 @@ bool job_start(const string& title, std::function<int(Job&)> fn, std::function<v
         int st = fn(g_job);
         g_job.status = st;
         lg("job end: %s: %d", g_job.title.c_str(), st);
-        g_job.running = false;
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> g(g_next_mu);
+            next.swap(g_next);
+            if (!next) g_job.running = false;
+        }
+        if (next) {
+            g_job.status = JOB_GAVE_WAY;
+            if (on_done) on_done(g_job);
+            next();
+            return;
+        }
         g_job.done = true;
         if (on_done) on_done(g_job);
     }).detach();
+}
+bool job_start(const string& title, std::function<int(Job&)> fn, std::function<void(Job&)> on_done, bool yields) {
+    bool waits = false;
+    {
+        std::lock_guard<std::mutex> g(g_next_mu);
+        if (g_job.running) {
+            if (!g_yields || yields || g_next) return false;
+            g_next = [=] { job_begin(title, fn, on_done, false); };
+            waits = true;
+        }
+    }
+    if (waits) job_cancel();
+    else job_begin(title, fn, on_done, yields);
     return true;
 }
 int job_run(Job& j, const vector<string>& argv, const Env& env, const string& cwd) {

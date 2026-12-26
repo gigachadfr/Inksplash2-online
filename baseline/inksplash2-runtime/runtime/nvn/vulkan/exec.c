@@ -2676,8 +2676,13 @@ static uint64_t prep_lib_key(const Prog *p, int s) {
     uint64_t v[2] = {p->spv_key[s], prep_binds_hash(p, s)};
     return hash_words(0xa54ff53a5f1d36f1ull + (uint64_t)s, v, sizeof v) | 1;
 }
-static uint64_t prep_mark_key(uint64_t spv_key) { return hash_words(0x9b05688c2b3e6c1full, &spv_key, 8) | 1; }   // "this stage is prepared"
-static bool prep_stage_ready(uint64_t spv_key) { return vk_prep_has(prep_mark_key(spv_key)); }
+// "these two stages together are prepared" (a stage alone does not tell: how its buffers are bound depends on how many the other has);
+// compute: b = 0
+static uint64_t prep_mark_key(uint64_t a, uint64_t b) {
+    uint64_t v[2] = {a, b};
+    return hash_words(0x9b05688c2b3e6c1full, v, sizeof v) | 1;
+}
+static bool prep_ready(uint64_t a, uint64_t b) { return vk_prep_has(prep_mark_key(a, b)); }
 static _Atomic int stat_prep_hit, stat_prep_miss;   // entries the driver took / compiled again all the same
 static _Atomic uint64_t stat_prep_ns;
 // What a pipeline is created with: its prepared entry (or, in the preparation, an empty cache to fill), else the common cache.
@@ -3054,7 +3059,7 @@ static void translate_program(void *arg) {
     if (p->translate_only) return;
     if (p->inline_compile) compile_program(p);
     else if (p->sync_try && ((vk_spirv_cached(p->vi->msl, STAGE_VERTEX) && vk_spirv_cached(p->fi->msl, STAGE_FRAGMENT)) ||
-                             (vk_prep_on() && prep_stage_ready(vk_spirv_key(p->vi->msl, STAGE_VERTEX)) && prep_stage_ready(vk_spirv_key(p->fi->msl, STAGE_FRAGMENT))))) {
+                             (vk_prep_on() && prep_ready(vk_spirv_key(p->vi->msl, STAGE_VERTEX), vk_spirv_key(p->fi->msl, STAGE_FRAGMENT))))) {
         compile_program(p);   // (SPIR-V + driver cache hits after the archive warm-up: no skipped draw, no held frame)
         prog_sync_note(p, t0, true);
     } else {
@@ -7096,7 +7101,7 @@ static CsProg *compute_program(NvnProgram *np) {
     // skipping the dispatch, which holds the frame (the user's 10-15 PC session: 20 holds for a compute shader alone)
     // ("persistent" mode: compute builds block, a skipped dispatch is lost work: the BC encodes at the tutorial)
     if (vk_spirv_cached(cp->si->msl, STAGE_COMPUTE) || shader_mode() == 2 ||
-        (vk_prep_on() && prep_stage_ready(vk_spirv_key(cp->si->msl, STAGE_COMPUTE)))) build_compute(cp);
+        (vk_prep_on() && prep_ready(vk_spirv_key(cp->si->msl, STAGE_COMPUTE), 0))) build_compute(cp);
     else run_job(build_compute, cp);
     return cp;
 }

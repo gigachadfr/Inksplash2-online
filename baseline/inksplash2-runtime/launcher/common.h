@@ -145,8 +145,12 @@ struct Job {
 };
 extern Job g_job;
 extern bool g_job_echo;   // job output also printed (--install without a window)
-// run a function on a thread as the current job; returns false when one is already running
-bool job_start(const string& title, std::function<int(Job&)> fn, std::function<void(Job&)> on_done = nullptr);
+// run a function on a thread as the current job; returns false when one is already running. A job that yields (the preparation of the
+// shaders) is stopped by the next one asked for, which starts right after it; its on_done then sees the status JOB_GAVE_WAY
+enum { JOB_GAVE_WAY = -1000 };
+bool job_start(const string& title, std::function<int(Job&)> fn, std::function<void(Job&)> on_done = nullptr, bool yields = false);
+bool job_yields();   // the current one gives way
+bool job_busy();     // a job runs that the player has to wait for
 int job_run(Job& j, const vector<string>& argv, const Env& env = {}, const string& cwd = "");   // one program inside a job
 void job_cancel();
 
@@ -224,6 +228,8 @@ void send_report();
 string account_name();   // online/account.txt name= (never the token)
 bool signed_in();
 void settings_env(Env& env);   // settings.cpp: the launcher's settings as environment variables
+Env game_env();                // what the game is started with (without the account's part)
+void env_set(Env& e, const string& k, const string& v);
 
 // move.cpp: the install to another folder
 string move_target(const string& picked, string& problem);   // the folder it would get; problem: "" when it can go there

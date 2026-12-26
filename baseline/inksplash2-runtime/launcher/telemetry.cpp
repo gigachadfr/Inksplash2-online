@@ -211,7 +211,7 @@ void diagnostics_page() {
     set_card("d4", "diag.help", COL_PINK);
     label_dim(T("diag.help_h"));
     gap(2);
-    ImGui::BeginDisabled(!account().in || I.server.empty() || g_job.running);
+    ImGui::BeginDisabled(!account().in || I.server.empty() || job_busy());
     if (btn(T("home.send_report"), ICO_PAPER_PLANE_TILT, B_INK)) send_report();
     ImGui::EndDisabled();
     if (!account().in) tip(T("home.not_signed_in"));

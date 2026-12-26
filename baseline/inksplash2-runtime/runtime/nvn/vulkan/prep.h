@@ -21,4 +21,10 @@ bool vk_prep_claim(uint64_t key);
 void vk_prep_release(uint64_t key);
 bool vk_prep_wait(uint64_t key);
 void vk_prep_mark(uint64_t key);                       // preparation: an entry without data ("this shader is ready")
+void vk_prep_list(uint64_t key, const uint64_t *keys, int n);   // preparation: an entry that is a list of keys...
+int vk_prep_listed(uint64_t key, uint64_t *keys, int max);      // ...read back
+extern _Thread_local uint64_t vk_prep_seen[32];        // preparation: the entries this thread asked for or made since it set the count to 0
+extern _Thread_local int vk_prep_nseen, vk_prep_made;  // (made: those it wrote)
+// End of a complete preparation: when much of the file is entries of older versions of the game, writes it again with those of keep only.
+void vk_prep_clean(uint64_t *keep, size_t n);
 uint32_t vk_prep_count(uint64_t *bytes);

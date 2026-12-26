@@ -41,11 +41,12 @@ static struct {
     uint8_t **code;
     uint32_t *first, *next;   // a program's pipelines: 1 + index, chained
     uint64_t *skey;           // sorted hashes -> index
-    uint8_t *state;           // per program: 0 to do, 1 ready before this run, 2 left aside (kept crashing), 3 code not found
+    uint8_t *state;           // per program: 0 to do, 1 ready before this run, 2 left aside (kept crashing), 3 code not found, 4 suspect: tried alone first
+    uint32_t nsus;
     uint64_t stamp;
     int todo;
 } sl;
-static _Atomic int sl_at, sl_ready, sl_built, sl_failed, sl_running;
+static _Atomic int sl_at, sl_ready, sl_built, sl_failed, sl_running, sl_alone;   // (alone: the suspects are being tried, one at a time)
 static _Atomic uint64_t sl_beat;
 static FILE *sl_try;
 static uint64_t sl_t0;
@@ -116,15 +117,29 @@ static uint64_t sl_done_key(uint64_t ckey) {
 static bool sl_whole(const PipeKey *k) {   // (gpl_linkable without the program)
     return !(g_vk.gpl && k->poly_fill && (!k->depth_clamp || vk_dyn_clamp) && k->samples == VK_SAMPLE_COUNT_1_BIT && !k->a2c);
 }
+// cache/prepared.try: the programs begun. When a driver's compiler crashes, every program it was on is there without being done: the
+// next run tries those alone, one after the other, and the one that crashes twice more is left aside (8 per try alone, 1 otherwise).
 static void sl_note_try(uint64_t ck) {
     static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    uint64_t v[8];
+    int n = atomic_load(&sl_alone) ? 8 : 1;
+    for (int i = 0; i < n; i++) v[i] = ck;
     pthread_mutex_lock(&m);
-    if (sl_try) { fwrite(&ck, 8, 1, sl_try); fflush(sl_try); }
+    if (sl_try) { fwrite(v, 8, (size_t)n, sl_try); fflush(sl_try); }
     pthread_mutex_unlock(&m);
+}
+// (its list of the entries it needs: what the cleaning of the file keeps)
+static void sl_done(uint64_t ckey) {
+    uint64_t k[32];
+    int n = vk_prep_nseen;
+    memcpy(k, vk_prep_seen, sizeof k);
+    vk_prep_list(sl_done_key(ckey), k, n);
+    if (vk_prep_made > 1) atomic_fetch_add(&sl_built, 1);   // (1: the list itself)
 }
 static bool sl_program(uint32_t i) {   // false: failed
     PcProg2 r;
     memcpy(&r, sl.prog + (size_t)i * sizeof r, sizeof r);
+    vk_prep_nseen = vk_prep_made = 0;
     int s0 = sl_find(r.p.code_hash[0]), s1 = sl_find(r.p.code_hash[1]);
     Prog *p = calloc(1, sizeof *p);
     p->vkey = r.p.vkey;
@@ -138,34 +153,25 @@ static bool sl_program(uint32_t i) {   // false: failed
     translate_unlocked = false;
     if (atomic_load(&p->state) == 2) { prog_free(p); return false; }
     uint64_t kv = vk_spirv_key(p->vi->msl, STAGE_VERTEX), kf = vk_spirv_key(p->fi->msl, STAGE_FRAGMENT);
-    bool whole = false;
-    for (uint32_t j = sl.first[i]; j && !whole; j = sl.next[j - 1]) {
+    sl_note_try(r.p.ckey);
+    static int die = -2;   // (tests) INKSPLASH_PREP_CRASH=<n>: the driver's compiler "crashes" on the list's nth program
+    if (die == -2) { const char *e = getenv("INKSPLASH_PREP_CRASH"); die = e ? atoi(e) : -1; }
+    if (die == (int)i) abort();
+    compile_program(p);   // (the driver is only asked for the libraries the file does not have)
+    bool ok = atomic_load(&p->state) == 1 && (!g_vk.gpl || atomic_load(&p->lib_state) == 2);
+    for (uint32_t j = sl.first[i]; ok && j; j = sl.next[j - 1]) {   // its whole pipelines
         PcPipe pr;
         memcpy(&pr, sl.pipe + (size_t)(j - 1) * sizeof pr, sizeof pr);
-        whole = sl_whole(&pr.k);
+        if (!sl_whole(&pr.k)) continue;
+        Pipe pp;
+        memset(&pp, 0, sizeof pp);
+        pp.k = pr.k;
+        pp.k.prog = p;
+        if (vk_prep_has(prep_pipe_key(&pp.k))) continue;
+        build_pipeline_body(&pp);
+        if (pp.pipe) vkDestroyPipeline(g_vk.dev, pp.pipe, NULL);
     }
-    bool ok = true;
-    // (its whole pipelines are named after both stages' text + state: looked at one by one below)
-    if (whole || !prep_stage_ready(kv) || !prep_stage_ready(kf)) {
-        sl_note_try(r.p.ckey);
-        compile_program(p);
-        ok = atomic_load(&p->state) == 1 && (!g_vk.gpl || atomic_load(&p->lib_state) == 2);
-        for (uint32_t j = sl.first[i]; ok && j; j = sl.next[j - 1]) {
-            PcPipe pr;
-            memcpy(&pr, sl.pipe + (size_t)(j - 1) * sizeof pr, sizeof pr);
-            if (!sl_whole(&pr.k)) continue;
-            Pipe pp;
-            memset(&pp, 0, sizeof pp);
-            pp.k = pr.k;
-            pp.k.prog = p;
-            uint64_t key = prep_pipe_key(&pp.k);
-            if (vk_prep_has(key)) continue;
-            build_pipeline_body(&pp);
-            if (pp.pipe) vkDestroyPipeline(g_vk.dev, pp.pipe, NULL);
-        }
-        if (ok) { vk_prep_mark(prep_mark_key(kv)); vk_prep_mark(prep_mark_key(kf)); atomic_fetch_add(&sl_built, 1); }
-    }
-    if (ok) vk_prep_mark(sl_done_key(r.p.ckey));
+    if (ok) { vk_prep_mark(prep_mark_key(kv, kf)); sl_done(r.p.ckey); }
     prog_free(p);
     return ok;
 }
@@ -174,6 +180,7 @@ static void sl_compute(uint32_t i) {
     memcpy(&r, sl.comp + (size_t)i * sizeof r, sizeof r);
     int s = sl_find(r.code_hash);
     if (s < 0 || !sl.code[s] || vk_prep_has(sl_done_key(r.ckey))) return;
+    vk_prep_nseen = vk_prep_made = 0;
     CsProg *cp = calloc(1, sizeof *cp);
     memcpy(cp->local, r.local, sizeof cp->local);
     ShaderKey k = {0};
@@ -186,29 +193,36 @@ static void sl_compute(uint32_t i) {
     if (cp->si->msl) {
         build_compute(cp);
         if (atomic_load(&cp->p.state) == 1) {
-            vk_prep_mark(prep_mark_key(vk_spirv_key(cp->si->msl, STAGE_COMPUTE)));
-            vk_prep_mark(sl_done_key(r.ckey));
+            vk_prep_mark(prep_mark_key(vk_spirv_key(cp->si->msl, STAGE_COMPUTE), 0));
+            sl_done(r.ckey);
             vkDestroyPipeline(g_vk.dev, cp->pipe, NULL);
         }
     }
     maxwell_free(cp->si);
     free(cp);
 }
+static void sl_one(uint32_t i) {
+    atomic_fetch_add(sl_program(i) ? &sl_ready : &sl_failed, 1);
+    atomic_store(&sl_beat, SDL_GetTicksNS());
+}
 static void *sl_worker(void *arg) {
-    (void)arg;
     { extern _Thread_local int vk_compile_bg; vk_compile_bg = 1; }
 #ifndef _WIN32
     { extern int pthread_setname_np(pthread_t, const char *); pthread_setname_np(pthread_self(), "vk-prepare"); }
 #endif
     SetThreadPriority(GetCurrentThread(), -2);
+    if (arg) {   // (the first of them)
+        for (uint32_t i = 0; i < sl.nprog; i++) if (sl.state[i] == 4) sl_one(i);
+        atomic_store(&sl_alone, 0);
+    }
+    while (atomic_load(&sl_alone)) SDL_Delay(20);
     for (;;) {
         int i = atomic_fetch_add(&sl_at, 1);
         if (i < (int)sl.ncomp) { sl_compute((uint32_t)i); continue; }
         i -= (int)sl.ncomp;
         if (i >= (int)sl.nprog) break;
         if (sl.state[i]) continue;
-        atomic_fetch_add(sl_program((uint32_t)i) ? &sl_ready : &sl_failed, 1);
-        atomic_store(&sl_beat, SDL_GetTicksNS());
+        sl_one((uint32_t)i);
     }
     atomic_fetch_sub(&sl_running, 1);
     return NULL;
@@ -221,6 +235,22 @@ static void sl_status(int total) {
     remove("cache/prepared.txt");
     rename("cache/prepared.tmp", "cache/prepared.txt");
 }
+// What the programs and compute programs of the list use, for this version of the game; the rest of the file is of older ones.
+static void sl_clean(void) {
+    size_t cap = ((size_t)sl.nprog + sl.ncomp + 1) * 33, n = 0;
+    uint64_t *keep = malloc(cap * 8);
+    for (uint32_t i = 0; keep && i < sl.nprog + sl.ncomp; i++) {
+        uint64_t ck;
+        if (i < sl.nprog) memcpy(&ck, sl.prog + (size_t)i * sizeof(PcProg2) + offsetof(PcProg2, p.ckey), 8);
+        else memcpy(&ck, sl.comp + (size_t)(i - sl.nprog) * sizeof(PcComp) + offsetof(PcComp, ckey), 8);
+        int k = vk_prep_listed(sl_done_key(ck), keep + n + 1, 32);
+        if (!k) continue;
+        keep[n] = sl_done_key(ck);
+        n += (size_t)k + 1;
+    }
+    if (keep && n) vk_prep_clean(keep, n);
+    free(keep);
+}
 static void sl_scan_progress(int done, int total) { sl_say("@@PREP scan %d %d\n", done, total); }
 
 // INKSPLASH_PREP_CHECK=<n> (tests): nothing is prepared; the first n programs of the list are built from the file as the game would do, and the
@@ -230,7 +260,7 @@ static int sl_check(int n) {
     prep_scan(sl.sh, (int)sl.nsh, sl.code, 12, sl_scan_progress);
     const char *e = getenv("INKSPLASH_PREP_CHECK_FROM");
     uint64_t tr = 0, co = 0, mx = 0;
-    int done = 0, over = 0;
+    int done = 0, over = 0, un = 0;
     for (uint32_t i = e ? (uint32_t)atoi(e) : 0; i < sl.nprog && done < n; i++) {
         PcProg2 r;
         memcpy(&r, sl.prog + (size_t)i * sizeof r, sizeof r);
@@ -258,6 +288,7 @@ static int sl_check(int n) {
             prog_free(p);
             continue;
         }
+        un += atomic_load(&p->state) != 2 && !prep_ready(vk_spirv_key(p->vi->msl, STAGE_VERTEX), vk_spirv_key(p->fi->msl, STAGE_FRAGMENT));
         pa_tm_on = true;
         if (atomic_load(&p->state) != 2) compile_program(p);
         pa_tm_on = false;
@@ -273,8 +304,8 @@ static int sl_check(int n) {
     extern _Atomic int stat_spvgen, stat_glslang;
     LOG("[prep] check, ms per program: SPIR-V %.2f, modules %.2f, libraries %.2f; %d stages by spvgen, %d by glslang\n", pa_tm[2] / 1e6 / done, pa_tm[3] / 1e6 / done,
         pa_tm[4] / 1e6 / done, atomic_load(&stat_spvgen), atomic_load(&stat_glslang));
-    LOG("[prep] check: %d programs: translation %.2f ms, building %.2f ms each, longest %.1f ms, %d over 8 ms; entries taken by the driver %d, compiled again %d (%.2f ms per entry)\n",
-        done, tr / 1e6 / done, co / 1e6 / done, mx / 1e6, over, atomic_load(&stat_prep_hit), atomic_load(&stat_prep_miss),
+    LOG("[prep] check: %d programs: translation %.2f ms, building %.2f ms each, longest %.1f ms, %d over 8 ms; %d programs not in the file; entries taken by the driver %d, compiled again %d (%.2f ms per entry)\n",
+        done, tr / 1e6 / done, co / 1e6 / done, mx / 1e6, over, un, atomic_load(&stat_prep_hit), atomic_load(&stat_prep_miss),
         atomic_load(&stat_prep_ns) / 1e6 / (atomic_load(&stat_prep_hit) + atomic_load(&stat_prep_miss) + 1e-9));
     return 0;
 }
@@ -314,7 +345,8 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
         size_t lo = 0, hi = ntried, c = 0;
         while (lo < hi) { size_t m = (lo + hi) / 2; if (tried[m] < r.p.ckey) lo = m + 1; else hi = m; }
         while (lo < ntried && tried[lo] == r.p.ckey) { lo++; c++; }
-        if (c >= 4) { sl.state[i] = 2; atomic_fetch_add(&sl_failed, 1); continue; }   // (began four times, never finished: the driver dies on it)
+        if (c >= 16) { sl.state[i] = 2; atomic_fetch_add(&sl_failed, 1); continue; }
+        if (c) { sl.state[i] = 4; sl.nsus++; }
         for (int s = 0; s < 2; s++) { int k = sl_find(r.p.code_hash[s]); if (k >= 0) want[k] = 1; else sl.state[i] = 3; }
         sl.todo++;
     }
@@ -330,8 +362,8 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
     if (nt > by_ram) nt = by_ram < 1 ? 1 : by_ram;
     { const char *e = getenv("INKSPLASH_PREP_THREADS"); if (e && atoi(e) > 0) nt = atoi(e); }
     if (nt > 64) nt = 64;
-    LOG("[prep] %u programs, %u pipelines, %u compute programs in the list; %d ready, %d to look at, %d left aside; heap at %llx; %d threads\n", sl.nprog, sl.npipe,
-        sl.ncomp, atomic_load(&sl_ready), sl.todo, atomic_load(&sl_failed), (unsigned long long)HEAP_BASE, nt);
+    LOG("[prep] %u programs, %u pipelines, %u compute programs in the list; %d ready, %d to look at, %d left aside, %u to try alone; heap at %llx; %d threads\n", sl.nprog, sl.npipe,
+        sl.ncomp, atomic_load(&sl_ready), sl.todo, atomic_load(&sl_failed), sl.nsus, (unsigned long long)HEAP_BASE, nt);
     if (sl.todo) {
         uint64_t t = SDL_GetTicksNS();
         PrepShader *w = malloc((size_t)(sl.nsh + 1) * sizeof *w);
@@ -355,19 +387,21 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
         sl_try = fopen("cache/prepared.try", "ab");
         atomic_store(&sl_running, nt);
         atomic_store(&sl_beat, SDL_GetTicksNS());
-        for (int i = 0; i < nt; i++) { pthread_t th; pthread_create(&th, NULL, sl_worker, NULL); pthread_detach(th); }
+        atomic_store(&sl_alone, sl.nsus > 0);
+        for (int i = 0; i < nt; i++) { pthread_t th; pthread_create(&th, NULL, sl_worker, i ? NULL : &sl); pthread_detach(th); }
         for (int n = 0; atomic_load(&sl_running) > 0; n++) {
             SDL_Delay(250);
             sl_say("@@PREP build %d %d %d %d %.1f\n", atomic_load(&sl_ready), total, atomic_load(&sl_built), atomic_load(&sl_failed), (SDL_GetTicksNS() - sl_t0) / 1e9);
             if (n % 20 == 0) sl_status(total);
-            if (SDL_GetTicksNS() - atomic_load(&sl_beat) > 300000000000ull) { LOG("[prep] the driver has not finished a shader for 5 minutes: stopping\n"); break; }
+            if (SDL_GetTicksNS() - atomic_load(&sl_beat) > 300000000000ull) { LOG("[prep] the driver has not finished a shader for 5 minutes: stopping\n"); sl_status(total); return 7; }   // (the launcher starts it again: those shaders are tried alone)
         }
         if (sl_try) fclose(sl_try);
-        if (!atomic_load(&sl_running)) remove("cache/prepared.try");
+        remove("cache/prepared.try");
     }
     sl_status(total);
     uint64_t bytes;
     uint32_t n = vk_prep_count(&bytes);
+    if (sl.todo) sl_clean();
     LOG("[prep] %d of %d programs ready (%d built now, %d failed) in %.1f s; the file: %u entries, %.0f MB\n", atomic_load(&sl_ready), total,
         atomic_load(&sl_built), atomic_load(&sl_failed), (SDL_GetTicksNS() - sl_t0) / 1e9, n, bytes / 1048576.0);
     sl_say("@@PREP done %d %d %d %d\n", atomic_load(&sl_ready), total, atomic_load(&sl_built), atomic_load(&sl_failed));

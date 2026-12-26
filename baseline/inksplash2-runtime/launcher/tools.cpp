@@ -216,7 +216,7 @@ int shader_file_cli(bool export_, const string& file) {   // (--export-shaders /
 
 // ---------------------------------------------------------------- the page
 void tools_page() {
-    bool busy = G.running || G.starting || g_job.running;
+    bool busy = G.running || G.starting || job_busy();
     if (card_begin("t_upd")) {
         sticker(T("tools.updates"), theme().a);
         int u = g_upd;
@@ -258,6 +258,7 @@ void tools_page() {
         if (!g_tool_msg.empty()) label_dim(g_tool_msg);
     }
     card_end();
+    prep_card();
     if (card_begin("t_sh")) {
         sticker(T("tools.shaders"), COL_PINK);
         label_dim(T("tools.sh_help"));

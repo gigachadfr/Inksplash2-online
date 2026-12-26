@@ -483,7 +483,7 @@ void accounts_tab() {
     g.next();
     card_begin("add", g.w);
     title_sub(T("acct.add"), T("acct.add_h"));
-    ImGui::BeginDisabled(busy || login_running() || g_job.running);
+    ImGui::BeginDisabled(busy || login_running() || job_busy());
     if (btn(T("login.discord"), ICO_DISCORD_LOGO, B_DISCORD, ImVec2(0, 0), true)) account_add();
     ImGui::EndDisabled();
     card_end();

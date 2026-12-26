@@ -384,7 +384,7 @@ void banner(const char* id, const ImVec4& c, const char* icon, const string& tit
     ImGui::PopStyleVar();
 }
 void banners() {
-    if (g_upd == 3 && !g_job.running && !rebuild_paused())
+    if (g_upd == 3 && !job_busy() && !rebuild_paused())
         banner("b_upd", COL_PURPLE, ICO_DOWNLOAD_SIMPLE, T("home.update_ready"), T("note.update_h"), [](float) {
             ImGui::BeginDisabled(G.running || G.starting);
             if (btn(T("home.update"), ICO_DOWNLOAD_SIMPLE, B_SECOND, ImVec2(0, 0), true)) start_rebuild(true);
@@ -394,6 +394,12 @@ void banners() {
         banner("b_save", COL_CYAN, ICO_CLOUD, T("cloud.two"), T("cloud.two_note"), [](float) {
             if (btn(T("cloud.choose"), ICO_ARROWS_LEFT_RIGHT, B_INK, ImVec2(0, 0), true)) cloud_sync_now();
         });
+    if (prep_offer())
+        banner("b_prep", COL_PINK, ICO_LIGHTNING, T("prep.offer"), T("prep.offer_h"), [](float) {
+            if (btn(T("prep.start"), ICO_LIGHTNING, B_SECOND, ImVec2(0, 0), true)) prep_start();
+            ImGui::SameLine();
+            if (btn(T("prep.later"), nullptr, B_GHOST, ImVec2(0, 0), true)) C.set("prep", "0"), toast(TK_INFO, T("prep.later_h"));
+        });
     if (G.ended && G.crashed && !G.running && !G.starting) {
         string sl;
         {
@@ -402,7 +408,7 @@ void banners() {
         }
         banner("b_crash", COL_BAD, ICO_BUG, TF("home.crash", (int)G.code), TF("home.log", sl.c_str()), [](float) {
             if (account().in && !I.server.empty()) {
-                ImGui::BeginDisabled(g_job.running);
+                ImGui::BeginDisabled(job_busy());
                 if (btn(T("home.send_report"), ICO_PAPER_PLANE_TILT, B_DANGER, ImVec2(0, 0), true)) send_report();
                 ImGui::EndDisabled();
                 ImGui::SameLine();
@@ -494,10 +500,10 @@ void page_play() {
             over_picture(ImVec2(o.x, y0 - px(42)), U(COL_WARN), elide(T("home.browser_login"), lw));
         }
     }
-    bool rebuild = job_is_rebuild(), can = !busy && (!g_job.running || rebuild);
-    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : "", ICO_PLAY, can, busy)) {
+    bool rebuild = job_is_rebuild(), pause = rebuild || job_yields(), can = !busy && (!g_job.running || pause);
+    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : !busy && pause ? T("prep.paused_s") : "", ICO_PLAY, can, busy)) {
         G.ended = false;
-        if (rebuild) rebuild_pause_for_game(online);
+        if (pause) rebuild_pause_for_game(online);
         else game_start(online);
     }
     if (!busy && !can) tip(T("job.busy"));

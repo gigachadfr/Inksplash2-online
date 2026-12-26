@@ -348,7 +348,7 @@ void job_strip(float x, float y, float w, float h) {
         link = g_job.link;
     }
     bool login = login_running();
-    if (paused) title = T("job.paused"), step = T("job.paused_h");
+    if (paused) title = T(!strcmp(paused_what(), "prepare") ? "prep.paused" : "job.paused"), step = T("job.paused_h");
     else if (login) step = T("job.login_h");
     else if (!run) step = T(g_job.cancelled ? "job.stopped" : bad ? "job.failed_h" : "c.done");
     if (size_t o = step.find(" ("); o != string::npos && !bad) step.resize(o);   // (what is in brackets: in the details)

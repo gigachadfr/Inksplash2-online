@@ -14,7 +14,7 @@
 #define BIN "cache/prepared.bin"
 #define IDX "cache/prepared.idx"
 typedef struct {
-    char magic[8];       // "ISPREP3"
+    char magic[8];       // "ISPREP4"
     uint8_t uuid[16];    // VkPhysicalDeviceProperties.pipelineCacheUUID: changes with the driver version and the card
     uint32_t vendor, device, driver, pad;
     uint64_t form;
@@ -23,7 +23,8 @@ typedef struct {
 // NVIDIA's driver makes itself a 2 MB compression dictionary after a few hundred shaders and puts it at the start of every cache it
 // hands out from then on, before or after the shader itself: an entry that holds a long piece of an earlier one keeps only the rest
 // (base: where that piece is in the file, head: how many of the entry's own bytes come before it).
-typedef struct { uint64_t key, off, base; uint32_t size, blen, sum, head; } PrepRec;   // data = head bytes at off, blen at base, the other size - head
+// data = head bytes at off, blen at base, the other size - head; sum: of both parts
+typedef struct { uint64_t key, off, base; uint32_t size, blen, sum, head; } PrepRec;
 #define SHARE_MIN (128u << 10)
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -33,7 +34,8 @@ static uint64_t bin_end;
 static PrepRec *tab;            // open addressing by key
 static uint32_t tab_cap, tab_n;
 static uint64_t tab_bytes;
-static struct { uint64_t off; uint32_t len; uint8_t *d; } bases[16];   // (mu held) preparation: whole large entries; game: pieces read back
+typedef struct { uint64_t off; uint32_t len, sumlen, sum; uint8_t *d; } Piece;
+static Piece bases[16];   // (mu held) preparation: whole large entries; game: pieces read back
 static int nbases;
 
 static int64_t fsize(FILE *f) {
@@ -58,6 +60,13 @@ static uint32_t sum32(const uint8_t *p, size_t n) {
     for (; n; n--, p++) h = (h ^ *p) * 0x100000001B3ull;
     return (uint32_t)(h ^ (h >> 32));
 }
+// (mu held) checksum of the first len bytes at off, inside piece b
+static uint32_t piece_sum(Piece *b, uint64_t off, uint32_t len) {
+    if (off != b->off) return sum32(b->d + (off - b->off), len);
+    if (b->sumlen != len) { b->sum = sum32(b->d, len); b->sumlen = len; }
+    return b->sum;
+}
+static uint32_t sum_both(uint32_t own, uint32_t base) { return own ^ (base << 7 | base >> 25); }
 static PrepRec *slot(uint64_t key) {   // (mu held) the record of key, or the free place for it
     uint32_t i = (uint32_t)(key ^ (key >> 29)) & (tab_cap - 1);
     while (tab[i].key && tab[i].key != key) i = (i + 1) & (tab_cap - 1);
@@ -81,7 +90,7 @@ static void put(PrepRec r) {   // (mu held)
 }
 static void head_now(PrepHead *h, uint64_t form) {
     memset(h, 0, sizeof *h);
-    memcpy(h->magic, "ISPREP3", 8);
+    memcpy(h->magic, "ISPREP4", 8);
     memcpy(h->uuid, g_vk.props.pipelineCacheUUID, 16);
     h->vendor = g_vk.props.vendorID;
     h->device = g_vk.props.deviceID;
@@ -142,22 +151,47 @@ bool vk_prep_open(uint64_t form, bool write) {
 }
 bool vk_prep_on(void) { return fbin != NULL; }
 bool vk_prep_writing(void) { return writing; }
+_Thread_local uint64_t vk_prep_seen[32];
+_Thread_local int vk_prep_nseen, vk_prep_made;
+static void seen(uint64_t key) {
+    if (!writing) return;
+    for (int i = 0; i < vk_prep_nseen; i++) if (vk_prep_seen[i] == key) return;
+    if (vk_prep_nseen < 32) vk_prep_seen[vk_prep_nseen++] = key;
+}
 bool vk_prep_has(uint64_t key) {
     if (!fbin) return false;
+    seen(key);
     pthread_mutex_lock(&mu);
     bool r = slot(key)->key == key;
     pthread_mutex_unlock(&mu);
     return r;
 }
-static const uint8_t *base_get(uint64_t off, uint32_t len) {   // (mu held) the start at that place in the file
+static Piece *base_get(uint64_t off, uint32_t len) {   // (mu held) the piece at that place in the file
     int k = 0;
     while (k < nbases && !(bases[k].off == off && bases[k].len >= len)) k++;
-    if (k < nbases) return bases[k].d;
+    if (k < nbases) return &bases[k];
     uint8_t *d = malloc(len);
     if (!d || !fgoto(fbin, off) || fread(d, 1, len, fbin) != len) { free(d); return NULL; }
     if (nbases == 16) { free(bases[0].d); memmove(bases, bases + 1, sizeof bases - sizeof bases[0]); nbases--; }
-    bases[nbases].off = off; bases[nbases].len = len; bases[nbases].d = d;
-    return bases[nbases++].d;
+    bases[nbases] = (Piece){.off = off, .len = len, .d = d};
+    return &bases[nbases++];
+}
+// (mu held) a whole entry (malloc), its base found among the pieces read back; NULL: not there, or damaged
+static uint8_t *entry_read(FILE *f, const PrepRec *r, size_t *size) {
+    if (!r->size || r->head > r->size) return NULL;
+    size_t all = (size_t)r->blen + r->size;
+    Piece *b = r->blen ? base_get(r->base, r->blen) : NULL;
+    uint8_t *d = r->blen && !b ? NULL : malloc(all);
+    if (d && fgoto(f, r->off) && fread(d, 1, r->size, f) == r->size && r->sum == sum_both(sum32(d, r->size), b ? piece_sum(b, r->base, r->blen) : 0)) {
+        if (b) {
+            memmove(d + r->head + r->blen, d + r->head, r->size - r->head);
+            memcpy(d + r->head, b->d, r->blen);
+        }
+        *size = all;
+        return d;
+    }
+    free(d);
+    return NULL;
 }
 VkPipelineCache vk_prep_cache(uint64_t key) {
     if (!fbin) return VK_NULL_HANDLE;
@@ -166,24 +200,15 @@ VkPipelineCache vk_prep_cache(uint64_t key) {
     if (!writing) {
         pthread_mutex_lock(&mu);
         PrepRec r = *slot(key);
-        size_t all = (size_t)r.blen + r.size;
-        const uint8_t *b = r.blen ? base_get(r.base, r.blen) : NULL;
-        bool ok = r.key == key && r.size && (!r.blen || b) && (d = malloc(all)) && fgoto(fbin, r.off) &&
-                  fread(d, 1, r.size, fbin) == r.size;
-        ok = ok && r.head <= r.size && sum32(d, r.size) == r.sum;
-        if (ok && b) {
-            memmove((uint8_t *)d + r.head + r.blen, (uint8_t *)d + r.head, r.size - r.head);
-            memcpy((uint8_t *)d + r.head, b, r.blen);
-        }
+        if (r.key == key) d = entry_read(fbin, &r, &ci.initialDataSize);
         pthread_mutex_unlock(&mu);
-        if (d && !ok) {
+        if (!d) {
             static _Atomic int told;
-            if (atomic_fetch_add(&told, 1) < 3) LOG("[prep] a damaged entry (%016llx) is left aside\n", (unsigned long long)key);
+            if (r.key == key && atomic_fetch_add(&told, 1) < 3) LOG("[prep] a damaged entry (%016llx) is left aside\n", (unsigned long long)key);
+            return VK_NULL_HANDLE;
         }
-        if (!ok) { free(d); return VK_NULL_HANDLE; }
-        ci.initialDataSize = all;
         ci.pInitialData = d;
-    }
+    } else seen(key);
     VkPipelineCache c = VK_NULL_HANDLE;
     if (vkCreatePipelineCache(g_vk.dev, &ci, NULL, &c) != VK_SUCCESS) c = VK_NULL_HANDLE;
     free(d);
@@ -209,30 +234,31 @@ static uint32_t shared_piece(int k, const uint8_t *d, size_t n, uint32_t *at_d, 
     }
     return 0;
 }
-static void append(uint64_t key, const void *d, size_t n) {
+static bool append(uint64_t key, const void *d, size_t n) {   // false: could not be written
     PrepRec r = {.key = key};
     pthread_mutex_lock(&mu);
     r.off = bin_end;
     uint8_t *cut = NULL;
+    uint32_t bsum = 0;
     if (n > 1u << 20) {
         for (int k = nbases; k-- > 0 && !r.blen;) {
             uint32_t x, y, l = shared_piece(k, d, n, &x, &y);
-            if (l >= SHARE_MIN && l < n) { r.blen = l; r.head = x; r.base = bases[k].off + y; }
+            if (l >= SHARE_MIN && l < n) { r.blen = l; r.head = x; r.base = bases[k].off + y; bsum = piece_sum(&bases[k], r.base, l); }
         }
         if (!r.blen) {   // (a piece others may share: this entry is written whole)
             if (nbases == 16) { free(bases[0].d); memmove(bases, bases + 1, sizeof bases - sizeof bases[0]); nbases--; }
             uint8_t *c = malloc(n);
-            if (c) { memcpy(c, d, n); bases[nbases].off = bin_end; bases[nbases].len = (uint32_t)n; bases[nbases++].d = c; }
+            if (c) { memcpy(c, d, n); bases[nbases++] = (Piece){.off = bin_end, .len = (uint32_t)n, .d = c}; }
         }
         else if ((cut = malloc(n - r.blen))) {
             memcpy(cut, d, r.head);
             memcpy(cut + r.head, (const uint8_t *)d + r.head + r.blen, n - r.head - r.blen);
             d = cut;
             n -= r.blen;
-        } else r.blen = r.head = 0;
+        } else r.blen = r.head = bsum = 0;
     }
     r.size = (uint32_t)n;
-    r.sum = n ? sum32(d, n) : 0;
+    r.sum = n ? sum_both(sum32(d, n), bsum) : 0;
     bool ok = !n || (fgoto(fbin, bin_end) && fwrite(d, 1, n, fbin) == n && fflush(fbin) == 0);
     if (ok) {
         bin_end += n;
@@ -241,7 +267,12 @@ static void append(uint64_t key, const void *d, size_t n) {
     if (ok) put(r);
     pthread_mutex_unlock(&mu);
     free(cut);
-    if (!ok) {   // (disk full: nothing more can be prepared; what is there stays valid)
+    return ok;
+}
+static void add(uint64_t key, const void *d, size_t n) {
+    seen(key);
+    if (n) vk_prep_made++;
+    if (!append(key, d, n)) {   // (disk full: nothing more can be prepared; what is there stays valid)
         LOG("[prep] writing %s failed\n", BIN);
         printf("@@PREP error write\n");
         fflush(stdout);
@@ -253,7 +284,7 @@ void vk_prep_store(uint64_t key, VkPipelineCache c) {
     size_t n = 0;
     if (vkGetPipelineCacheData(g_vk.dev, c, &n, NULL) != VK_SUCCESS || n <= 32 || n > 0x7fffffff) return;   // (32: the header alone)
     void *d = malloc(n);
-    if (d && vkGetPipelineCacheData(g_vk.dev, c, &n, d) == VK_SUCCESS) append(key, d, n);
+    if (d && vkGetPipelineCacheData(g_vk.dev, c, &n, d) == VK_SUCCESS) add(key, d, n);
     free(d);
 }
 // Preparation, several threads: true = this thread builds that entry; false = it exists, or another thread is on it (vk_prep_wait).
@@ -284,7 +315,95 @@ bool vk_prep_wait(uint64_t key) {   // the entry another thread is building: tru
         SDL_Delay(5);
     }
 }
-void vk_prep_mark(uint64_t key) { if (writing && !vk_prep_has(key)) append(key, NULL, 0); }
+void vk_prep_mark(uint64_t key) { if (writing && !vk_prep_has(key)) add(key, NULL, 0); }
+void vk_prep_list(uint64_t key, const uint64_t *keys, int n) { if (writing && n > 0) add(key, keys, (size_t)n * 8); }
+int vk_prep_listed(uint64_t key, uint64_t *keys, int max) {
+    if (!fbin) return 0;
+    size_t n = 0;
+    pthread_mutex_lock(&mu);
+    PrepRec r = *slot(key);
+    uint8_t *d = r.key == key ? entry_read(fbin, &r, &n) : NULL;
+    pthread_mutex_unlock(&mu);
+    int k = d ? (int)(n / 8) : 0;
+    if (k > max) k = max;
+    if (k) memcpy(keys, d, (size_t)k * 8);
+    free(d);
+    return k;
+}
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+static int cmp_off(const void *a, const void *b) { return cmp_u64(&((const PrepRec *)a)->off, &((const PrepRec *)b)->off); }
+void vk_prep_clean(uint64_t *keep, size_t n) {   // (one thread left)
+    if (!writing) return;
+    qsort(keep, n, 8, cmp_u64);
+    PrepRec *r = malloc((size_t)(tab_n + 1) * sizeof *r);
+    uint32_t nr = 0;
+    uint64_t used = 0;
+    for (uint32_t i = 0; r && i < tab_cap; i++)
+        if (tab[i].key && bsearch(&tab[i].key, keep, n, 8, cmp_u64)) { r[nr++] = tab[i]; used += tab[i].size; }
+    uint64_t old = bin_end;
+    if (!nr || old < used + used / 4 + (64u << 20)) { free(r); return; }
+    PrepHead h;
+    FILE *ob = fbin, *oi = fidx, *nb = fopen(BIN ".new", "w+b"), *ni = fopen(IDX ".new", "w+b");
+    bool ok = nb && ni && fgoto(ob, 0) && fread(&h, sizeof h, 1, ob) == 1;
+    h.id ^= SDL_GetTicksNS() * 2 + 2;
+    ok = ok && fwrite(&h, sizeof h, 1, nb) == 1 && fwrite(&h, sizeof h, 1, ni) == 1;
+    qsort(r, nr, sizeof *r, cmp_off);
+    // (two sets of pieces: those of the old file, read back, and those of the new one)
+    static Piece from[16];
+    int nfrom = 0;
+    for (int i = 0; i < nbases; i++) free(bases[i].d);
+    nbases = 0;
+    PrepRec *otab = tab;
+    uint32_t ocap = tab_cap, on = tab_n;
+    uint64_t obytes = tab_bytes;
+    tab = NULL;
+    tab_cap = tab_n = 0;
+    tab_bytes = 0;
+    put((PrepRec){.key = 1});
+    tab_n = 0;
+    memset(tab, 0, tab_cap * sizeof *tab);
+    bin_end = sizeof h;
+#define SWAP_PIECES() do { Piece t_[16]; int n_ = nbases; memcpy(t_, bases, sizeof t_); memcpy(bases, from, sizeof t_); memcpy(from, t_, sizeof t_); nbases = nfrom; nfrom = n_; } while (0)
+    for (uint32_t i = 0; ok && i < nr; i++) {
+        uint8_t *d = NULL;
+        size_t len = 0;
+        if (r[i].size) {
+            SWAP_PIECES();
+            fbin = ob;
+            d = entry_read(ob, &r[i], &len);
+            SWAP_PIECES();
+            if (!d) continue;   // (damaged: made again by the next preparation)
+        }
+        fbin = nb;
+        fidx = ni;
+        ok = append(r[i].key, d, len);
+        free(d);
+    }
+    free(r);
+    for (int i = 0; i < nfrom; i++) free(from[i].d);
+    if (!ok) {   // (no room for both: the old file stays)
+        LOG("[prep] no room to clean the file\n");
+        if (nb) fclose(nb);
+        if (ni) fclose(ni);
+        remove(BIN ".new");
+        remove(IDX ".new");
+        free(tab);
+        tab = otab; tab_cap = ocap; tab_n = on; tab_bytes = obytes; bin_end = old; fbin = ob; fidx = oi;
+        return;
+    }
+    free(otab);
+    uint32_t left = tab_n;
+    fclose(ob); fclose(oi); fclose(nb); fclose(ni);
+    fbin = fidx = NULL;
+    writing = false;
+    remove(IDX);   // (from here to the last line there is no file: the index names it)
+    remove(BIN);
+    if (rename(BIN ".new", BIN) || rename(IDX ".new", IDX)) LOG("[prep] the cleaned file could not be put in place\n");
+    LOG("[prep] file cleaned: %.0f MB -> %.0f MB, %u entries\n", old / 1048576.0, bin_end / 1048576.0, left);
+}
 uint32_t vk_prep_count(uint64_t *bytes) {
     pthread_mutex_lock(&mu);
     uint32_t n = tab_n;

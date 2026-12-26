@@ -16,6 +16,9 @@
 #include <vector>
 #ifndef _WIN32
 #include "linux/compat_posix.h"
+#include <sched.h>
+#include <signal.h>
+#include <sys/resource.h>
 #else
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -187,11 +190,27 @@ int prep_main() {
         setenv(k, v, 1);
 #endif
     };
+    // everything else on the PC goes first
+#ifdef _WIN32
+    // (not the idle class: Windows 11 would put the program in "efficiency mode", many times slower; that mode is refused explicitly)
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    struct { ULONG Version, ControlMask, StateMask; } st = {1, 0x1 | 0x4, 0};
+    typedef BOOL(WINAPI * SetProcInfo)(HANDLE, int, LPVOID, DWORD);
+    if (auto f = (SetProcInfo)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation"))
+        f(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof st);
+#else
+    (void)!setpriority(PRIO_PROCESS, 0, 19);
+    sched_param sp{};
+    (void)!sched_setscheduler(0, SCHED_IDLE, &sp);
+#endif
     env("LARECOMP_HIDDEN", "1");
     env("__GL_SHADER_DISK_CACHE", "0");       // (ours is the only copy needed: the driver's own cache is shared by every game and limited in size)
     env("MESA_SHADER_CACHE_DISABLE", "true");
     vk_preparing = true;
     ui_window_init();
+#ifndef _WIN32
+    for (int k : {SIGTERM, SIGINT, SIGHUP}) signal(k, SIG_DFL);   // (SDL turns them into an event nobody reads here; stopping at any moment is fine)
+#endif
     int r = vk_prepare_shaders();
     fflush(stdout);
     fflush(stderr);

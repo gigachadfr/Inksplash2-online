@@ -540,6 +540,15 @@ def assemble(t, data, img, exe):
     clean_old(OUT)
     for f in (exe, os.path.join(ROOT, 'tools', 'logsum.py')):
         put(f, OUT)
+    lst = os.path.join(ROOT, 'tools', 'shaders', 'shaders.list.xz')   # (the launcher's "Prepare the shaders": which ones, no code)
+    if os.path.exists(lst):
+        try:
+            import lzma
+            with lzma.open(lst) as f, open(os.path.join(OUT, 'shaders.list.new'), 'wb') as o:
+                shutil.copyfileobj(f, o)
+            os.replace(os.path.join(OUT, 'shaders.list.new'), os.path.join(OUT, 'shaders.list'))
+        except (ImportError, OSError) as e:   # (the game works without it)
+            say('  shaders.list: %s' % e)
     if os.path.exists(exe + '.map'):   # (Windows: the hang report names the game's functions from it)
         put(exe + '.map', OUT)
     put(t['login'], os.path.join(OUT, 'inksplash2-login' + EXE))   # (the release file name carries a version)

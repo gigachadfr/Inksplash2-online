@@ -42,9 +42,11 @@ string mark() { return I.dir + "/cache/pending-build"; }   // (a build that has 
 bool job_is_rebuild() { return g_rebuild && g_job.running; }
 bool rebuild_paused() { return g_paused; }
 void rebuild_leave() { g_leaving = true; }
+void paused_for_game(const char* what) { g_paused = true, g_kind = what; }
+const char* paused_what() { return g_kind.c_str(); }
 
 void check_updates() {
-    if (g_upd == 1 || g_job.running) return;
+    if (g_upd == 1 || job_busy()) return;
     g_upd = 1;
     C.set("last_check", std::to_string(now_s()));
     std::thread([] {
@@ -108,6 +110,7 @@ void start_rebuild(bool update) {
 }
 
 void rebuild_pause_for_game(bool online) {
+    if (job_yields()) { prep_pause(online); return; }
     if (!job_is_rebuild()) return;
     g_play_online = online;
     int st = g_job.step, n = g_job.steps;
@@ -165,10 +168,13 @@ void updates_frame() {
     if (G.running || G.starting) return;
     if (g_paused && !g_job.running) {   // (the game has ended: the build goes on)
         g_paused = false;
-        start_rebuild(g_kind == "update");
-        return;
+        if (g_kind != "prepare") {
+            start_rebuild(g_kind == "update");
+            return;
+        }
     }
-    if (g_job.running) return;
+    if (job_busy()) return;
+    prep_frame();
     int64_t last = atoll(C.get("last_check", "0").c_str());
     if (C.on("check_updates", true) && u != 1 && now_s() - last > 3600) check_updates();
     static double idle = 0;   // "install by itself": after two minutes without the launcher in front
