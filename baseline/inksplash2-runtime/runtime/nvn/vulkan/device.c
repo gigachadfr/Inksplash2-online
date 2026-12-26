@@ -1249,7 +1249,12 @@ static void redraw_present(NvnTexture *t, TexBackend *b, float vx, float vy, flo
     }
 }
 
+static _Atomic uint64_t g_exit_req_ns;   // quick_exit_handler started (hang_watch ends a stuck exit)
+static _Atomic bool g_player_closed;     // the player closed the window: whatever happens on the way out is not a crash
 void backend_present(NvnTexture *t) {
+    // Closing: nothing more goes to the GPU. The game used to go on drawing while the exit waited for the GPU to be idle, which
+    // never happens on a GPU that is behind (AMD tester 2026-12-26, 4 fps): cut off after 10 s, and reported as a crash.
+    while (atomic_load(&g_player_closed)) SDL_Delay(100);
     g_last_presented = t;
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
@@ -1856,7 +1861,6 @@ void vk_shaders_init(void);
 
 // exit() from any thread: let the GPU finish, keep the pipeline cache, then end the process without the DLL
 // teardown (driver / validation-layer threads can stall it for minutes while the game's threads still run).
-static _Atomic uint64_t g_exit_req_ns;   // quick_exit_handler started (hang_watch ends a stuck exit)
 // Reports a stall once (no frame for LARECOMP_HANG_REPORT_S = 6 s): the last blocking Vulkan call, memory, recent submissions,
 // every thread's kernel wait and the presenting thread's backtrace (Windows: every thread's stack, named from
 // inksplash2.exe.map). Closes the game after LARECOMP_HANG_EXIT_S = 30 s without a frame (0 = never), and ends an exit
@@ -1880,7 +1884,7 @@ static void *hang_watch(void *arg) {
             LOG("[hang] the game has been closing for 10 s (waiting for the GPU): ending it now\n");
             fflush(stdout);
             fflush(stderr);
-            _exit(76);
+            _exit(atomic_load(&g_player_closed) ? 0 : 76);   // (the launcher reports any other exit code as a crash)
         }
         if (!last || x) continue;
         double idle = now > last ? (now - last) / 1e9 : 0;
@@ -2008,6 +2012,7 @@ int ui_run(void) {
         while (SDL_WaitEventTimeout(&e, 16)) {
             if (e.type == SDL_EVENT_QUIT) {
                 LOG("window closed\n");
+                atomic_store(&g_player_closed, true);
                 // Not exit(): it ran static destructors under the still-running guest threads, so every close (Steam's
                 // SIGTERM, window X) crashed in HLE code (Deck runs A-E, R1-R3 of 2026-10-20: SIGSEGV / SIGABRT after
                 // "window closed") before the pipeline cache was saved. This waits for the GPU, saves, then _exit.
