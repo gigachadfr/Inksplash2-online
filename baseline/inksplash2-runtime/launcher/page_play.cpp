@@ -221,7 +221,9 @@ void two_stages(const J& st, float h) {
     for (size_t i = 0; i < n; i++) {
         float cw = (w - g * (float)(n - 1)) / (float)n;
         ImGui::SetCursorScreenPos(ImVec2(p.x + (float)i * (cw + g), p.y));
+        ImGui::PushID((int)i);   // (two stages this version does not know have the same number)
         if (stage_card(st.at(i)["id"].i(-1), cw, h, name_of("stages", st.at(i)["id"].i(-1), st.at(i)["name"].str().c_str()))) go(PG_ROTATIONS);
+        ImGui::PopID();
     }
 }
 void side_rotation(const J& rot) {

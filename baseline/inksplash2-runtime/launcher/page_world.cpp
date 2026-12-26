@@ -60,7 +60,9 @@ void rotation_column(const J& list, const Mode& m, bool with_rule) {
         ImVec2 q = ImGui::GetCursorScreenPos();
         for (size_t j = 0; j < k; j++) {
             ImGui::SetCursorScreenPos(ImVec2(q.x + (float)j * (cw + g), q.y));
+            ImGui::PushID((int)j);
             stage_card(st.at(j)["id"].i(-1), cw, h, name_of("stages", st.at(j)["id"].i(-1), st.at(j)["name"].str().c_str()));
+            ImGui::PopID();
         }
         gap(now ? 12 : 8);
         ImGui::PopID();

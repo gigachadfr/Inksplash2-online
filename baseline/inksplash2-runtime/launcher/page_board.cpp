@@ -306,12 +306,12 @@ void podium(const J& l, const char* unit) {   // the first three
     ImGui::SetCursorScreenPos(ImVec2(o.x - (W - w) / 2, o.y));
     ImGui::Dummy(ImVec2(W, H));
 }
-void rank_row(const J& e, const char* unit, bool mine) {
+void rank_row(int row, const J& e, const char* unit, bool mine) {
     uint64_t pid = e["pid"].u();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = px(54);
     int pos = (int)e["pos"].i();
-    ImGui::PushID(pos);
+    ImGui::PushID(row);   // (not the rank: players who are level share it)
     bool hv = false;
     ImGui::PushID("b");
     if (pid) {
@@ -413,7 +413,7 @@ void page_rankings() {
         podium(l, unit);
         card_begin("list");
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(8), px(6)));
-        for (size_t i = l.size() > 3 ? 3 : 0; i < l.size(); i++) rank_row(l.at(i), unit, l.at(i)["pid"].u() == account().pid && account().pid);
+        for (size_t i = l.size() > 3 ? 3 : 0; i < l.size(); i++) rank_row((int)i, l.at(i), unit, l.at(i)["pid"].u() == account().pid && account().pid);
         ImGui::PopStyleVar();
         card_end();
     }

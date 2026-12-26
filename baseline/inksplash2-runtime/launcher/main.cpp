@@ -43,6 +43,31 @@ static void save_png(const string& path) {
     SDL_DestroySurface(s);
 }
 
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+// (development builds) Two elements of a page with the same identifier: ImGui only tells when the mouse is on one of them, in a red box.
+// Here every element drawn is checked, and the log names both ("[id-conflict]").
+#include "imgui_internal.h"
+#include <unordered_map>
+#include <unordered_set>
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, ImGuiID id, const ImRect& bb, const ImGuiLastItemData* item) {
+    static std::unordered_map<ImGuiID, ImRect> seen;
+    static std::unordered_set<ImGuiID> told;
+    static int at = -1;
+    if (at != ctx->FrameCount) at = ctx->FrameCount, seen.clear();
+    if (!id || (item && (item->ItemFlags & ImGuiItemFlags_AllowDuplicateId))) return;
+    auto r = seen.emplace(id, bb);
+    if (r.second) return;
+    const ImRect& o = r.first->second;
+    if (o.Min == bb.Min && o.Max == bb.Max) return;   // (ImGui's own text field of several lines registers itself twice, on the same spot)
+    if (!told.insert(id).second) return;
+    fprintf(stderr, "[id-conflict] %08x in %s: %.0f,%.0f %.0fx%.0f and %.0f,%.0f %.0fx%.0f\n", id, ctx->CurrentWindow ? ctx->CurrentWindow->Name : "?",
+            o.Min.x, o.Min.y, o.GetWidth(), o.GetHeight(), bb.Min.x, bb.Min.y, bb.GetWidth(), bb.GetHeight());
+}
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext*, ImGuiID, const char*, ImGuiItemStatusFlags) {}
+void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}
+const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return nullptr; }
+#endif
+
 #ifdef INKSPLASH_DEV_BUILD
 // --script FILE (development builds only): plays clicks and keys in a real launcher, for the tests. One order a line:
 // wait MS | click X Y | move X Y | scroll DY | text T | key NAME | shot FILE.png | go PAGE [ID [TAB]] | close | quit
@@ -255,6 +280,10 @@ int main(int argc, char** argv) {
     io.IniFilename = nullptr;
 #ifndef INKSPLASH_DEV_BUILD
     io.ConfigErrorRecoveryEnableTooltip = io.ConfigErrorRecoveryEnableDebugLog = false;   // (ImGui's messages for programmers)
+    io.ConfigDebugHighlightIdConflicts = io.ConfigDebugHighlightIdConflictsShowItemPicker = false;
+#endif
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+    ImGui::GetCurrentContext()->TestEngineHookItems = true;
 #endif
     auto scale = [&] {   // the interface follows the screen's scale and the player's zoom (settings)
         float d = shot.empty() ? SDL_GetWindowDisplayScale(g_win) / std::max(0.5f, SDL_GetWindowPixelDensity(g_win)) : 1.f;

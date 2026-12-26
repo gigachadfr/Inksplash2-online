@@ -101,7 +101,7 @@ case "$T" in
   dev)
     CXX="${CXX:-clang++}"
     SDL="$WORK/deps/sdl3-install"
-    CXXFLAGS="-O1 -g -DINKSPLASH_DEV_BUILD ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
+    CXXFLAGS="-O1 -g -DINKSPLASH_DEV_BUILD -DIMGUI_ENABLE_TEST_ENGINE ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
     LIBS="-L$SDL/lib -lSDL3 -Wl,-rpath,$SDL/lib -lpthread ${SAN:+-fsanitize=$SAN}"
     EXE="$OUT/Inksplash2-dev"
     ;;
@@ -109,7 +109,7 @@ case "$T" in
     KIT="${KIT:?KIT=<unpacked linux kit>}"
     SDL="${SDL_STATIC_LINUX:-$KIT/deps/sdl3-static}"
     CXX="$KIT/toolchain/bin/clang++ --sysroot=$KIT/sysroot --target=x86_64-linux-gnu"
-    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD}"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD -DIMGUI_ENABLE_TEST_ENGINE}"
     # (SDL3 loads X11 / Wayland / audio libraries at run time: only libc, libm and libdl are linked)
     LIBS="$SDL/lib/libSDL3.a -fuse-ld=lld -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-s -lpthread -ldl -lm"
     EXE="$OUT/Inksplash2-Setup-linux"
@@ -138,7 +138,7 @@ TC
       ninja -C "$SB/build" install > "$SB/build.log"
     fi
     CXX="$LM/bin/x86_64-w64-mingw32-clang++"
-    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD}"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD -DIMGUI_ENABLE_TEST_ENGINE}"
     "$LM/bin/x86_64-w64-mingw32-windres" -I"$OBJ/gen" "$OBJ/gen/app.rc" -O coff -o "$OBJ/app.res.o" 2>/dev/null || true
     LIBS="$SDL/lib/libSDL3.a -static -mwindows -Wl,--gc-sections -s -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -lgdi32 -luser32 -lcfgmgr32"
     EXE="$OUT/Inksplash2-Setup.exe"
