@@ -60,7 +60,7 @@ func main() {
 	*server = strings.TrimRight(*server, "/")
 	// IPv4 only: the game reaches the server over IPv4, the address the server sees must be that one
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+	tr := &http.Transport{MaxIdleConnsPerHost: 6, IdleConnTimeout: 90 * time.Second, DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp4", addr)
 	}, TLSClientConfig: &tls.Config{InsecureSkipVerify: *insecure,
 		VerifyConnection: func(cs tls.ConnectionState) error {

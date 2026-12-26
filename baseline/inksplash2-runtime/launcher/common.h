@@ -25,14 +25,18 @@ using std::vector;
 using Env = vector<std::pair<string, string>>;
 
 extern const char* kVersion;
+extern const bool kDevBuild;   // build_launcher.sh dev: leaves the desktop alone (file type, shortcuts, one at a time)
 extern int g_shot_page;   // --shot --page N (tests): the page to show, else -1
 extern bool g_shot_lang_menu;   // --lang-menu (tests): the language menu open
+extern uint64_t g_shot_id;      // --id N, --tab NAME (tests): what the page shows
+extern string g_shot_tab, g_shot_menu;
 
 // ---------------------------------------------------------------- helpers (ui.cpp)
 string trim(string s);
 string read_file(const string& p, size_t max = 1 << 20);
 bool write_file(const string& p, const string& data);   // (via a temporary file, then renamed)
 string human(double bytes);
+string fmt_dec(double v, int digits);   // 45,3 (fmt.cpp)
 string now_stamp(const char* fmt = "%Y%m%d-%H%M%S");
 bool starts_with(const string& s, const string& p);
 string lower(string s);
@@ -54,7 +58,6 @@ string TF(const char* key, ...);       // T(key) with its %s / %d filled
 string system_lang();
 void i18n_init();                      // after C.load: ui_lang, else the system's language
 void set_ui_lang(const string& code);
-void add_i18n_glyphs(ImFontGlyphRangesBuilder& b);
 void draw_flag(ImDrawList* dl, ImVec2 pos, ImVec2 size, const char* flag);
 bool lang_button(bool with_name, float width = 0);   // the flag button and its menu; true when the language changed
 
@@ -92,6 +95,32 @@ void flush_disk(const string& path);   // what was written near path is really o
 void register_file_type(const string& launcher, const string& icon_png, const string& type_name);
 string exe_name(const string& base);  // base + ".exe" on Windows
 void set_executable(const string& path);
+
+// ---- desktop.cpp
+// a program that stays and is talked to line by line (inksplash2-login -agent); it ends with this one
+class Child {
+public:
+    ~Child() { stop(); }
+    bool start(const vector<string>& argv, std::function<void(const string&)> on_line);   // (on_line: from a thread)
+    bool write(const string& text);
+    bool alive() const;
+    void stop();   // (its input is closed, then it is ended if it does not leave)
+private:
+    struct Impl;
+    Impl* d = nullptr;
+};
+// one launcher at a time: false when another one is running, which gets message (a line: "show", "open FILE");
+// on_message: what the next ones send (from a thread)
+bool single_instance(const string& message, std::function<void(const string&)> on_message);
+void single_instance_end();
+// the icon next to the clock and its menu; false when this system has none. on_open: a click on it
+struct TrayItem { string label; std::function<void()> run; };
+bool tray_show(const string& tooltip, std::function<void()> on_open, const vector<TrayItem>& items);
+bool tray_visible();
+void tray_hide();
+void notify(const string& title, const string& text, const string& icon_png, std::function<void()> on_click);   // on the desktop (on_click: main thread)
+void desktop_pump();   // (main thread, often: clicks on the icon and on notifications)
+void on_main(std::function<void()> f);   // f run by the next desktop_pump, from any thread
 }
 
 // ---------------------------------------------------------------- jobs (ui.cpp): one long task at a time, output kept
@@ -140,19 +169,17 @@ struct Config {
 };
 extern Config C;
 
-// ---------------------------------------------------------------- UI (ui.cpp)
+// ---------------------------------------------------------------- UI (ui.cpp; the look and the controls: widgets.h)
 extern SDL_Window* g_win;
 extern SDL_Renderer* g_ren;
-extern ImFont *F_body, *F_small, *F_h1, *F_h2, *F_title;
 extern float g_scale;
 extern const ImVec4 COL_INK, COL_PINK, COL_PURPLE, COL_WARN, COL_BAD, COL_OK, COL_DIM;
 void style();
 void load_fonts();
 void text_col(const ImVec4& c, const char* fmt, ...);
 void heading(const char* t, const char* sub = nullptr);
-bool big_button(const char* label, const ImVec4& col, ImVec2 size);
-void chip(const char* label, const ImVec4& c);
 void job_panel(float height);   // progress bar + the last output lines of g_job
+float job_progress(string* label = nullptr);   // 0..1 over all its steps, -1 when it cannot be known; label: the step
 void confirm(const string& text, std::function<void()> yes);
 void draw_confirm();
 // file dialogs (SDL3: native on Windows, the desktop portal on Linux); the result arrives on a later frame
@@ -170,7 +197,7 @@ struct Install {
 };
 extern Install I;
 bool load_install(const string& dir);
-// launcher_ui.cpp: copies an older install's shader cache (found from a folder of it) into game_dir/cache; the message
+// tools.cpp: copies an older install's shader cache (found from a folder of it) into game_dir/cache; the message
 // to show ("" when quiet and nothing was found)
 string import_shader_cache(const string& from, const string& game_dir, bool quiet);
 int shader_file_cli(bool export_, const string& file);   // the cache to / from one .inkshaders file, without a window
@@ -193,7 +220,7 @@ void game_stop();
 void send_report();
 string account_name();   // online/account.txt name= (never the token)
 bool signed_in();
-void settings_env(Env& env);   // launcher_ui.cpp: the launcher's settings as environment variables
+void settings_env(Env& env);   // settings.cpp: the launcher's settings as environment variables
 
 // move.cpp: the install to another folder
 string move_target(const string& picked, string& problem);   // the folder it would get; problem: "" when it can go there
@@ -207,8 +234,18 @@ bool wizard_finished(string& launcher_path);
 int wizard_headless(const vector<string>& args);   // --install DIR ...: the install without a window   // true when the user asked to open the launcher
 
 void launcher_init();
+bool launcher_start_hidden();
+void launcher_go(int page, uint64_t id, const string& tab);   // (the tests: main.cpp --script)
 void launcher_frame();
-bool launcher_event(const SDL_Event& e);  // true: taken (a key being chosen on the Keys page), not for the interface
-void launcher_quit_request(bool& quit);   // closing the window while the game runs: hide until it ends
+bool launcher_event(const SDL_Event& e);  // true: taken (a key being chosen in the settings, the replay's keys), not for the interface
+void launcher_quit_request(bool& quit);   // closing the window: out of the way, or leaving (the player's choice)
 void launcher_frame_hidden(bool& quit);   // instead of launcher_frame while the window is hidden
+void launcher_message(const string& m);   // from another launcher just started: "show", "open FILE"
 string launcher_relaunch_target();        // after an update / a repair: the launcher to start on exit, else ""
+void launcher_end();
+extern string g_move_to;                  // (updates.cpp: where the install was just moved)
+void start_shader_import_file(const string& from);   // tools.cpp
+void settings_init();                     // settings.cpp
+void settings_save();
+string online_dir();                      // accounts.cpp: the account in use: its sign-in files...
+string userdata_dir();                    // ...and its save

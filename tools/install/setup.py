@@ -503,22 +503,54 @@ def install_launcher(t):
     return dst
 
 
+def put(src, dst):
+    """Copies src to dst (a file, or a folder to put it in) in one go. A program that runs keeps its own copy: it is
+    renamed or unlinked, never written over (the game may be running while an update is being installed)."""
+    if os.path.isdir(dst):
+        dst = os.path.join(dst, os.path.basename(src))
+    tmp, old = dst + '.new', dst + '.old'
+    shutil.copy2(src, tmp)
+    if WIN and os.path.exists(dst):   # (Windows refuses to replace a running file, but lets it be renamed)
+        try:
+            if os.path.exists(old):
+                os.remove(old)
+        except OSError:   # (that one still runs too)
+            old = dst + '.%d.old' % os.getpid()
+        try:
+            os.replace(tmp, dst)
+            return dst
+        except OSError:
+            os.replace(dst, old)
+    os.replace(tmp, dst)
+    return dst
+
+
+def clean_old(folder):
+    for n in os.listdir(folder):
+        if n.endswith('.old'):
+            try:
+                os.remove(os.path.join(folder, n))
+            except OSError:
+                pass   # (still running: next time)
+
+
 def assemble(t, data, img, exe):
     step(5, T('step5'))
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
+    clean_old(OUT)
     for f in (exe, os.path.join(ROOT, 'tools', 'logsum.py')):
-        shutil.copy2(f, OUT)
+        put(f, OUT)
     if os.path.exists(exe + '.map'):   # (Windows: the hang report names the game's functions from it)
-        shutil.copy2(exe + '.map', OUT)
-    shutil.copy2(t['login'], os.path.join(OUT, 'inksplash2-login' + EXE))   # (the release file name carries a version)
+        put(exe + '.map', OUT)
+    put(t['login'], os.path.join(OUT, 'inksplash2-login' + EXE))   # (the release file name carries a version)
     make_exec(os.path.join(OUT, 'inksplash2-login' + EXE))
     if WIN:
         for dll in os.listdir(os.path.join(t['windeps'], 'bin')):
             if dll.lower().endswith('.dll'):
-                shutil.copy2(os.path.join(t['windeps'], 'bin', dll), OUT)
+                put(os.path.join(t['windeps'], 'bin', dll), OUT)
     else:
         os.makedirs(os.path.join(OUT, 'lib'), exist_ok=True)   # (the game's rpath: $ORIGIN/lib)
-        shutil.copy2(os.path.join(t['kit'], 'deps', 'sdl3-install', 'lib', 'libSDL3.so.0'), os.path.join(OUT, 'lib'))
+        put(os.path.join(t['kit'], 'deps', 'sdl3-install', 'lib', 'libSDL3.so.0'), os.path.join(OUT, 'lib'))
     for name, src in (('img', img), ('romfs', os.path.join(data, 'romfs')), ('aoc', os.path.join(data, 'aoc'))):
         dst = os.path.join(OUT, 'data', name)
         if os.path.isdir(src) and not os.path.isdir(dst):

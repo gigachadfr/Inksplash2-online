@@ -179,6 +179,11 @@ func (c *apiClient) player(discord string) (v PlayerView, friends int, err error
 	return out.Player, out.Friends, err
 }
 
+// news: an announcement for the launchers' notifications.
+func (c *apiClient) news(title, text string) error {
+	return c.do("POST", "/internal/news", map[string]string{"title": title, "text": text}, nil)
+}
+
 // friendOp: request / accept / decline / remove. to is a Discord id, or code a friend code.
 func (c *apiClient) friendOp(op, from, to, code string) (result string, other PlayerView, err error) {
 	var out struct {

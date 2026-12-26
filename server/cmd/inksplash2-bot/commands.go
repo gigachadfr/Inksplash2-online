@@ -233,7 +233,12 @@ func (b *bot) onCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			ephemeral(s, i, "❌ "+err.Error())
 			return
 		}
-		ephemeral(s, i, "✅ Announcement posted in <#"+b.cfg.updatesCh+">.")
+		note := ""
+		if err := b.api.news(newsText(title, text)); err != nil {
+			log.Printf("announce: launchers: %v", err)
+			note = " (not sent to the launchers: " + err.Error() + ")"
+		}
+		ephemeral(s, i, "✅ Announcement posted in <#"+b.cfg.updatesCh+">."+note)
 	}
 }
 

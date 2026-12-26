@@ -1,6 +1,7 @@
 """Inksplash2 : résumé court d'un journal du jeu (splat2.log), à envoyer à la place du journal complet.
 
     python logsum.py splat2.log [splat2.more.log ...] [-o splat2.short.log]
+    python logsum.py -json splat2.log [...]     (les chiffres de performance seulement, sur une ligne)
 
 Garde : le matériel (GPU, version), la connexion (compte, réseau, TLS, matchmaking), les erreurs et le crash complet
 (avec les lignes juste avant), un relevé des performances toutes les ~60 s et la fin du journal. Les lignes répétées ne
@@ -145,8 +146,66 @@ def summarize(paths):
     return '\n'.join(head + out + foot) + '\n'
 
 
+def figures(paths):
+    """The game's performance in figures, for the players who share them (launcher/telemetry.cpp): no name, no account, no path."""
+    fps, peaks, cpu = [], [], []
+    d = {'gpu': '', 'driver': '', 'seconds': 0, 'stalls': 0, 'stall_ms': 0, 'programs': 0, 'translate_ms': 0, 'vram_mb': 0, 'crash': False}
+    for path in paths:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for l in f:
+                if l.startswith('[vk] t='):
+                    m = re.match(r'\[vk\] t=([\d.]+) frame \d+ ([\d.]+) fps max (\d+)ms', l)
+                    if m:
+                        d['seconds'] = max(d['seconds'], round(float(m.group(1))))
+                        fps.append(float(m.group(2)))
+                        peaks.append(int(m.group(3)))
+                    m = re.search(r'new programs (\d+) \(translate (\d+) ms', l)
+                    if m:
+                        d['programs'] += int(m.group(1))
+                        d['translate_ms'] += int(m.group(2))
+                elif l.startswith('[hitch] '):
+                    m = re.match(r'\[hitch\] frame \d+: (\d+)', l)
+                    if m and int(m.group(1)) >= 100:
+                        d['stalls'] += 1
+                        d['stall_ms'] += int(m.group(1))
+                elif l.startswith('[cpu] process '):
+                    m = re.match(r'\[cpu\] process (\d+)', l)
+                    if m:
+                        cpu.append(int(m.group(1)))
+                elif l.startswith('[vram] heap '):
+                    m = re.match(r'\[vram\] heap \d+: usage (\d+) MB', l)
+                    if m:
+                        d['vram_mb'] = max(d['vram_mb'], int(m.group(1)))
+                elif l.startswith('[vk] using ') and not d['gpu']:
+                    d['gpu'] = l[11:].strip()[:80]
+                elif l.startswith('[vk] driver ') and not d['driver']:
+                    d['driver'] = re.sub(r' \(.*', '', l[12:].strip())[:60]
+                elif l.startswith('[vk] ') and 'swapchain ' in l and 'screen' not in d:
+                    m = re.search(r'swapchain (\d+x\d+)', l)
+                    if m:
+                        d['screen'] = m.group(1)
+                elif l.startswith('[crash] ') and not d['crash']:
+                    d['crash'] = True
+                    m = re.search(r'signal \d+|0x[0-9a-fA-F]{8}\b', l)
+                    if m:
+                        d['crash_code'] = m.group(0)
+    if fps:
+        o = sorted(fps)
+        d['fps'] = round(sum(fps) / len(fps), 1)
+        d['fps_low'] = o[len(o) // 20]
+        d['fps_high'] = o[-1 - len(o) // 20]
+        d['frame_ms_max'] = sorted(peaks)[len(peaks) // 2]     # (the usual longest frame of a half minute)
+    if cpu:
+        d['cpu'] = sorted(cpu)[len(cpu) // 2]
+    return d
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ['-json']:
+        import json
+        print(json.dumps(figures([p for p in args[1:] if os.path.isfile(p)]), separators=(',', ':')))
+        return
     dst = None
     if '-o' in args:
         i = args.index('-o')

@@ -1,10 +1,13 @@
 // Languages of the launcher and the install wizard: the game's own (the same codes as INKSPLASH_LANG and the website).
-// Texts: i18n.txt (embedded; one line per key, " | " between the fr en de it es nl ru ja columns, the regional languages
-// use their base column). The language: ui_lang in launcher.ini, else the system's (SDL_GetPreferredLocales), else
+// Texts: i18n.txt, and the website's for the pages both have (server/.../site/i18n.txt; a key of the launcher's own file
+// wins). Embedded; one line per key, " | " between the fr en de it es nl ru ja columns, the regional languages use their
+// base column. The language: ui_lang in launcher.ini, else the system's (SDL_GetPreferredLocales), else
 // English; the flag button at the top right changes it.
 #include "common.h"
 #include "embed.h"
+#include "widgets.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -38,31 +41,50 @@ const UiLang& ui_lang_info(const string& code) {
 namespace {
 const char* kCols[] = {"fr", "en", "de", "it", "es", "nl", "ru", "ja"};
 constexpr int kNCols = 8;
-std::map<string, vector<string>>& catalog() {
-    static std::map<string, vector<string>> m;
-    if (m.empty()) {
-        string all((const char*)k_i18n_txt, k_i18n_txt_len);
-        size_t a = 0;
-        while (a < all.size()) {
-            size_t b = all.find('\n', a);
-            if (b == string::npos) b = all.size();
-            string line = all.substr(a, b - a);
-            a = b + 1;
-            if (trim(line).empty() || line[0] == '#') continue;
-            vector<string> f;
-            for (size_t p = 0;;) {
-                size_t q = line.find(" | ", p);
-                f.push_back(trim(line.substr(p, q == string::npos ? string::npos : q - p)));
-                if (q == string::npos) break;
-                p = q + 3;
-            }
-            if (f.size() != 1 + kNCols) {
-                lg("i18n.txt: bad line %s", line.c_str());
-                continue;
-            }
-            m[f[0]] = vector<string>(f.begin() + 1, f.end());
-        }
+string plain(const string& s) {   // (the website's texts have emoji the launcher's fonts do not: it draws icons)
+    string o;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        string g = s.substr(i, n);
+        i += n;
+        bool pic = n == 4 || (n == 3 && (g >= "\xE2\x98\x80" && g <= "\xE2\x9E\xBF")) || g == "\xEF\xB8\x8F";
+        if (!pic) o += g;
+        else while (i < s.size() && s[i] == ' ') i++;
     }
+    return trim(o);
+}
+void add_texts(std::map<string, vector<string>>& m, const string& all, bool site) {
+    size_t a = 0;
+    while (a < all.size()) {
+        size_t b = all.find('\n', a);
+        if (b == string::npos) b = all.size();
+        string line = all.substr(a, b - a);
+        a = b + 1;
+        if (trim(line).empty() || line[0] == '#') continue;
+        vector<string> f;
+        for (size_t p = 0;;) {
+            size_t q = line.find(" | ", p);
+            f.push_back(trim(line.substr(p, q == string::npos ? string::npos : q - p)));
+            if (q == string::npos) break;
+            p = q + 3;
+        }
+        if (f.size() != kNCols + 1) {
+            lg("texts: bad line %s", line.c_str());
+            continue;
+        }
+        if (site)
+            for (auto& x : f) x = plain(x);
+        m[f[0]] = vector<string>(f.begin() + 1, f.end());
+    }
+}
+std::map<string, vector<string>>& catalog() {
+    static std::map<string, vector<string>> m = [] {   // (made once, whichever thread asks first)
+        std::map<string, vector<string>> x;
+        add_texts(x, string((const char*)k_site_i18n_txt, k_site_i18n_txt_len), true);
+        add_texts(x, string((const char*)k_i18n_txt, k_i18n_txt_len), false);
+        return x;
+    }();
     return m;
 }
 int col_of(const char* base) {
@@ -142,12 +164,6 @@ void set_ui_lang(const string& code) {
     lg("language %s", code.c_str());
 }
 
-// every glyph the texts need beyond Latin and Cyrillic (the Japanese column and the languages' names)
-void add_i18n_glyphs(ImFontGlyphRangesBuilder& b) {
-    for (auto& [k, v] : catalog()) b.AddText(v[kNCols - 1].c_str());
-    for (auto& l : ui_langs()) b.AddText(l.name);
-}
-
 // ---------------------------------------------------------------- flags (drawn, 3:2)
 void draw_flag(ImDrawList* dl, ImVec2 p, ImVec2 s, const char* code) {
     auto col = [](uint32_t rgb) { return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255); };
@@ -205,43 +221,53 @@ void draw_flag(ImDrawList* dl, ImVec2 p, ImVec2 s, const char* code) {
         hor(0xffffff, 0x0039a6, 0xd52b1e);
     }
     dl->PopClipRect();
-    dl->AddRect(p, ImVec2(p.x + s.x, p.y + s.y), IM_COL32(255, 255, 255, 60), s.y * 0.12f, 0, 1.f);
+    dl->AddRect(p, ImVec2(p.x + s.x, p.y + s.y), IM_COL32(255, 255, 255, 60), s.y * 0.12f, 1.f, 0);
 }
 
 // the language button: the current flag (and name when wide), a menu of the others; true when the language changed
 bool lang_button(bool with_name, float width) {
     bool changed = false;
-    ImVec2 fs(27 * g_scale, 18 * g_scale);
-    const UiLang& cur = ui_lang_info(g_lang);
     ImGui::PushID("lang");
-    float h = ImGui::GetFrameHeight();
-    float w = with_name ? (width > 0 ? width : ImGui::GetContentRegionAvail().x) : fs.x + ImGui::GetStyle().FramePadding.x * 2;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    if (ImGui::Button("##b", ImVec2(w, h)) || std::exchange(g_shot_lang_menu, false)) ImGui::OpenPopup("menu");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T("lang.title"));
+    ImVec2 fs(px(27), px(18)), p = ImGui::GetCursorScreenPos();
+    float h = px(40), w = with_name ? (width > 0 ? width : ImGui::GetContentRegionAvail().x) : px(56);
+    ImVec2 e(p.x + w, p.y + h);
+    if (ImGui::InvisibleButton("##b", ImVec2(w, h), ImGuiButtonFlags_EnableNav) || std::exchange(g_shot_lang_menu, false)) ImGui::OpenPopup("menu");
+    bool open = ImGui::IsPopupOpen("menu");
+    float v = anim::to(ImGui::GetItemID(), ImGui::IsItemHovered() || open ? 1.f : 0.f);
+    tip(T("lang.title"));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float pad = ImGui::GetStyle().FramePadding.x;
-    draw_flag(dl, ImVec2(p.x + pad, p.y + (h - fs.y) / 2), fs, cur.flag);
-    if (with_name) dl->AddText(ImVec2(p.x + pad * 1.6f + fs.x, p.y + (h - ImGui::GetTextLineHeight()) / 2), ImGui::GetColorU32(ImGuiCol_Text), cur.name);
-    // the menu: under the button, on its right edge (top right of the wizard); above it (bottom of the launcher's sidebar)
-    if (with_name) ImGui::SetNextWindowPos(ImVec2(p.x, p.y - 6 * g_scale), ImGuiCond_Always, ImVec2(0, 1));
-    else ImGui::SetNextWindowPos(ImVec2(p.x + w, p.y + h + 6 * g_scale), ImGuiCond_Always, ImVec2(1, 0));
+    const UiLang& cur = ui_lang_info(g_lang);
+    dl->AddRectFilled(p, e, U(ImVec4(1, 1, 1, 0.07f + 0.05f * v)), px(12));
+    dl->AddRect(p, e, U(mix(ImVec4(1, 1, 1, 0.09f), alpha(theme().a, 0.8f), open ? 1.f : 0.25f * v)), px(12), px(1.2f), 0);
+    draw_flag(dl, ImVec2(p.x + px(14), p.y + (h - fs.y) / 2), fs, cur.flag);
+    if (with_name) {
+        text_at(dl, ImVec2(p.x + px(52), p.y + (h - ImGui::GetFontSize()) / 2), U(COL_TEXT), cur.name);
+        icon_at(dl, ImVec2(e.x - px(20), p.y + h / 2), 17, U(COL_DIM), ICO_CARET_DOWN, false);
+    }
+    bool below = p.y < ImGui::GetIO().DisplaySize.y / 2;   // (where there is room)
+    ImGui::SetNextWindowPos(ImVec2(with_name ? p.x : e.x, below ? e.y + px(6) : p.y - px(6)), ImGuiCond_Always, ImVec2(with_name ? 0.f : 1.f, below ? 0.f : 1.f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(px(500), below ? ImGui::GetIO().DisplaySize.y - e.y - px(20) : p.y - px(20)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(7), px(7)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, px(2)));
     if (ImGui::BeginPopup("menu")) {
-        float rw = 300 * g_scale;
+        float rw = std::max(with_name ? w - px(14) : 0.f, px(276)), rh = px(36);
         for (auto& l : ui_langs()) {
             bool sel = g_lang == l.code;
             ImVec2 q = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable((string("##") + l.code).c_str(), sel, 0, ImVec2(rw, fs.y + 12 * g_scale))) {
+            if (ImGui::InvisibleButton(l.code, ImVec2(rw, rh), ImGuiButtonFlags_EnableNav)) {
                 set_ui_lang(l.code);
                 changed = true;
+                ImGui::CloseCurrentPopup();
             }
             ImDrawList* pd = ImGui::GetWindowDrawList();
-            draw_flag(pd, ImVec2(q.x + 6 * g_scale, q.y + 6 * g_scale), fs, l.flag);
-            pd->AddText(ImVec2(q.x + fs.x + 18 * g_scale, q.y + (fs.y + 12 * g_scale - ImGui::GetTextLineHeight()) / 2),
-                        ImGui::GetColorU32(sel ? COL_INK : ImGui::GetStyleColorVec4(ImGuiCol_Text)), l.name);
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) pd->AddRectFilled(q, ImVec2(q.x + rw, q.y + rh), U(ImVec4(1, 1, 1, 0.10f)), px(9));
+            draw_flag(pd, ImVec2(q.x + px(8), q.y + (rh - fs.y) / 2), fs, l.flag);
+            text_at(pd, ImVec2(q.x + px(46), q.y + (rh - ImGui::GetFontSize()) / 2), U(sel ? theme().a : COL_TEXT), l.name);
+            if (sel) icon_at(pd, ImVec2(q.x + rw - px(16), q.y + rh / 2), 17, U(theme().a), ICO_CHECK, false);
         }
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar(2);
     ImGui::PopID();
     return changed;
 }

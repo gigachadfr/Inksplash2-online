@@ -1098,6 +1098,16 @@ static void skip_restart() {
 }
 #endif
 #include "hle_kbm.inc"
+#include "pad_keys.h"
+static void pad_apply_keys(HostInput* in) {
+    static const char* const changed = getenv("INKSPLASH_PAD_KEYS");
+    if (!changed || !*changed) return;
+    static const PadBindings b = pad_bindings(changed);
+    static const bool logged = (printf("[hid] controller buttons: %s\n", changed), true);
+    (void)logged;
+    in->buttons = pad_remap(b, in->buttons);
+    if (b.swap_sticks) { std::swap(in->lx, in->rx); std::swap(in->ly, in->ry); }
+}
 // The runtime's own keys (only while the game window has focus): F9 = capture the next frame (pass dumps + [draw] log, as
 // LARECOMP_DEBUG_FRAME does), F2 = skip-opening toggle (host_input), F10 = Graphics menu (hle_osd.cpp). Then keyboard / mouse play.
 static void keyboard_read(HostInput* in) {
@@ -1185,6 +1195,7 @@ static HostInput host_input() {
         HostInput in = {};
         pad_read(&in);
         hidpad_read(&in);
+        pad_apply_keys(&in);           // (INKSPLASH_PAD_KEYS: the buttons chosen in the launcher)
         g_f2_down = false;
         keyboard_read(&in);
         vpad_poll(); vpad_merge(in);   // host sequencer (INKSPLASH_PAD_FILE)

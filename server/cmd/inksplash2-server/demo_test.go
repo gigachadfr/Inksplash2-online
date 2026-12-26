@@ -425,6 +425,9 @@ func demoReplay(t *testing.T, dir string, s *replayStore, store *Store, owner *A
 		if area[2] > area[3] {
 			pos[i] = run{area[2] * .8 * float64(1-2*team), float64(i%4-2) * 30, 0, 0}
 		}
+		for k := 0; k < 40 && !onGround(pos[i].x, pos[i].z); k++ { // (the start: the first ground on the way to the middle)
+			pos[i].x, pos[i].z = pos[i].x*.95, pos[i].z*.95
+		}
 	}
 	for fr := 0; fr < f.Frames; fr += 30 {
 		for i := range all {
@@ -482,14 +485,15 @@ func demoReplay(t *testing.T, dir string, s *replayStore, store *Store, owner *A
 			prev = append([]byte(nil), cells...)
 		}
 	}
+	at := func(slot, fr int) replayKey { return f.Players[slot].Pos[min(fr/30, len(f.Players[slot].Pos)-1)] }
 	for fr := 400; fr < f.Frames-300; fr += 200 + rng.Intn(700) {
 		a := rng.Intn(len(all))
 		b := rng.Intn(len(all))
 		if f.Players[a].Team == f.Players[b].Team {
-			f.Events = append(f.Events, replayEvent{F: fr, Type: []string{"water", "out", "special"}[rng.Intn(3)], Slot: a, Other: -1})
+			f.Events = append(f.Events, replayEvent{F: fr, Type: []string{"water", "out", "special"}[rng.Intn(3)], Slot: a, Other: -1, At: at(a, fr)})
 			continue
 		}
-		f.Events = append(f.Events, replayEvent{F: fr, Type: "hit", Slot: a, Other: b, Cause: 3<<24 | all[a].Weapon, Value: 480}, replayEvent{F: fr + 20, Type: "death", Slot: b, Other: a, Cause: 3<<24 | all[a].Weapon})
+		f.Events = append(f.Events, replayEvent{F: fr, Type: "hit", Slot: a, Other: b, Cause: 3<<24 | all[a].Weapon, Value: 480, At: at(b, fr)}, replayEvent{F: fr + 20, Type: "death", Slot: b, Other: a, Cause: 3<<24 | all[a].Weapon, At: at(b, fr+20)})
 	}
 	bin := madeReplay(f)
 	if _, err := decodeReplay(bin); err != nil {

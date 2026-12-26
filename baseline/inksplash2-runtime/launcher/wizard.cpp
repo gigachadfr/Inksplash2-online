@@ -1,9 +1,11 @@
 // Install wizard: Welcome -> install folder -> game files -> install -> done (shortcuts).
 // The install itself is tools/install/setup.py: the wizard only brings Python and the project's sources first.
-#include "common.h"
 #include "embed.h"
+#include "net.h"
+#include "widgets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -190,45 +192,60 @@ void start_install() {
 }
 
 // ---------------------------------------------------------------- pages
-void bullet(const char* t) {   // (BulletText does not wrap)
-    ImGui::Bullet();
-    ImGui::TextWrapped("%s", t);
+void bullet(const char* icon, const string& t, const ImVec4& c) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + px(36), p.y + px(36)), U(c, 0.18f), px(11));
+    icon_at(dl, ImVec2(p.x + px(18), p.y + px(18)), 21, U(lighter(c, 0.1f)), icon);
+    float w = ImGui::GetContentRegionAvail().x - px(48);
+    ImVec2 ts = ImGui::CalcTextSize(t.c_str(), nullptr, false, w);
+    float h = std::max(px(36), ts.y);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + px(48), p.y + (h - ts.y) / 2), U(COL_TEXT), t.c_str(), nullptr, w);
+    ImGui::Dummy(ImVec2(px(48) + w, h));
 }
-
+void line(const char* icon, const ImVec4& c, const string& t) {   // (a result)
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float w = ImGui::GetContentRegionAvail().x - px(30);
+    ImVec2 ts = ImGui::CalcTextSize(t.c_str(), nullptr, false, w);
+    icon_at(dl, ImVec2(p.x + px(11), p.y + px(12)), 21, U(c), icon);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + px(30), p.y), U(c), t.c_str(), nullptr, w);
+    ImGui::Dummy(ImVec2(w, ts.y));
+}
+bool file_error(const FileInfo& f) { return f.kind == "error" || f.kind == "other"; }
 void file_row(const char* label, const char* help, string& value, const char* id, const char* filt, const char* pat) {
-    ImGui::PushFont(F_h2);
-    ImGui::TextUnformatted(label);
-    ImGui::PopFont();
-    ImGui::PushFont(F_small);
-    text_col(COL_DIM, "%s", help);
-    ImGui::PopFont();
+    ImGui::PushID(id);
     vector<string> got;
     if (picked(id, got)) {
         value = got[0];
         S.checked = false;
     }
-    ImGui::PushID(id);
-    if (ImGui::Button(T("c.browse"))) pick_file(id, filt, pat, false, value.empty() ? plat::home_dir() : path_str(u8path(value).parent_path()));
+    card_begin("row", 0, 0, 2);
+    title_sub(label, help);
+    if (btn(T("c.browse"), ICO_FOLDER_OPEN, value.empty() ? B_INK : B_SOFT, ImVec2(0, 0), true)) pick_file(id, filt, pat, false, value.empty() ? plat::home_dir() : path_str(u8path(value).parent_path()));
     ImGui::SameLine();
     if (value.empty()) {
-        text_col(COL_DIM, "%s", T("c.no_file"));
+        ImGui::BeginGroup();
+        gap(5);
+        label_dim(T("c.no_file"));
+        ImGui::EndGroup();
     } else {
-        ImGui::TextUnformatted(file_name(value).c_str());
+        if (icon_btn("x", ICO_X, nullptr, 34)) value.clear(), S.checked = false;
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        gap(5);
         auto it = S.info.find(value);
         if (S.checked && it != S.info.end()) {
+            bool err = file_error(it->second);
+            tag((err ? it->second.msg : string(T(("kind." + it->second.kind).c_str())) + " " + it->second.msg).c_str(), err ? COL_BAD : COL_OK, err ? ICO_WARNING_CIRCLE : ICO_CHECK_CIRCLE);
             ImGui::SameLine();
-            const FileInfo& f = it->second;
-            bool err = f.kind == "error" || f.kind == "other";
-            chip(err ? f.msg.c_str() : (string(T(("kind." + f.kind).c_str())) + " " + f.msg).c_str(), err ? COL_BAD : COL_OK);
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("×")) {
-            value.clear();
-            S.checked = false;
-        }
+        { Font f(T_STRONG); ImGui::TextUnformatted(elide(file_name(value), ImGui::GetContentRegionAvail().x).c_str()); }
+        ImGui::EndGroup();
+        tip(value.c_str());
     }
+    card_end();
     ImGui::PopID();
-    ImGui::Dummy(ImVec2(0, 4 * g_scale));
 }
 
 // problems of the checked files: errors (block) and warnings
@@ -254,116 +271,126 @@ void file_problems(vector<string>& errs, vector<string>& warns) {
 
 void page_welcome() {
     heading(T("wel.title"), T("wel.sub"));
-    ImGui::TextWrapped("%s", T("wel.will"));
-    bullet(T("wel.b1"));
-    bullet(T("wel.b2"));
-    bullet(T("wel.b3"));
-    ImGui::Dummy(ImVec2(0, 8 * g_scale));
-    ImGui::PushFont(F_h2);
-    ImGui::TextUnformatted(T("wel.need"));
-    ImGui::PopFont();
+    { Font f(T_H3); ImGui::TextUnformatted(T("wel.will")); }
+    bullet(ICO_PACKAGE, T("wel.b1"), theme().a);
+    bullet(ICO_WRENCH, T("wel.b2"), COL_PURPLE);
+    bullet(ICO_GAME_CONTROLLER, T("wel.b3"), COL_PINK);
+    gap(14);
+    { Font f(T_H3); ImGui::TextUnformatted(T("wel.need")); }
     uint64_t ram = plat::ram_bytes();
-    bullet(T("wel.n1"));
-    bullet(T("wel.n2"));
-    bullet(T("wel.n3"));
-    bullet(TF("wel.n4", human((double)ram).c_str()).c_str());
-    if (ram && ram < (12ull << 30)) text_col(COL_WARN, "%s", T("wel.low_ram"));
-    ImGui::Dummy(ImVec2(0, 8 * g_scale));
-    ImGui::PushFont(F_small);
-    text_col(COL_DIM, "%s", T("wel.private"));
-    ImGui::PopFont();
+    bullet(ICO_FILE_TEXT, T("wel.n1"), COL_CYAN);
+    bullet(ICO_LOCK, T("wel.n2"), COL_CYAN);
+    bullet(ICO_HARD_DRIVES, T("wel.n3"), COL_CYAN);
+    bullet(ICO_MEMORY, TF("wel.n4", human((double)ram).c_str()), COL_CYAN);
+    if (ram && ram < (12ull << 30)) line(ICO_WARNING, COL_WARN, T("wel.low_ram"));
+    gap(10);
+    label_dim(T("wel.private"));
 }
 
 void page_folder() {
     heading(T("fold.title"), T("fold.sub"));
     vector<string> got;
     if (picked("dir", got)) snprintf(S.dir, sizeof S.dir, "%s", got[0].c_str());
-    ImGui::SetNextItemWidth(-200 * g_scale);
-    ImGui::InputText("##dir", S.dir, sizeof S.dir);
-    ImGui::SameLine();
-    if (ImGui::Button(T("c.browse"), ImVec2(-1, 0))) pick_folder("dir", dir_s().empty() ? plat::home_dir() : dir_s());
+    float bw = btn_width(T("c.browse"), true);
+    input("##dir", S.dir, sizeof S.dir, "", ImGui::GetContentRegionAvail().x - bw - px(10));
+    ImGui::SameLine(0, px(10));
+    if (btn(T("c.browse"), ICO_FOLDER_OPEN)) pick_folder("dir", dir_s().empty() ? plat::home_dir() : dir_s());
+    gap(8);
     bool hard;
     string p = folder_problem(&hard);
-    if (!p.empty()) text_col(hard ? COL_BAD : COL_WARN, "%s", p.c_str());
-    else text_col(COL_OK, "%s", T("fold.ok"));
-    if (extracted()) text_col(COL_OK, "%s", T("fold.extracted"));
+    if (!p.empty()) line(hard ? ICO_WARNING_CIRCLE : ICO_WARNING, hard ? COL_BAD : COL_WARN, p);
+    else line(ICO_CHECK_CIRCLE, COL_OK, T("fold.ok"));
+    if (extracted()) line(ICO_CHECK_CIRCLE, COL_OK, T("fold.extracted"));
 }
 
 void page_files() {
     heading(T("files.title"), T("files.sub"));
     if (extracted()) {
-        text_col(COL_OK, "%s", T("files.extracted"));
+        line(ICO_CHECK_CIRCLE, COL_OK, T("files.extracted"));
         return;
     }
-    ImGui::BeginChild("files", ImVec2(0, -100 * g_scale), false);
+    // what the check says, first: the page scrolls
+    if (g_job.running) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        { Font f(T_STRONG); ImGui::TextUnformatted(T("files.checking")); }
+        p.y += px(28);
+        ink_bar(ImGui::GetWindowDrawList(), p, ImVec2(p.x + w, p.y + px(10)), g_job.prog_total > 0 ? (float)((double)g_job.prog_done / (double)g_job.prog_total) : -1, theme().a, theme().b);
+        gap(20);
+    } else if (S.checked) {
+        vector<string> errs, warns;
+        file_problems(errs, warns);
+        if (!S.check_error.empty()) errs.insert(errs.begin(), S.check_error);
+        for (auto& e : errs) line(ICO_WARNING_CIRCLE, COL_BAD, e);
+        for (auto& w : warns) line(ICO_WARNING, COL_WARN, w);
+        if (errs.empty()) line(ICO_CHECK_CIRCLE, COL_OK, T("files.checked"));
+        gap(6);
+    } else if (!S.base.empty() && !S.keys.empty()) {
+        line(ICO_INFO, COL_CYAN, T("files.next_checks"));
+        gap(6);
+    }
     file_row(T("files.base"), T("files.base_help"), S.base, "base", T("files.base_filter"), "nsp;xci;NSP;XCI");
     file_row(T("files.update"), T("files.update_help"), S.update, "update", T("files.update_filter"), "nsp;NSP");
     // DLC: a list
-    ImGui::PushFont(F_h2);
-    ImGui::TextUnformatted(T("files.dlc"));
-    ImGui::PopFont();
-    ImGui::PushFont(F_small);
-    text_col(COL_DIM, "%s", T("files.dlc_help"));
-    ImGui::PopFont();
     vector<string> got;
     if (picked("dlc", got)) {
         for (auto& g : got)
             if (std::find(S.dlc.begin(), S.dlc.end(), g) == S.dlc.end()) S.dlc.push_back(g);
         S.checked = false;
     }
-    if (ImGui::Button((string(T("files.add")) + "##dlc").c_str())) pick_file("dlc", "DLC", "nsp;NSP", true, S.base.empty() ? plat::home_dir() : path_str(u8path(S.base).parent_path()));
+    card_begin("dlc", 0, 0, 2);
+    title_sub(T("files.dlc"), T("files.dlc_help"));
+    if (btn((string(T("files.add")) + "##dlc").c_str(), ICO_PLUS, B_SOFT, ImVec2(0, 0), true)) pick_file("dlc", "DLC", "nsp;NSP", true, S.base.empty() ? plat::home_dir() : path_str(u8path(S.base).parent_path()));
     for (size_t i = 0; i < S.dlc.size(); i++) {
         ImGui::PushID((int)i);
-        ImGui::SameLine();
-        string lab = file_name(S.dlc[i]);
         auto it = S.info.find(S.dlc[i]);
-        if (S.checked && it != S.info.end()) chip((lab + (it->second.kind == "dlc" ? "" : " ✗")).c_str(), it->second.kind == "dlc" ? COL_OK : COL_BAD);
-        else ImGui::TextUnformatted(lab.c_str());
+        bool known = S.checked && it != S.info.end(), good = known && it->second.kind == "dlc", gone = icon_btn("x", ICO_X, nullptr, 28);
         ImGui::SameLine();
-        if (ImGui::SmallButton("×")) {
+        ImGui::BeginGroup();
+        gap(1);
+        string lab = elide(file_name(S.dlc[i]), ImGui::GetContentRegionAvail().x - px(50));
+        if (known) tag(lab.c_str(), good ? COL_OK : COL_BAD, good ? ICO_CHECK_CIRCLE : ICO_WARNING_CIRCLE);
+        else ImGui::TextUnformatted(lab.c_str());
+        ImGui::EndGroup();
+        ImGui::PopID();
+        if (gone) {
             S.dlc.erase(S.dlc.begin() + (long)i);
             S.checked = false;
-            ImGui::PopID();
             break;
         }
-        ImGui::PopID();
     }
-    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    card_end();
     file_row("prod.keys", T("files.keys_help"), S.keys, "keys", T("files.keys_filter"), "keys");
-    ImGui::EndChild();
-
-    // check result
-    if (g_job.running) {
-        ImGui::ProgressBar(g_job.prog_total > 0 ? (float)((double)g_job.prog_done / (double)g_job.prog_total) : -1.f * (float)ImGui::GetTime(),
-                           ImVec2(-1, 0), T("files.checking"));
-    } else if (S.checked) {
-        vector<string> errs, warns;
-        file_problems(errs, warns);
-        if (!S.check_error.empty()) errs.insert(errs.begin(), S.check_error);
-        for (auto& e : errs) text_col(COL_BAD, "✗ %s", e.c_str());
-        for (auto& w : warns) text_col(COL_WARN, "! %s", w.c_str());
-        if (errs.empty()) text_col(COL_OK, "%s", T("files.checked"));
-    } else if (!S.base.empty() && !S.keys.empty()) {
-        text_col(COL_DIM, "%s", T("files.next_checks"));
-    }
 }
 
 void page_install() {
     if (!g_job.running && !g_job.done && g_shot_page < 0) start_install();
     heading(T("inst.title"), g_job.running ? T("inst.running") : nullptr);
-    job_panel(-70 * g_scale);
     if (!g_job.running && g_job.status != 0) {
-        text_col(COL_BAD, "%s", g_job.cancelled ? T("inst.cancelled") : T("inst.failed"));
+        line(ICO_WARNING_CIRCLE, COL_BAD, g_job.cancelled ? T("inst.cancelled") : T("inst.failed"));
+        gap(6);
     }
+    job_panel(0);
 }
 
 void page_done() {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x, t = anim::t();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 c(p.x + w / 2, p.y + px(84));
+    float in = anim::spring(ImGui::GetID("okk"), 1, 160, 12);
+    fx_glow(dl, c, px(170), theme().a, 0.4f);
+    fx_splat(dl, c, px(92) * in, theme().a, 0, 0.2f + 0.03f * std::sin(t));
+    fx_splat(dl, ImVec2(c.x + px(80), c.y - px(40)), px(36) * in, theme().b, 2, 1.f);
+    fx_splat(dl, ImVec2(c.x - px(86), c.y + px(34)), px(30) * in, COL_PURPLE, 3, 2.f);
+    icon_at(dl, c, 66 * in, U(over(theme().a)), ICO_CHECK, false);
+    ImGui::Dummy(ImVec2(w, px(180)));
     heading(T("done.title"), T("done.sub"));
-    ImGui::TextWrapped("%s", TF("done.folder", dir_s().c_str()).c_str());
-    ImGui::Dummy(ImVec2(0, 8 * g_scale));
-    ImGui::Checkbox(T("done.desktop"), &S.sc_desktop);
-    ImGui::Checkbox(plat::is_windows() ? T("done.menu_win") : T("done.menu_linux"), &S.sc_menu);
-    if (!S.shortcut_msg.empty()) text_col(COL_DIM, "%s", S.shortcut_msg.c_str());
+    label_dim(TF("done.folder", dir_s().c_str()));
+    gap(12);
+    check(T("done.desktop"), &S.sc_desktop);
+    check(plat::is_windows() ? T("done.menu_win") : T("done.menu_linux"), &S.sc_menu);
+    if (!S.shortcut_msg.empty()) label_dim(S.shortcut_msg);
 }
 
 void make_shortcuts() {
@@ -436,49 +463,75 @@ bool wizard_finished(string& launcher_path) {
 }
 
 void wizard_frame() {
+    plat::desktop_pump();
+    tex_pump();
+    theme_frame();
     ImGuiIO& io = ImGui::GetIO();
+    backdrop_draw(anim::to(0x71A40002u, S.page == P_WELCOME ? 0.55f : 0.f, 6));
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
-    ImGui::Begin("##wizard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::Begin("##wizard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar(2);
+    ImGui::PushFont(F_reg, px(19));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float W = io.DisplaySize.x, H = io.DisplaySize.y, m = px(16);
 
-    // header: icon, title, steps
-    int iw, ih;
-    if (SDL_Texture* t = icon_texture(&iw, &ih)) {
-        float s = 56 * g_scale;
-        ImGui::Image((ImTextureID)(intptr_t)t, ImVec2(s, s));
-        ImGui::SameLine();
-    }
-    ImGui::BeginGroup();
-    ImGui::PushFont(F_h1);
-    ImGui::TextUnformatted("Inksplash2");
-    ImGui::PopFont();
-    ImGui::PushFont(F_small);
-    text_col(COL_DIM, "%s", TF("wiz.subtitle", kVersion).c_str());
-    ImGui::PopFont();
-    ImGui::EndGroup();
-    // the language (top right)
+    // on the left: the name, the steps, the language
+    float sw = px(W < px(980) ? 218 : 262);
+    ImVec2 a(m, m), b(m + sw, H - m);
+    fx_shadow(dl, a, b, px(24), px(22), 0.45f);
+    backdrop_glass(dl, a, b, px(24), 0.66f);
     {
-        float bw = 27 * g_scale + ImGui::GetStyle().FramePadding.x * 2;
-        ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-        if (lang_button(false)) SDL_SetWindowTitle(g_win, T("wiz.window"));
+    Rounded cut(dl, a, b, px(24));
+    fx_splat(dl, ImVec2(a.x + px(10), b.y - px(30)), px(90), theme().a, 1, 0.4f, 0.30f);
+    fx_dots(dl, b, px(200), theme().b, 0.14f, true, true);
     }
-    ImGui::Dummy(ImVec2(0, 4 * g_scale));
-    {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float w = ImGui::GetContentRegionAvail().x, seg = w / 5;
-        ImGui::PushFont(F_small);
-        for (int i = 0; i < 5; i++) {
-            ImVec4 c = i < S.page ? COL_INK : i == S.page ? COL_PINK : ImVec4(0.30f, 0.27f, 0.40f, 1);
-            dl->AddRectFilled(ImVec2(p.x + seg * i + 2, p.y), ImVec2(p.x + seg * (i + 1) - 2, p.y + 5 * g_scale), ImGui::GetColorU32(c), 3);
-            dl->AddText(ImVec2(p.x + seg * i + 2, p.y + 10 * g_scale), ImGui::GetColorU32(i <= S.page ? ImVec4(1, 1, 1, 1) : COL_DIM), T(kPageNames[i]));
-        }
-        ImGui::PopFont();
-        ImGui::Dummy(ImVec2(w, 34 * g_scale));
+    ImVec2 lc(a.x + px(48), a.y + px(52));
+    if (SDL_Texture* t = icon_texture(nullptr, nullptr)) {
+        Tilt q(dl, lc, -8);
+        picture(dl, t, ImVec2(lc.x - px(27), lc.y - px(27)), ImVec2(lc.x + px(27), lc.y + px(27)), px(13));
     }
+    { Font f(F_black, 25);
+      float tw = ImGui::CalcTextSize("Inksplash").x;
+      text_at(dl, ImVec2(a.x + px(84), a.y + px(28)), U(COL_TEXT), "Inksplash");
+      text_at(dl, ImVec2(a.x + px(85) + tw, a.y + px(28)), U(theme().a), "2"); }
+    { Font f(T_TINY); string t = TF("wiz.subtitle", kVersion); dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + px(85), a.y + px(57)), U(COL_DIM), t.c_str(), nullptr, sw - px(94)); }
+    float y0 = a.y + px(126), step = px(62);
+    dl->AddRectFilled(ImVec2(a.x + px(41), y0), ImVec2(a.x + px(44), y0 + step * 4), U(ImVec4(1, 1, 1, 0.14f)), px(2));
+    float done = anim::to(ImGui::GetID("steps"), (float)S.page, 8);
+    grad_rect(dl, ImVec2(a.x + px(41), y0), ImVec2(a.x + px(44), y0 + step * done), theme().a, theme().b, px(2), false);
+    for (int i = 0; i < 5; i++) {
+        ImVec2 c(a.x + px(42.5f), y0 + step * (float)i);
+        bool past = i < S.page, now = i == S.page;
+        float o = anim::spring(ImGui::GetID(kPageNames[i]), now ? 1.f : 0.f, 260, 18);
+        ImVec4 co = past ? theme().a : now ? theme().b : ImVec4(0.37f, 0.32f, 0.50f, 1);
+        if (now) fx_glow(dl, c, px(50), co, 0.6f);
+        dl->AddCircleFilled(c, px(16) + px(4) * o, U(co), 40);
+        if (past) icon_at(dl, c, 18, U(over(co)), ICO_CHECK, false);
+        else { Font f(F_black, 17); text_center(dl, ImVec2(c.x - px(16), c.y - px(16)), ImVec2(c.x + px(16), c.y + px(16)), U(now ? over(co) : COL_DIM), std::to_string(i + 1)); }
+        float z = now ? 19.f : 17.f;
+        text_fit(dl, ImVec2(c.x + px(34), c.y - px(z) / 2), U(now ? COL_TEXT : past ? mix(COL_DIM, COL_TEXT, 0.6f) : COL_DIM), T(kPageNames[i]), F_bold, z, sw - px(84));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(a.x + px(16), b.y - px(56)));
+    if (lang_button(true, sw - px(32))) SDL_SetWindowTitle(g_win, T("wiz.window"));
 
-    float bar = 64 * g_scale;
-    ImGui::BeginChild("page", ImVec2(0, -bar), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    // the page
+    ImVec2 p0(b.x + px(18), m), p1(W - m, H - m - px(74));
+    fx_shadow(dl, p0, p1, px(24), px(22), 0.45f);
+    backdrop_glass(dl, p0, p1, px(24), 0.74f);
+    static Page shown = P_WELCOME;
+    static double at = 0;
+    if (shown != S.page) shown = S.page, at = anim::now(), anim::wake(0.5f);
+    float in = anim::reduced() ? 1 : ease_out((float)(anim::now() - at) * 4);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + px(24) * (1 - in), p0.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, in);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(30), px(26)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(10), px(10)));
+    ImGui::PushID(S.page);
+    ImGui::BeginChild("page", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollWithMouse);
+    smooth_scroll();
     switch (S.page) {
     case P_WELCOME: page_welcome(); break;
     case P_FOLDER: page_folder(); break;
@@ -487,31 +540,36 @@ void wizard_frame() {
     case P_DONE: page_done(); break;
     }
     ImGui::EndChild();
+    ImGui::PopID();
+    ImGui::PopStyleVar(3);
 
-    // bottom bar
-    ImGui::Dummy(ImVec2(0, 2 * g_scale));
-    float bw = 190 * g_scale;
-    float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    // the way on, at the bottom
+    float by = H - m - px(56);
+    auto place = [&](const char* label, bool icon, float extra = 0) {   // (from the right)
+        float w = std::max(px(180), btn_width(label, icon) + extra);
+        ImGui::SetCursorScreenPos(ImVec2(p1.x - w, by));
+        return ImVec2(w, px(50));
+    };
     bool back_ok = (S.page == P_FOLDER || S.page == P_FILES || (S.page == P_INSTALL && !g_job.running)) && !g_job.running;
     if (S.page != P_WELCOME && S.page != P_DONE) {
+        ImGui::SetCursorScreenPos(ImVec2(p0.x, by));
         ImGui::BeginDisabled(!back_ok);
-        if (ImGui::Button(T("c.back"), ImVec2(bw, 0))) {
+        if (btn(T("c.back"), ICO_ARROW_LEFT, B_GHOST, ImVec2(0, px(50)))) {
             if (S.page == P_INSTALL) g_job.done = false;
             S.page = (Page)(S.page - 1);
         }
         ImGui::EndDisabled();
     }
-    ImGui::SameLine(right - (S.page == P_DONE ? bw * 1.4f : bw));
     string why;
     switch (S.page) {
     case P_WELCOME:
-        if (big_button(T("wiz.start"), COL_INK, ImVec2(bw, 0))) S.page = P_FOLDER;
+        if (btn(T("wiz.start"), ICO_ROCKET_LAUNCH, B_INK, place(T("wiz.start"), true))) S.page = P_FOLDER;
         break;
     case P_FOLDER:
     case P_FILES: {
         bool ok = can_next(why);
         ImGui::BeginDisabled(!ok);
-        if (big_button(T("c.next"), COL_INK, ImVec2(bw, 0))) {
+        if (btn(T("c.next"), ICO_ARROW_RIGHT, B_INK, place(T("c.next"), true))) {
             if (S.page == P_FOLDER) {
                 S.page = P_FILES;
             } else if (extracted()) {
@@ -535,13 +593,13 @@ void wizard_frame() {
     }
     case P_INSTALL:
         if (g_job.running) {
-            if (ImGui::Button(T("c.cancel"), ImVec2(bw, 0))) confirm(T("inst.confirm_cancel"), [] { job_cancel(); });
+            if (btn(T("c.cancel"), nullptr, B_SOFT, place(T("c.cancel"), false))) confirm(T("inst.confirm_cancel"), [] { job_cancel(); });
         } else if (g_job.status != 0) {
-            if (big_button(T("c.retry"), COL_PINK, ImVec2(bw, 0))) g_job.done = false;
+            if (btn(T("c.retry"), ICO_ARROW_CLOCKWISE, B_INK, place(T("c.retry"), true))) g_job.done = false;
         }
         break;
     case P_DONE:
-        if (big_button(T("done.open"), COL_INK, ImVec2(bw * 1.4f, 0))) {
+        if (btn(T("done.open"), ICO_PLAY, B_INK, place(T("done.open"), true, px(40)))) {
             make_shortcuts();
             // shaders compiled by an older install (the git version kept its game files in windows/game, next to
             // windows/Splatoon2/cache): found from the folders of the files given, copied in
@@ -557,5 +615,6 @@ void wizard_frame() {
         break;
     }
     draw_confirm();
+    ImGui::PopFont();
     ImGui::End();
 }

@@ -5,9 +5,11 @@
 #   build_launcher.sh windows  llvm-mingw and a static SDL3 -> Inksplash2-Setup.exe
 # Environment: WORK (default ~/Documents/splat/work), OUT (default $WORK/release/out), KIT (the unpacked Linux kit),
 # SDL_STATIC_LINUX / SDL_STATIC_WIN (static SDL3 installs), LLVM_MINGW (default $WORK/llvm-mingw).
-# Third-party sources ($WORK/release/launcherdeps, fetched by hand, sha256 below): Dear ImGui 1.91.8, Inter 4.1, stb,
-# Noto Sans JP Medium / Bold (notofonts/noto-cjk f8d1575, Sans/SubsetOTF/JP; OFL) cut down to the Japanese texts of
-# launcher/i18n.txt with fonttools' pyftsubset.
+# Third-party sources ($WORK/release/launcherdeps, fetched by hand, sha256 below): Dear ImGui 1.92.9b, stb, Rubik (google/fonts
+# e09ebe4, ofl/rubik; OFL), Inter 4.1 (OFL), Phosphor icons 2.1.2 (MIT), Noto Sans JP Medium / Bold (notofonts/noto-cjk f8d1575,
+# Sans/SubsetOTF/JP; OFL). fonttools makes Rubik's three weights and cuts the icons down to those of launcher/icons.h, and the
+# bold Japanese font to the texts of launcher/i18n.txt (the medium one is whole: the players' names).
+# The Play page's picture: launcher/assets/play-background.jpg; without that file the launcher draws its own background.
 set -euo pipefail
 T="${1:?dev | linux | windows}"
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -15,13 +17,16 @@ REPO="$(cd "$HERE/../.." && pwd)"
 SRC="$REPO/baseline/inksplash2-runtime/launcher"
 WORK="${WORK:-$HOME/Documents/splat/work}"
 D="${DEPS:-$WORK/release/launcherdeps}"
-IM="$D/imgui-1.91.8"
+IM="$D/imgui-1.92.9b"
 OUT="${OUT:-$WORK/release/out}"
-OBJ="$WORK/release/launcher-obj-$T"
+OBJ="$WORK/release/launcher2-obj-$T"
 mkdir -p "$OUT" "$OBJ"
 
 ( cd "$D" && sha256sum -c --quiet <<'EOF'
-db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286  imgui-1.91.8.tar.gz
+21d8a0a565e85dce943e375db00812c2f3f0ab21f3f0f7964e364a63422d7f99  imgui-1.92.9b.tar.gz
+1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88  rubik/Rubik-wght.ttf
+10a0a1cb4f8156a420f9f84cf34c4e9871e58ed2ddea1f6a8079ad07243a7fb2  phosphor/Phosphor-Bold.ttf
+a53f5d2630cab5e3b7536ecb9d69d71519a2190298c22b1f8d770dd37bc2940a  phosphor/Phosphor-Fill.ttf
 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e  Inter-4.1.zip
 dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020  stb_image.h
 5d89edc8bffd848f3e138b2a1dbec67aadbed591894bde16ade7c83dc233af9b  stb_image_write.h
@@ -41,30 +46,47 @@ if [ "$ICON" -nt "$OBJ/gen/icon.png" ]; then
   printf '1 ICON "app.ico"\n' > "$OBJ/gen/app.rc"
 fi
 ICON="$OBJ/gen/icon.png"
-# texts: every line has its 8 columns and the same %s / %d in each; the Japanese font keeps only the characters they use
-python3 -I - "$SRC/i18n.txt" "$OBJ/gen/jp-chars.txt" <<'PY'
-import re, sys
+# texts (the launcher's, and the website's that it shows too): every line has its 8 columns and the same %s / %d in each
+SITE="$REPO/server/cmd/inksplash2-server/site/i18n.txt"
+python3 -I - "$OBJ/gen" "$SITE" "$SRC/i18n.txt" "$SRC/icons.h" <<'PY'
+import os, re, sys
+gen, *texts, icons = sys.argv[1:]
 chars = set('日本語 Русский Français Español')
-for n, l in enumerate(open(sys.argv[1], encoding='utf-8'), 1):
-    l = l.rstrip('\n')
-    if not l.strip() or l.startswith('#'): continue
-    f = l.split(' | ')
-    if len(f) != 9: sys.exit(f'i18n.txt:{n}: {len(f)} columns, not 9')
-    ph = [re.findall(r'%[sd]', x) for x in f[1:]]
-    if any(p != ph[0] for p in ph): sys.exit(f'i18n.txt:{n}: {f[0]}: not the same %s / %d in every language')
-    chars |= set(f[8])
-open(sys.argv[2], 'w', encoding='utf-8').write(''.join(sorted(c for c in chars if ord(c) > 0x7e)))
+def put(name, text):   # (written only when it changed: the fonts are not made again for nothing)
+    p = os.path.join(gen, name)
+    if not os.path.exists(p) or open(p, encoding='utf-8').read() != text: open(p, 'w', encoding='utf-8').write(text)
+for path in texts:
+    for n, l in enumerate(open(path, encoding='utf-8'), 1):
+        l = l.rstrip('\n')
+        if not l.strip() or l.startswith('#'): continue
+        f = l.split(' | ')
+        if len(f) != 9: sys.exit(f'{path}:{n}: {len(f)} columns, not 9')
+        ph = [re.findall(r'%[sd]', x) for x in f[1:]]
+        if any(p != ph[0] for p in ph): sys.exit(f'{path}:{n}: {f[0]}: not the same %s / %d in every language')
+        chars |= set(f[8])
+put('jp-chars.txt', ''.join(sorted(c for c in chars if ord(c) > 0x7e)))
+put('icon-chars.txt', ''.join(sorted({bytes(int(h, 16) for h in re.findall(r'\\x([0-9a-f]{2})', l)).decode() for l in re.findall(r'"((?:\\x[0-9a-f]{2})+)"', open(icons).read())})))
 PY
-for w in Medium Bold; do
-  if [ "$OBJ/gen/jp-chars.txt" -nt "$OBJ/gen/jp-$w.otf" ] || [ ! -f "$OBJ/gen/jp-$w.otf" ]; then
-    pyftsubset "$D/notojp/NotoSansJP-$w.otf" --text-file="$OBJ/gen/jp-chars.txt" --output-file="$OBJ/gen/jp-$w.otf" \
-      --layout-features='' --no-hinting --desubroutinize
+newer() { [ ! -f "$2" ] || [ "$1" -nt "$2" ]; }
+G="$OBJ/gen"
+for w in 500 700 900; do
+  if newer "$D/rubik/Rubik-wght.ttf" "$G/rubik-$w.ttf"; then
+    fonttools varLib.instancer -q "$D/rubik/Rubik-wght.ttf" "wght=$w" -o "$G/rubik-$w.all.ttf"
+    pyftsubset "$G/rubik-$w.all.ttf" --unicodes='U+0020-024F,U+0300-036F,U+0400-052F,U+1E00-1EFF,U+2000-206F,U+20A0-20BF,U+2100-2122,U+2190-2193,U+2212,U+2026' \
+      --output-file="$G/rubik-$w.ttf" --layout-features='' --no-hinting
   fi
 done
-python3 "$REPO/baseline/inksplash2-runtime/tools/gen_embed.py" "$OBJ/gen" \
-  font_medium="$D/inter/extras/ttf/Inter-Medium.ttf" font_bold="$D/inter/extras/ttf/Inter-Bold.ttf" \
-  font_black="$D/inter/extras/ttf/InterDisplay-Black.ttf" font_jp="$OBJ/gen/jp-Medium.otf" font_jp_bold="$OBJ/gen/jp-Bold.otf" \
-  icon_png="$ICON" i18n_txt="$SRC/i18n.txt" \
+newer "$G/jp-chars.txt" "$G/jp-Bold.otf" && pyftsubset "$D/notojp/NotoSansJP-Bold.otf" --text-file="$G/jp-chars.txt" --output-file="$G/jp-Bold.otf" \
+  --layout-features='' --no-hinting --desubroutinize
+for w in Bold Fill; do
+  newer "$G/icon-chars.txt" "$G/icons-$w.ttf" && pyftsubset "$D/phosphor/Phosphor-$w.ttf" --text-file="$G/icon-chars.txt" --output-file="$G/icons-$w.ttf" --layout-features='' --no-hinting
+done
+BACKGROUND="$SRC/assets/play-background.jpg"
+[ -f "$BACKGROUND" ] || { : > "$G/none"; BACKGROUND="$G/none"; }
+python3 "$REPO/baseline/inksplash2-runtime/tools/gen_embed.py" "$G" \
+  font_reg="$G/rubik-500.ttf" font_bold="$G/rubik-700.ttf" font_black="$G/rubik-900.ttf" font_other="$D/inter/extras/ttf/Inter-Medium.ttf" \
+  font_jp="$D/notojp/NotoSansJP-Medium.otf" font_jp_bold="$G/jp-Bold.otf" font_icons="$G/icons-Bold.ttf" font_icons_fill="$G/icons-Fill.ttf" \
+  play_background="$BACKGROUND" icon_png="$ICON" i18n_txt="$SRC/i18n.txt" site_i18n_txt="$SITE" \
   manifest_json="$REPO/tools/install/manifest.json" update_py="$REPO/tools/install/update.py"
 
 VER="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo dev)$(git -C "$REPO" diff --quiet 2>/dev/null || echo +)"
@@ -72,7 +94,7 @@ case "$T" in
   dev)
     CXX="${CXX:-clang++}"
     SDL="$WORK/deps/sdl3-install"
-    CXXFLAGS="-O1 -g"
+    CXXFLAGS="-O1 -g -DINKSPLASH_DEV_BUILD"
     LIBS="-L$SDL/lib -lSDL3 -Wl,-rpath,$SDL/lib -lpthread"
     EXE="$OUT/Inksplash2-dev"
     ;;
@@ -80,7 +102,7 @@ case "$T" in
     KIT="${KIT:?KIT=<unpacked linux kit>}"
     SDL="${SDL_STATIC_LINUX:-$KIT/deps/sdl3-static}"
     CXX="$KIT/toolchain/bin/clang++ --sysroot=$KIT/sysroot --target=x86_64-linux-gnu"
-    CXXFLAGS="-O2 -ffunction-sections -fdata-sections"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections"
     # (SDL3 loads X11 / Wayland / audio libraries at run time: only libc, libm and libdl are linked)
     LIBS="$SDL/lib/libSDL3.a -fuse-ld=lld -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-s -lpthread -ldl -lm"
     EXE="$OUT/Inksplash2-Setup-linux"
@@ -109,28 +131,44 @@ TC
       ninja -C "$SB/build" install > "$SB/build.log"
     fi
     CXX="$LM/bin/x86_64-w64-mingw32-clang++"
-    CXXFLAGS="-O2 -ffunction-sections -fdata-sections"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections"
     "$LM/bin/x86_64-w64-mingw32-windres" -I"$OBJ/gen" "$OBJ/gen/app.rc" -O coff -o "$OBJ/app.res.o" 2>/dev/null || true
     LIBS="$SDL/lib/libSDL3.a -static -mwindows -Wl,--gc-sections -s -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -lgdi32 -luser32 -lcfgmgr32"
     EXE="$OUT/Inksplash2-Setup.exe"
     ;;
   *) echo "unknown target $T"; exit 1 ;;
 esac
-FLAGS="-std=c++17 $CXXFLAGS -I$IM -I$IM/backends -I$D -I$SDL/include -I$OBJ/gen -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS"
+FLAGS="-std=c++17 $CXXFLAGS -I$IM -I$IM/backends -I$D -I$SDL/include -I$OBJ/gen -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_DEFINE_MATH_OPERATORS"
 
+# (what changed only; a launcher source also when one of its headers did)
+JOBS="${JOBS:-$(nproc)}"
+HEADERS="$(ls -t "$SRC"/*.h "$SRC"/../runtime/pad_keys.h "$SRC"/../runtime/kbm_keys.h "$OBJ/gen/embed.h" | head -1)"
 objs=()
+compile() {   # SOURCE OBJECT FLAGS...
+  local f="$1" o="$2"
+  shift 2
+  objs+=("$o")
+  rm -f "$o"
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done
+  $CXX $FLAGS "$@" -c "$f" -o "$o" &
+}
 for f in $IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets.cpp \
          $IM/backends/imgui_impl_sdl3.cpp $IM/backends/imgui_impl_sdlrenderer3.cpp "$OBJ/gen/embed.cpp"; do
   o="$OBJ/$(basename "$f" .cpp).o"
-  [ "$o" -nt "$f" ] || $CXX $FLAGS -c "$f" -o "$o" &
-  objs+=("$o")
+  if [ "$o" -nt "$f" ]; then objs+=("$o"); else compile "$f" "$o" -w; fi
 done
-for f in main ui i18n platform wizard launcher_ui game move; do
-  o="$OBJ/$f.o"
-  $CXX $FLAGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -DINKSPLASH_LAUNCHER_VERSION="\"$VER\"" -c "$SRC/$f.cpp" -o "$o" &
-  objs+=("$o")
+ASTC="$SRC/../runtime/nvn/astc.c"   # (the game's own ASTC decoder, in C: its pictures shown by the launcher)
+if [ "$OBJ/astc.o" -nt "$ASTC" ]; then objs+=("$OBJ/astc.o"); else
+  objs+=("$OBJ/astc.o")
+  $CXX -x c $CXXFLAGS -O2 -w -c "$ASTC" -o "$OBJ/astc.o"
+fi
+for f in "$SRC"/*.cpp; do
+  o="$OBJ/$(basename "$f" .cpp).o"
+  if [ "$o" -nt "$f" ] && [ "$o" -nt "$HEADERS" ] && [ "$(basename "$f")" != main.cpp ]; then objs+=("$o"); continue; fi
+  compile "$f" "$o" -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -DINKSPLASH_LAUNCHER_VERSION="\"$VER\""
 done
 wait
+for o in "${objs[@]}"; do [ -f "$o" ] || { echo "not compiled: $o"; exit 1; }; done
 [ -f "$OBJ/app.res.o" ] && objs+=("$OBJ/app.res.o")
 $CXX -o "$EXE" "${objs[@]}" $LIBS
 ls -la "$EXE"

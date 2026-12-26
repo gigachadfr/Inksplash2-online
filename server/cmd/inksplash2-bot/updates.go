@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -114,8 +115,40 @@ func announceEmbed(title, body string, color int) *discordgo.MessageEmbed {
 	return &discordgo.MessageEmbed{Title: "📣 " + title, Description: body, Color: color, Timestamp: time.Now().Format(time.RFC3339)}
 }
 
+var (
+	mdLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdMark = regexp.MustCompile("(?m)^#+ +|^> ?|^-# +|\\*\\*|__|~~|`")
+	mdTag  = regexp.MustCompile(`<(@&?|#|a?:\w+:)\d+>`)
+)
+
+// newsText: the same announcement for the launchers' notifications: no Markdown, the first lines only.
+func newsText(title, body string) (string, string) {
+	e := announceEmbed(title, body, 0)
+	plain := func(s string) string {
+		return strings.TrimSpace(mdMark.ReplaceAllString(mdTag.ReplaceAllString(mdLink.ReplaceAllString(s, "$1"), ""), ""))
+	}
+	var lines []string
+	n := 0
+	for _, l := range strings.Split(plain(e.Description), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if r := []rune(l); n+len(r) > 260 {
+			if len(lines) == 0 {
+				lines = append(lines, string(r[:min(len(r), 259)])+"…")
+			}
+			break
+		}
+		lines = append(lines, l)
+		n += len([]rune(l))
+	}
+	return plain(strings.TrimPrefix(e.Title, "📣 ")), strings.Join(lines, "\n")
+}
+
 func (b *bot) cmdAnnounce(args []string) {
 	fs := flag.NewFlagSet("announce", flag.ExitOnError)
+	noLauncher := fs.Bool("no-launcher", false, "only on Discord: not in the launchers' notifications")
 	title := fs.String("title", "", "title (default: the file's first '# ' line)")
 	var files multiFlag
 	fs.Var(&files, "file", "message (Markdown); - for stdin; several -file: one embed each, in one message")
@@ -136,6 +169,7 @@ func (b *bot) cmdAnnounce(args []string) {
 		files = multiFlag{"-"}
 	}
 	msg := &discordgo.MessageSend{}
+	var newsTitle, newsBody string
 	for k, f := range files {
 		var raw []byte
 		var err error
@@ -150,6 +184,7 @@ func (b *bot) cmdAnnounce(args []string) {
 		t := ""
 		if k == 0 {
 			t = *title
+			newsTitle, newsBody = newsText(t, string(raw))
 		}
 		e := announceEmbed(t, string(raw), hexColor(*color))
 		if *plain {
@@ -174,6 +209,11 @@ func (b *bot) cmdAnnounce(args []string) {
 		log.Fatalf("post: %v", err)
 	}
 	fmt.Printf("posted: message %s\n", m.ID)
+	if ch == b.cfg.updatesCh && !*plain && !*noLauncher && newsTitle != "" { // (rules and other channels: Discord only)
+		if err := b.api.news(newsTitle, newsBody); err != nil {
+			log.Printf("the launchers did not get it: %v", err)
+		}
+	}
 }
 
 // cmdDM: "inksplash2-bot -env ... dm -to <Discord user id> [-text ...]" sends one private message (text from -text or

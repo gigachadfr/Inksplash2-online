@@ -1,6 +1,6 @@
 // install.json, and starting the game the way Play.bat / inksplash2.sh do: environment, online sign-in, festival title
 // logos, logs (rotation, size cap), short log, crash detection and the crash report.
-#include "common.h"
+#include "shell.h"
 
 #include <algorithm>
 #include <cstring>
@@ -33,19 +33,6 @@ string ipath(const string& rel) {
     return p.is_absolute() ? rel : path_str(u8path(I.dir) / p);
 }
 string state(const string& rel) { return plat::state_dir() + (rel.empty() ? "" : "/" + rel); }
-
-// online/account.txt: name=... (the token in it is never shown)
-string account_name() {
-    std::ifstream f(u8path(state("online/account.txt")));
-    string l;
-    while (std::getline(f, l))
-        if (starts_with(l, "name=")) return trim(l.substr(5));
-    return "";
-}
-bool signed_in() {
-    std::error_code ec;
-    return fs::exists(u8path(state("online/credential")), ec);
-}
 
 static Env read_env_file(const string& p) {
     Env e;
@@ -153,14 +140,24 @@ void game_start(bool online) {
             G.status = s;
             lg("game: %s", s.c_str());
         };
-        string st = state(""), game = ipath(I.game), py = ipath(I.python), src = ipath(I.source);
+        string st = state(""), game = ipath(I.game), py = ipath(I.python), src = ipath(I.source), on = online_dir(), user = userdata_dir();   // (of the account in use)
         std::error_code ec;
-        fs::create_directories(u8path(st + "/userdata"), ec);
+        fs::create_directories(u8path(user), ec);
+        if (cloud_state() != CL_OFF && cloud_state() != CL_SIGNED_OUT) {   // the newest save, before anything reads it
+            status("game.cloud");
+            if (!cloud_before_game()) {
+                plat::on_main([online] { cloud_play_after(online); });
+                std::lock_guard<std::mutex> g(G.mu);
+                G.status.clear();
+                G.starting = false;
+                return;
+            }
+        }
         Env env = {
             {"INKSPLASH_IMG", game + "/data/img"},
             {"INKSPLASH_ROMFS", game + "/data/romfs"},
             {"INKSPLASH_AOC_DIR", game + "/data/aoc"},
-            {"INKSPLASH_USERDATA", st + "/userdata"},
+            {"INKSPLASH_USERDATA", user},
             {"INKSPLASH_LANG", C.get("INKSPLASH_LANG").empty() ? g_lang : C.get("INKSPLASH_LANG")},   // ("": the launcher's)
             {"INKSPLASH_LIFT_ALL", "1"},
             {"INKSPLASH_NVN_INT", "0=53"},
@@ -181,17 +178,17 @@ void game_start(bool online) {
         // online: the account and the server's settings (inksplash2-login: Discord in the browser the first time)
         if (online && !I.server.empty()) {
             status("game.connecting");
-            int rc = plat::run({ipath(I.login), "-server", I.server, "-state", st + "/online"}, {}, "", [](const string& l) {
+            int rc = plat::run({ipath(I.login), "-server", I.server, "-state", on}, {}, "", [](const string& l) {
                 std::lock_guard<std::mutex> g(G.mu);
                 size_t h = l.find("https://");
                 if (h != string::npos) G.link = trim(l.substr(h));
                 G.lines.push_back(l);
             });
             if (rc == 0) {
-                for (auto& kv : read_env_file(st + "/online/online.env")) env_set(env, kv.first, kv.second);
-                fs::create_directories(u8path(st + "/online/bcat"), ec);
-                env_set(env, "INKSPLASH_ACCOUNT_FILE", st + "/online/account.txt");
-                env_set(env, "INKSPLASH_BCAT_DIR", st + "/online/bcat");
+                for (auto& kv : read_env_file(on + "/online.env")) env_set(env, kv.first, kv.second);
+                fs::create_directories(u8path(on + "/bcat"), ec);
+                env_set(env, "INKSPLASH_ACCOUNT_FILE", on + "/account.txt");
+                env_set(env, "INKSPLASH_BCAT_DIR", on + "/bcat");
             } else {
                 std::lock_guard<std::mutex> g(G.mu);
                 G.lines.push_back(T("game.offline"));
@@ -224,6 +221,7 @@ void game_start(bool online) {
         string sum = game + "/logsum.py";
         if (fs::exists(u8path(sum), ec) && fs::exists(u8path(py), ec))
             plat::run({py, "-I", sum, st + "/splat2.log", st + "/splat2.more.prev.log", st + "/splat2.more.log", "-o", st + "/splat2.short.log"}, {}, "", nullptr);
+        telemetry_after_game();   // (only for those who said yes)
         {
             std::lock_guard<std::mutex> g(G.mu);
             G.short_log = fs::exists(u8path(st + "/splat2.short.log"), ec) ? st + "/splat2.short.log" : st + "/splat2.log";
@@ -234,6 +232,7 @@ void game_start(bool online) {
         G.stopped = false;
         G.running = false;
         G.ended = true;
+        cloud_after_game();
     }).detach();
 }
 
@@ -245,13 +244,15 @@ void game_stop() {
 
 // the crash report: the short log and the log's end, sent to the server (inksplash2-login -report)
 void send_report() {
-    string st = state(""), sl;
+    string st = state(""), sl, on = online_dir();
     {
         std::lock_guard<std::mutex> g(G.mu);
         sl = G.short_log;
     }
-    job_start(T("game.report"), [st, sl](Job& j) -> int {
-        vector<string> argv = {ipath(I.login), "-server", I.server, "-state", st + "/online", "-report", sl};
+    std::error_code ec;
+    if (sl.empty()) sl = st + (fs::exists(u8path(st + "/splat2.short.log"), ec) ? "/splat2.short.log" : "/splat2.log");   // (the last game, from the diagnostics page)
+    job_start(T("game.report"), [st, sl, on](Job& j) -> int {
+        vector<string> argv = {ipath(I.login), "-server", I.server, "-state", on, "-report", sl};
         if (sl != st + "/splat2.log") argv.insert(argv.end(), {"-report", st + "/splat2.log"});
         int rc = job_run(j, argv);
         j.push(T(rc == 0 ? "game.report_ok" : "game.report_fail"));
