@@ -64,6 +64,7 @@ struct Acct {
     string name, avatar;
     uint64_t pid = 0;
     bool in = false;      // signed in
+    string nsa;           // whose folder it is (kept after signing out: someone else does not get that save)
 };
 const vector<Acct>& accounts();
 const Acct& account();               // the one in use
@@ -100,9 +101,8 @@ struct Note {
     bool read = false;
     Page page = PG_PLAY;
     uint64_t arg = 0;
-    string tab;
+    string tab, who;       // who: the account it is for ("": everyone)
 };
-const std::deque<Note>& notes();
 int notes_unread();
 void notes_read_all();
 void note_add(const string& type, const string& id, const string& title, const string& text, Page page, uint64_t arg = 0, const string& tab = "");

@@ -78,6 +78,9 @@ static void script_step() {
         e.motion.windowID = SDL_GetWindowID(g_win);
         e.motion.x = g_script_x, e.motion.y = g_script_y;
         SDL_PushEvent(&e);
+#ifdef _WIN32
+        SDL_WarpMouseInWindow(g_win, g_script_x, g_script_y);   // (there the interface follows the real pointer)
+#endif
         g_script_up = c == "click" ? 2 : 0;
         g_script_next = SDL_GetTicks() + 80;
     } else if (c == "scroll") {

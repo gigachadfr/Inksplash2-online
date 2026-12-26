@@ -10,7 +10,9 @@
 bool g_notes_open = false;
 
 namespace {
-std::deque<Note> g_notes;   // newest first
+std::deque<Note> g_notes;   // newest first, those of every account
+string who_now() { return account().in ? account().id.empty() ? "first" : account().id : "out"; }
+bool mine(const Note& n) { return n.who.empty() || n.who == who_now(); }
 bool g_loaded = false;
 int g_during_game = 0;
 string notes_path() { return state("notes.json"); }
@@ -19,7 +21,7 @@ void save_notes() {
     string o = "[";
     for (auto& n : g_notes)
         o += string(o.size() > 1 ? ",\n " : "\n ") + "{\"id\":" + json_quote(n.id) + ",\"type\":" + json_quote(n.type) + ",\"title\":" + json_quote(n.title) + ",\"text\":" + json_quote(n.text) +
-             ",\"at\":" + std::to_string(n.at) + ",\"read\":" + (n.read ? "true" : "false") + ",\"page\":" + std::to_string((int)n.page) + ",\"arg\":" + std::to_string(n.arg) + ",\"tab\":" + json_quote(n.tab) + "}";
+             ",\"at\":" + std::to_string(n.at) + ",\"read\":" + (n.read ? "true" : "false") + ",\"page\":" + std::to_string((int)n.page) + ",\"arg\":" + std::to_string(n.arg) + ",\"tab\":" + json_quote(n.tab) + ",\"who\":" + json_quote(n.who) + "}";
     write_file(notes_path(), o + "\n]\n");
 }
 void load_notes() {
@@ -29,7 +31,7 @@ void load_notes() {
     for (size_t i = 0; i < j.size(); i++) {
         const J& x = j.at(i);
         Note n;
-        n.id = x["id"].str(), n.type = x["type"].str(), n.title = x["title"].str(), n.text = x["text"].str(), n.tab = x["tab"].str();
+        n.id = x["id"].str(), n.type = x["type"].str(), n.title = x["title"].str(), n.text = x["text"].str(), n.tab = x["tab"].str(), n.who = x["who"].str();
         n.at = x["at"].i(), n.read = x["read"].b(), n.arg = x["arg"].u();
         n.page = (Page)std::clamp<int64_t>(x["page"].i(), 0, PG_COUNT - 1);
         g_notes.push_back(n);
@@ -61,19 +63,20 @@ const vector<NoteType>& note_types() {
 static ImVec4 type_colour(const string& t) {
     return t == "update" ? COL_PURPLE : t == "build" ? COL_ORANGE : t == "request" || t == "accepted" ? COL_PINK : t == "online" ? COL_OK : t == "fest" ? theme().a : t == "order" ? COL_ORANGE : t == "save" ? COL_CYAN : theme().b;
 }
-const std::deque<Note>& notes() { load_notes(); return g_notes; }
 int notes_unread() {
     int n = 0;
-    for (auto& x : notes()) n += !x.read;
+    load_notes();
+    for (auto& x : g_notes) n += !x.read && mine(x);
     return n;
 }
 void notes_read_all() {
     bool any = false;
-    for (auto& n : g_notes) any |= !n.read, n.read = true;
+    for (auto& n : g_notes)
+        if (!n.read && mine(n)) any = n.read = true;
     if (any) save_notes();
 }
 void notes_clear() {
-    g_notes.clear();
+    g_notes.erase(std::remove_if(g_notes.begin(), g_notes.end(), mine), g_notes.end());
     save_notes();
 }
 void note_add(const string& type, const string& id, const string& title, const string& text, Page page, uint64_t arg, const string& tab) {
@@ -84,7 +87,8 @@ void note_add(const string& type, const string& id, const string& title, const s
     for (auto& t : note_types())
         if (type == t.type) def = t.def;
     if (!C.on("note_" + type, def)) return;
-    g_notes.push_front({id, type, title, text, now_s(), false, page, arg, tab});
+    bool all = type == "update" || type == "build" || type == "news" || type == "fest";
+    g_notes.push_front({id, type, title, text, now_s(), false, page, arg, tab, all ? "" : who_now()});
     while (g_notes.size() > 60) g_notes.pop_back();
     save_notes();
     anim::wake(1);
@@ -148,7 +152,6 @@ void seen_save(const string& who) {
     if (!found) g_seen.o.push_back({who, x});
     write_file(seen_path(), dump(g_seen));
 }
-string who_now() { return account().in ? account().id.empty() ? "first" : account().id : "out"; }
 
 void compare(const J& f) {   // what changed since the last time
     const J& fr = f["friends"];
@@ -283,18 +286,19 @@ void notes_panel(ImVec2 anchor) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SetCursorScreenPos(ImVec2(p.x + w - px(34), p.y));
-        ImGui::BeginDisabled(g_notes.empty());
+        bool none = std::none_of(g_notes.begin(), g_notes.end(), mine);
+        ImGui::BeginDisabled(none);
         if (icon_btn("clear", ICO_TRASH, T("note.clear"), 34)) notes_clear();
         ImGui::EndDisabled();
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + px(42)));
-        if (g_notes.empty()) {
-            empty_state(ICO_BELL, T("note.none"), "");
-        }
+        if (none) empty_state(ICO_BELL, T("note.none"), "");
         static int shown = 0;
         if (ImGui::IsWindowAppearing()) shown = notes_unread();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(8), px(6)));
-        int i = 0, chosen = -1;
+        int i = 0;
+        const Note* chosen = nullptr;
         for (auto& n : g_notes) {
+            if (!mine(n)) continue;
             ImGui::PushID(n.id.c_str());
             Font fb(T_SMALL);
             const char* icon = ICO_INFO;
@@ -306,7 +310,7 @@ void notes_panel(ImVec2 anchor) {
             { Font f(T_STRONG); hs = ImGui::CalcTextSize(n.title.c_str(), nullptr, false, tw - px(14)); }
             float h = px(12) + hs.y + (n.text.empty() ? 0 : ts.y + px(3)) + px(28);
             ImVec2 q = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##n", ImVec2(w, h), ImGuiButtonFlags_EnableNav)) chosen = i;
+            if (ImGui::InvisibleButton("##n", ImVec2(w, h), ImGuiButtonFlags_EnableNav)) chosen = &n;
             float hv = anim::to(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f);
             bool fresh = i < shown;
             dl->AddRectFilled(q, ImVec2(q.x + w, q.y + h), U(fresh ? alpha(c, 0.13f + 0.06f * hv) : ImVec4(1, 1, 1, 0.045f + 0.05f * hv)), px(14));
@@ -323,9 +327,8 @@ void notes_panel(ImVec2 anchor) {
             i++;
         }
         ImGui::PopStyleVar();
-        if (chosen >= 0) {
-            Note n = g_notes[(size_t)chosen];
-            go(n.page, n.arg, n.tab);
+        if (chosen) {
+            go(chosen->page, chosen->arg, chosen->tab);
             ImGui::CloseCurrentPopup();
         }
         notes_read_all();

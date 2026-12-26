@@ -8,13 +8,15 @@
 #include <random>
 
 namespace {
-vector<Acct> g_all;
+vector<Acct> g_all, g_gone;   // gone: taken off the list, their saves are still here
 std::atomic<bool> g_login{false};
 string list_path() { return state("accounts.json"); }
 void save_list() {
     string o = "[";
-    for (auto& a : g_all)
-        o += string(o.size() > 1 ? ",\n " : "\n ") + "{\"id\":" + json_quote(a.id) + ",\"name\":" + json_quote(a.name) + ",\"pid\":" + std::to_string(a.pid) + ",\"avatar\":" + json_quote(a.avatar) + "}";
+    for (auto* l : {&g_all, &g_gone})
+        for (auto& a : *l)
+            o += string(o.size() > 1 ? ",\n " : "\n ") + "{\"id\":" + json_quote(a.id) + ",\"name\":" + json_quote(a.name) + ",\"pid\":" + std::to_string(a.pid) +
+                 ",\"avatar\":" + json_quote(a.avatar) + ",\"nsa\":" + json_quote(a.nsa) + (l == &g_gone ? ",\"gone\":true}" : "}");
     write_file(list_path(), o + "\n]\n");
 }
 Acct* find(const string& id) {
@@ -44,7 +46,42 @@ void refresh_list() {
     for (auto& a : g_all) {
         a.in = in_dir(account_dir(a.id));
         if (string n = name_in(account_dir(a.id)); a.in && !n.empty()) a.name = n;
+        if (string n = nsa_in(account_dir(a.id)); a.in && !n.empty()) a.nsa = n;
     }
+}
+string new_id() {
+    std::random_device rd;
+    char id[17];
+    snprintf(id, sizeof id, "%08x%08x", (unsigned)rd(), (unsigned)rd());
+    return id;
+}
+// someone just signed in into the folder of `from`: the id of the account whose folder that is. Another one than `from` when
+// that player already has a folder here, or when this one holds the save of someone else: the sign-in is moved there.
+string settle(const string& from) {
+    string nsa = nsa_in(account_dir(from)), to;
+    const Acct* f = find(from);
+    if (nsa.empty() || (f && f->nsa == nsa)) return from;
+    bool known = false;
+    for (auto& a : g_all)
+        if (a.id != from && a.nsa == nsa) to = a.id, known = true;
+    for (size_t i = 0; i < g_gone.size() && !known; i++)
+        if (g_gone[i].nsa == nsa) {
+            to = g_gone[i].id, known = true;
+            g_all.push_back(g_gone[i]);
+            g_gone.erase(g_gone.begin() + (long)i);
+        }
+    if (!known) {
+        if (!f || f->nsa.empty()) return from;
+        g_all.push_back({to = new_id()});
+    }
+    std::error_code ec;
+    string a = account_dir(from) + "/online/", b = account_dir(to) + "/online/";
+    fs::create_directories(u8path(b), ec);
+    for (const char* n : {"credential", "account.txt", "online.env"}) {
+        fs::remove(u8path(b + n), ec);
+        fs::rename(u8path(a + n), u8path(b + n), ec);
+    }
+    return to;
 }
 }  // namespace
 
@@ -62,13 +99,13 @@ string account_name() { return account().in ? account().name : ""; }
 bool signed_in() { return account().in; }
 
 void accounts_load() {
-    g_all.clear();
+    g_all.clear(), g_gone.clear();
     J j = json_parse(read_file(list_path()));
     for (size_t i = 0; i < j.size(); i++) {
         const J& x = j.at(i);
         string id = x["id"].str();
         if (id.find_first_not_of("0123456789abcdef") != string::npos || find(id)) continue;
-        g_all.push_back({id, x["name"].str(), x["avatar"].str(), x["pid"].u(), false});
+        (x["gone"].b() && !id.empty() ? g_gone : g_all).push_back({id, x["name"].str(), x["avatar"].str(), x["pid"].u(), false, x["nsa"].str()});
     }
     if (!find("")) g_all.insert(g_all.begin(), Acct{});
     refresh_list();
@@ -117,10 +154,17 @@ static void login_into(const string& dir, bool relogin, const char* title, std::
     if (!ok) g_login = false;
 }
 void start_login(bool relogin) {
-    login_into(account_dir(account().id), relogin, relogin ? "job.relogin" : "job.login", [](bool ok) {
+    string at = account().id;
+    login_into(account_dir(at), relogin, relogin ? "job.relogin" : "job.login", [at](bool ok) {
+        string use = ok ? settle(at) : at;
         refresh_list();
         save_list();
         if (!ok) return;
+        if (use != at) {
+            show_window();
+            account_use(use);
+            return;
+        }
         net::start();
         cloud_account_changed();
         show_window();
@@ -130,29 +174,21 @@ void start_login(bool relogin) {
 void account_add() {
     if (G.running || G.starting) { toast(TK_INFO, T("acct.not_now")); return; }
     if (!account().in) { start_login(false); return; }
-    std::random_device rd;
-    char id[17];
-    snprintf(id, sizeof id, "%08x%08x", (unsigned)rd(), (unsigned)rd());
-    string nid = id, dir = account_dir(nid);
+    string nid = new_id(), dir = account_dir(nid);
     login_into(dir, true, "job.add_account", [nid, dir](bool ok) {
         std::error_code ec;
-        string nsa = nsa_in(dir);
-        const Acct* same = nullptr;
-        for (auto& a : g_all)
-            if (ok && !nsa.empty() && nsa_in(account_dir(a.id)) == nsa) same = &a;
-        if (!ok || same) {   // (not signed in, or an account already here: the new, still empty folder goes)
-            string use = same ? same->id : "";
-            fs::remove_all(u8path(dir), ec);
-            if (!same) return;
-            show_window();
-            toast(TK_INFO, T("acct.same"));
-            account_use(use);
-            return;
-        }
-        g_all.push_back({nid, name_in(dir), "", 0, true});
+        string use = ok ? settle(nid) : "";
+        if (use != nid) fs::remove_all(u8path(dir), ec);   // (not signed in, or an account already here: the new, still empty folder goes)
+        if (!ok) return;
+        const Acct* had = find(use);
+        bool same = had && had->in;
+        if (use == nid) g_all.push_back({nid});
+        refresh_list();
         save_list();
         show_window();
-        account_use(nid);
+        if (same) toast(TK_INFO, T("acct.same"));
+        if (use == account().id) net::start(), cloud_account_changed();   // (its sign-in is a new one)
+        account_use(use);
     });
 }
 void account_sign_out(const string& id) {
@@ -170,6 +206,7 @@ void account_forget(const string& id) {   // (its save stays on the disk, in acc
     if (id.empty()) return;
     if (id == account().id) account_use("");
     account_sign_out(id);
+    if (const Acct* a = find(id); a && !a->nsa.empty()) g_gone.push_back(*a);
     g_all.erase(std::remove_if(g_all.begin(), g_all.end(), [&](const Acct& a) { return a.id == id; }), g_all.end());
     save_list();
 }

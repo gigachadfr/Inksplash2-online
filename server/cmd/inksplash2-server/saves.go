@@ -3,7 +3,7 @@ package main
 // The players' saves, for those who play on several devices: the launcher sends its save after a game and takes the newest one
 // before the next (launcher/cloud.cpp). <data>/saves/<pid>/<rev>.sav and index.json.
 //
-//	GET    /api/app/save             {"rev":n,"versions":[{"rev","at","size","sha","device"},...]}, newest first; rev 0: none yet
+//	GET    /api/app/save             {"pid":whose,"rev":n,"versions":[{"rev","at","size","sha","device"},...]}, newest first; rev 0: none yet
 //	GET    /api/app/save/{rev}       that version
 //	PUT    /api/app/save             the file, "If-Match: <rev it was made from>" (0: the first one), "X-Inksplash-Device: <name>";
 //	                                 409 with the newest version when another device sent one meanwhile
@@ -220,7 +220,7 @@ func (w *Web) saveRoutes(mux *http.ServeMux) {
 		if len(v) > 0 {
 			rev = v[0].Rev
 		}
-		return map[string]any{"rev": rev, "versions": v}
+		return map[string]any{"pid": pid, "rev": rev, "versions": v}
 	}
 	mux.HandleFunc("GET /api/app/save", need(func(rw http.ResponseWriter, r *http.Request, me *Account) { appAnswer(rw, r, state(me.PID), nil) }))
 	mux.HandleFunc("GET /api/app/save/{rev}", need(func(rw http.ResponseWriter, r *http.Request, me *Account) {

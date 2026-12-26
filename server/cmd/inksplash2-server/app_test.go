@@ -223,7 +223,7 @@ func TestSaves(t *testing.T) {
 	w, s, c := appServer(t)
 	dat := bytes.Repeat([]byte{1, 2, 3, 4}, saveDatSize/4)
 	one := string(testSave(dat, "amiibo/a.bin"))
-	if code, a, _ := ask(t, s, c["Ana"], "GET", "/api/app/save", ""); code != 200 || a["rev"].(float64) != 0 {
+	if code, a, _ := ask(t, s, c["Ana"], "GET", "/api/app/save", ""); code != 200 || a["rev"].(float64) != 0 || a["pid"].(float64) == 0 {
 		t.Fatalf("no save yet: %d %v", code, a)
 	}
 	for name, bad := range map[string]string{"empty": "", "zero": string(testSave(make([]byte, saveDatSize), "")), "short": string(testSave(dat[:100], "")),

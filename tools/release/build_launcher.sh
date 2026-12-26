@@ -2,6 +2,7 @@
 # Builds the Inksplash2 launcher / install wizard (baseline/inksplash2-runtime/launcher), one self-contained program.
 #   build_launcher.sh dev      this PC's compiler, SDL3 of work/deps/sdl3-install (shared): local tests only
 #                              (SAN=address,undefined or thread OBJ=... OUT=...: a checked build)
+#   TESTS=1 OBJ=... OUT=... build_launcher.sh linux | windows    with --shot / --script, to test there: never published
 #   build_launcher.sh linux    the Linux kit (clang + glibc 2.35 sysroot) and a static SDL3 -> Inksplash2-Setup-linux
 #   build_launcher.sh windows  llvm-mingw and a static SDL3 -> Inksplash2-Setup.exe
 # Environment: WORK (default ~/Documents/splat/work), OUT (default $WORK/release/out), KIT (the unpacked Linux kit),
@@ -103,7 +104,7 @@ case "$T" in
     KIT="${KIT:?KIT=<unpacked linux kit>}"
     SDL="${SDL_STATIC_LINUX:-$KIT/deps/sdl3-static}"
     CXX="$KIT/toolchain/bin/clang++ --sysroot=$KIT/sysroot --target=x86_64-linux-gnu"
-    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD}"
     # (SDL3 loads X11 / Wayland / audio libraries at run time: only libc, libm and libdl are linked)
     LIBS="$SDL/lib/libSDL3.a -fuse-ld=lld -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-s -lpthread -ldl -lm"
     EXE="$OUT/Inksplash2-Setup-linux"
@@ -132,7 +133,7 @@ TC
       ninja -C "$SB/build" install > "$SB/build.log"
     fi
     CXX="$LM/bin/x86_64-w64-mingw32-clang++"
-    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections"
+    CXXFLAGS="-O2 -DNDEBUG -ffunction-sections -fdata-sections ${TESTS:+-DINKSPLASH_DEV_BUILD}"
     "$LM/bin/x86_64-w64-mingw32-windres" -I"$OBJ/gen" "$OBJ/gen/app.rc" -O coff -o "$OBJ/app.res.o" 2>/dev/null || true
     LIBS="$SDL/lib/libSDL3.a -static -mwindows -Wl,--gc-sections -s -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -lgdi32 -luser32 -lcfgmgr32"
     EXE="$OUT/Inksplash2-Setup.exe"

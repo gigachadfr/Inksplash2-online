@@ -26,25 +26,19 @@ double g_retry = 0;
 struct Choice {
     bool open = false, play = false, online = false;   // play: the game was about to start
     int64_t rev = 0, at = 0, mine_at = 0;
-    string device, sha;
+    string device, sha, who;
 } g_ask;
 
 string cloud_file() { return online_dir() + "/cloud.json"; }
 string pack_file() { return state("cache/save-" + (account().id.empty() ? string("first") : account().id) + ".sav"); }
-string who() {   // (another player signed in here: not the same save on the server)
-    string t = read_file(online_dir() + "/account.txt", 1 << 16);
-    size_t p = t.find("nsa_id=");
-    return p == string::npos ? "" : trim(t.substr(p + 7, t.find('\n', p) - p - 7));
-}
 Known known() {
     J j = json_parse(read_file(cloud_file()));
     Known k;
-    if (j["who"].str() != who()) return k;
-    k.rev = j["rev"].i(), k.sha = j["sha"].str(), k.at = j["at"].i(), k.who = j["who"].str();
+    k.rev = j["rev"].i(), k.sha = j["sha"].str(), k.at = j["at"].i(), k.who = j["pid"].str();
     return k;
 }
-void set_known(int64_t rev, const string& sha) {
-    write_file(cloud_file(), "{\"rev\":" + std::to_string(rev) + ",\"sha\":" + json_quote(sha) + ",\"at\":" + std::to_string(now_s()) + ",\"who\":" + json_quote(who()) + "}\n");
+void set_known(int64_t rev, const string& sha, const string& who) {
+    write_file(cloud_file(), "{\"rev\":" + std::to_string(rev) + ",\"sha\":" + json_quote(sha) + ",\"at\":" + std::to_string(now_s()) + ",\"pid\":" + json_quote(who) + "}\n");
 }
 string device_name() {
     if (plat::is_windows()) return "Windows";
@@ -149,6 +143,7 @@ struct Gate {   // the game thread waits for it; what comes too late must not to
 struct Run {
     unsigned turn = 0;
     bool before = false, ask = false;   // before a game; ask: the choice may be shown now
+    string who;                         // the player the server knows (their number)
     std::shared_ptr<Gate> gate;
     std::function<void(bool)> done;     // false: the player has to choose first
 };
@@ -167,7 +162,7 @@ void upload(const Run& r, int64_t from, const string& sha) {
     net::upload("/api/app/save", pack_file(), "{\"If-Match\":\"" + std::to_string(from) + "\",\"X-Inksplash-Device\":" + json_quote(device_name()) + "}", [r, sha](const net::Res& a) {
         if (r.turn != g_turn) return;
         if (a.status == 200) {
-            set_known(a.j["rev"].i(), sha);
+            set_known(a.j["rev"].i(), sha, r.who);
             finish(r, CL_OK);
         } else if (a.status == 409 || a.status == 0 || a.status >= 500) finish(r, CL_WAITING);   // (409: another device was faster, the next look sorts it out)
         else finish(r, CL_ERROR, true, a.error.empty() ? "HTTP " + std::to_string(a.status) : a.error);
@@ -190,7 +185,7 @@ void download(const Run& r, int64_t rev, const string& sha, int64_t newest = 0, 
         fs::remove(u8path(to), ec);
         if (err == "-") { finish(r, CL_WAITING); return; }
         if (!err.empty()) { finish(r, CL_ERROR, true, err); return; }
-        set_known(newest ? newest : rev, newest ? newest_sha : sha);
+        set_known(newest ? newest : rev, newest ? newest_sha : sha, r.who);
         finish(r, newest ? CL_WAITING : CL_OK);
         if (newest) g_retry = 0;   // (it becomes the server's newest)
         if (!r.before) toast(TK_OK, T("cloud.brought"));
@@ -202,7 +197,7 @@ void look(Run r) {
     if (!account().in) { finish(r, CL_SIGNED_OUT); return; }
     if (!net::available()) { finish(r, CL_WAITING); return; }
     g_state = CL_BUSY;
-    net::call("GET", "/api/app/save", "", [r](const net::Res& a) {
+    net::call("GET", "/api/app/save", "", [r = std::move(r)](const net::Res& a) mutable {
         if (r.turn != g_turn) return;
         if (a.status == 401) { finish(r, CL_ERROR, true, T("cloud.relogin")); return; }
         if (a.status != 200) { finish(r, a.status == 404 ? CL_ERROR : CL_WAITING, true, a.status == 404 ? T("cloud.old_server") : ""); return; }
@@ -215,20 +210,22 @@ void look(Run r) {
             if (!write_file(pack_file(), data)) { finish(r, CL_ERROR, true, TF("cloud.write_fail", pack_file().c_str())); return; }
             sha = sha256_file(pack_file());
         }
+        r.who = a.j["pid"].str();
         Known k = known();
+        if (k.who != r.who) k = {};   // (someone else's: nothing is known about this one)
         int64_t rev = a.j["rev"].i();
         const J& v = a.j["versions"].at(0);
         string there = v["sha"].str();
         bool mine = have && sha != k.sha, theirs = rev != k.rev && rev > 0;
         if (rev > 0 && have && there == sha) {   // (the same save on both sides)
-            set_known(rev, sha);
+            set_known(rev, sha, r.who);
             finish(r, CL_OK);
         } else if (!have && rev == 0) finish(r, CL_OK);
         else if (!have || (theirs && !mine)) download(r, rev, there);
         else if (rev == 0 || (mine && !theirs)) upload(r, rev, sha);
         else if (!mine && !theirs) finish(r, CL_OK);
         else {   // both moved
-            g_ask = {r.ask, r.before, false, rev, iso_time(v["at"].str()), 0, v["device"].str("?"), there};
+            g_ask = {r.ask, r.before, false, rev, iso_time(v["at"].str()), 0, v["device"].str("?"), there, r.who};
             auto t = fs::last_write_time(u8path(userdata_dir() + "/save/save.dat"), ec);
             if (!ec) g_ask.mine_at = now_s() - std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - t).count();
             finish(r, CL_CONFLICT, false);
@@ -325,6 +322,7 @@ void cloud_restore(const string& version) {
         if (v.at(i)["rev"].str() != version || G.running || G.starting) continue;
         Run r;
         r.turn = ++g_turn;
+        r.who = known().who;
         g_state = CL_BUSY;
         download(r, v.at(i)["rev"].i(), v.at(i)["sha"].str(), v.at(0)["rev"].i(), v.at(0)["sha"].str());
         return;
@@ -350,7 +348,7 @@ void cloud_frame() {
     }
 }
 void cloud_dialog() {   // two saves: which one?
-    if (g_shot_menu == "cloud") g_ask = {true, false, false, 7, now_s() - 3 * 3600, now_s() - 26 * 3600, "Steam Deck", ""};
+    if (g_shot_menu == "cloud") g_ask = {true, false, false, 7, now_s() - 3 * 3600, now_s() - 26 * 3600, "Steam Deck", "", ""};
     if (!g_ask.open) return;
     if (!ImGui::IsPopupOpen("##cloud")) ImGui::OpenPopup("##cloud");
     ImGuiIO& io = ImGui::GetIO();
@@ -402,6 +400,7 @@ void cloud_dialog() {   // two saves: which one?
                     else if (q.play && !G.running && !G.starting) game_start(online);
                 };
                 g_state = CL_BUSY;
+                r.who = q.who;
                 if (pick == 1) upload(r, q.rev, sha256_file(pack_file()));   // (made from the server's newest: that one stays in its list)
                 else download(r, q.rev, q.sha);
             }
