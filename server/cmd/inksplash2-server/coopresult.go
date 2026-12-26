@@ -8,7 +8,7 @@ package main
 //	  u32 job number (shifts worked)
 //	  DateTime shift start, shift end, played at
 //	  u8  ?; u32 grade (0 Apprentice .. 5 Profreshional); u32 grade points; i32 grade change; u32 job score; u32 pay grade %
-//	  u32 ?; u8 stage (5000 + n); u32 raw (hazard x10?)
+//	  u32 ?; u8 ? (1..7, not the stage: it changes from one job to the next within a shift); u32 raw (hazard x10?)
 //	  List<(u32 enemy, u32 count)> enemies that appeared
 //	  List<struct v0 {6 x u32}> waves (raw: power eggs, golden eggs...)
 //	  struct v1 player {u64 id; String name; u32 golden eggs; u32 power eggs; u32 raw1; u32 raw2; u32 special;
@@ -51,7 +51,7 @@ type CoopResult struct {
 	GradeChange int32          `json:"grade_change"`
 	Score       uint32         `json:"score"`
 	PayGrade    uint32         `json:"pay_grade"`
-	Stage       int64          `json:"stage"`
+	Stage       int64          `json:"stage"` // (not in the upload: the shift's, from the schedule; eachShift. 0 = not known)
 	HazardRaw   uint32         `json:"hazard_raw"`
 	Appeared    map[int]uint32 `json:"appeared"`
 	Waves       [][]uint32     `json:"waves_raw"`
@@ -188,7 +188,7 @@ func decodeCoopResult(raw []byte) (*CoopResult, error) {
 	r.u8()
 	c.Grade, c.GradePoints, c.GradeChange, c.Score, c.PayGrade = r.u32(), r.u32(), int32(r.u32()), r.u32(), r.u32()
 	r.u32()
-	c.Stage = 5000 + int64(r.u8())
+	r.u8()
 	c.HazardRaw = r.u32()
 	c.Appeared = r.pairs()
 	for n, i := r.count(5), 0; i < n && r.err == nil; i++ {
@@ -262,7 +262,7 @@ func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 	names := w.sched.NamesFor(lang)
 	var out []coopView
 	w.eachShift(pid, n, func(c *CoopResult) {
-		v := coopView{PlayedAt: c.PlayedAt, Stage: nameOr(names.CoopStages, c.Stage, fmt.Sprint("Stage ", c.Stage)),
+		v := coopView{PlayedAt: c.PlayedAt, Stage: nameOr(names.CoopStages, c.Stage, "Salmon Run"),
 			Special: nameOr(names.Specials, c.Me.Special, ""), GoldenEggs: c.Me.GoldenEggs, PowerEggs: c.Me.PowerEggs,
 			Waves: len(c.Waves), Grade: nameOr(names.Grades, c.Grade, ""), GradePoints: c.GradePoints, GradeChange: c.GradeChange,
 			Score: c.Score, PayGrade: c.PayGrade}
@@ -303,6 +303,7 @@ func (w *Web) eachShift(pid uint64, n int, f func(c *CoopResult)) {
 		if err != nil {
 			continue
 		}
+		c.Stage = w.sched.coopStageAt(c.ShiftStart)
 		f(c)
 		n--
 	}

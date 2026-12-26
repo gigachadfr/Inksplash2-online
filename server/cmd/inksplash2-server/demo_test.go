@@ -129,7 +129,7 @@ func encodeCoop(c *CoopResult) []byte {
 		for _, n := range []uint32{c.Grade, c.GradePoints, uint32(c.GradeChange), c.Score, c.PayGrade, 0} {
 			w.u32(n)
 		}
-		w.u8(uint8(c.Stage - 5000))
+		w.u8(7)
 		w.u32(c.HazardRaw)
 		pairs(w, c.Appeared)
 		w.u32(uint32(len(c.Waves)))

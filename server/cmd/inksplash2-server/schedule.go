@@ -317,6 +317,22 @@ func festState(f *Festival, now time.Time) string {
 	return "past"
 }
 
+// coopStageAt: the stage of the Salmon Run shift that was open at t (0: the schedule does not know)
+func (s *scheduler) coopStageAt(t time.Time) int64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reload()
+	for _, p := range s.coop {
+		if !t.Before(p.Start) && t.Before(p.End) {
+			return p.Stage.ID
+		}
+	}
+	return 0
+}
+
 // Get: the current and next turf periods (3), Salmon Run shifts (current + 3), the festival (with its state), in
 // English: the Discord bot and the game's Rich Presence (internal.go /internal/schedule, site.go /api/web/now).
 func (s *scheduler) Get(now time.Time) Schedule { return s.GetLang(now, "en-US") }

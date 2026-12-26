@@ -370,7 +370,7 @@ void shift_row(const J& s, const string& key) {
         rx -= px(112);
     }
     float cw = rx - x;
-    { Font f(F_bold, 17); text_at(dl, ImVec2(x, p.y + px(9)), U(COL_TEXT), elide(name_of("coop_stages", s["stage"].i(-1)), cw)); }
+    { Font f(F_bold, 17); text_at(dl, ImVec2(x, p.y + px(9)), U(COL_TEXT), elide(name_of("coop_stages", s["stage"].i(-1), "Salmon Run"), cw)); }
     { Font f(T_TINY); text_at(dl, ImVec2(x, p.y + px(30)), U(COL_DIM), elide(fmt_ago(at(s, "at")), cw)); }
     // the waves gone through
     { Font f(T_TINY);
