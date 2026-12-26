@@ -338,7 +338,10 @@ void side_fest(const J& f) {
     float hv = anim::to(ImGui::GetItemID(), ImGui::IsItemHovered() ? 1.f : 0.f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 q(p.x + w, p.y + h);
+    bool whole = p.y >= dl->GetClipRectMin().y - 1 && q.y <= dl->GetClipRectMax().y + 1;   // (then its shadow may go past the list's edge)
+    if (whole) dl->PushClipRectFullScreen();
     fx_shadow(dl, p, q, px(18), px(18), 0.45f);
+    if (whole) dl->PopClipRect();
     grad_rect(dl, p, q, lighter(a, 0.08f * hv), lighter(b, 0.08f * hv), px(18));
     dl->PushClipRect(p, q, true);
     fx_splat(dl, ImVec2(p.x + w * 0.5f, p.y + h * 0.40f), px(58), COL_BG, 0, 0.3f, 0.9f);

@@ -50,6 +50,14 @@ string fmt_when(int64_t t) {
     string day = same(l, n) ? T("fmt.today") : same(l, y) ? T("fmt.yesterday") : fmt_day(t);
     return TF("fmt.at", day.c_str(), fmt_clock(t).c_str());
 }
+string capital(string s) {   // (a date that starts a line: "Aujourd'hui à 09:00"; Latin and Russian small letters)
+    if (s.empty()) return s;
+    unsigned char a = (unsigned char)s[0], b = s.size() > 1 ? (unsigned char)s[1] : 0;
+    if (a >= 'a' && a <= 'z') s[0] = (char)(a - 32);
+    else if (a == 0xD0 && b >= 0xB0 && b <= 0xBF) s[1] = (char)(b - 0x20);
+    else if (a == 0xD1 && b >= 0x80 && b <= 0x8F) s[0] = (char)0xD0, s[1] = (char)(b + 0x20);
+    return s;
+}
 string fmt_ago(int64_t t) {
     int64_t s = now_s() - t;
     if (t <= 0) return "";

@@ -50,12 +50,24 @@ static bool g_fest = false;
 static ImVec4 g_fest_a, g_fest_b;
 const Theme& theme() { return g_theme; }
 void theme_fest(bool on, const ImVec4& a, const ImVec4& b) { g_fest = on; g_fest_a = a; g_fest_b = b; }
+static ImVec4 on_dark(ImVec4 c) {   // a team's colour as an accent: a dark blue or red would not be read on our dark panels
+    const float least = 0.42f;
+    auto lum = [&] { return c.x * 0.30f + c.y * 0.59f + c.z * 0.11f; };
+    float top = std::max({c.x, c.y, c.z}), l = lum();
+    if (l >= least) return c;
+    if (top > 0.01f) {   // (first more vivid, then paler)
+        float k = std::min(1 / top, least / std::max(l, 0.001f));
+        c = ImVec4(c.x * k, c.y * k, c.z * k, c.w);
+        l = lum();
+    }
+    return l >= least ? c : mix(c, ImVec4(1, 1, 1, c.w), (least - l) / (1 - l));
+}
 void theme_frame() {
     Theme want{ink_colours()[0].a, ink_colours()[0].b};
     string id = C.get("ink", "lime");
     for (auto& c : ink_colours())
         if (id == c.id) want = {c.a, c.b};
-    if (g_fest && C.on("fest_colours", true)) want = {g_fest_a, g_fest_b};
+    if (g_fest && C.on("fest_colours", true)) want = {on_dark(g_fest_a), on_dark(g_fest_b)};
     float* cur = &g_theme.a.x;
     const float* w = &want.a.x;
     for (int i = 0; i < 8; i++) cur[i] = anim::to(0x7E3E0000u + (ImGuiID)i, w[i], 5.f);

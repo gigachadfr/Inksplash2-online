@@ -39,7 +39,7 @@ void rotation_column(const J& list, const Mode& m, bool with_rule) {
         float w = ImGui::GetContentRegionAvail().x;
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushID((int)i);
-        string when = now ? T("rot.now") : shown == 1 && e - s < 86400 ? T("rot.next") : fmt_when(s);
+        string when = now ? T("rot.now") : shown == 1 && e - s < 86400 ? T("rot.next") : capital(fmt_when(s));
         string span = e - s < 86400 ? fmt_clock(s) + " – " + fmt_clock(e) : fmt_day(s) + " – " + fmt_day(e);
         { Font f(F_bold, now ? 20 : 16.5f); text_at(dl, ImVec2(p.x, p.y), U(now ? m.c : COL_TEXT), with_rule ? elide(r["mode"].str(), w * 0.62f) : when); }
         { Font f(T_SMALL);
@@ -75,7 +75,7 @@ void salmon_card(const J& c, bool big) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x;
     ImVec2 p = ImGui::GetCursorScreenPos();
-    { Font f(F_bold, big ? 19 : 16.5f); text_at(dl, p, U(open ? COL_ORANGE : COL_TEXT), elide(open ? TF("salmon.open_closes", fmt_left(e - n).c_str()) : big ? TF("salmon.opens_in", fmt_left(s - n).c_str()) : fmt_when(s), w)); }
+    { Font f(F_bold, big ? 19 : 16.5f); text_at(dl, p, U(open ? COL_ORANGE : COL_TEXT), elide(open ? TF("salmon.open_closes", fmt_left(e - n).c_str()) : big ? TF("salmon.opens_in", fmt_left(s - n).c_str()) : capital(fmt_when(s)), w)); }
     ImGui::Dummy(ImVec2(w, px(big ? 24 : 21)));
     { Font f(T_TINY); ImGui::PushStyleColor(ImGuiCol_Text, COL_DIM); ImGui::TextUnformatted((fmt_when(s) + " – " + fmt_when(e)).c_str()); ImGui::PopStyleColor(); }
     const J& st = c["stage"];
@@ -233,8 +233,8 @@ void page_festival() {
     gap(16);
     // its steps
     struct Step { const char* icon; string t, d; bool past, now; };
-    Step steps[] = {{ICO_FLAG, T("fest.start"), fmt_when(s), n >= s, st == "announced"}, {ICO_CONFETTI, T("fest.end"), fmt_when(e), n >= e, st == "running"},
-                    {ICO_TROPHY, T("fest.results_ready"), fmt_when(res), n >= res, st == "counting" || st == "results"}};
+    Step steps[] = {{ICO_FLAG, T("fest.start"), capital(fmt_when(s)), n >= s, st == "announced"}, {ICO_CONFETTI, T("fest.end"), capital(fmt_when(e)), n >= e, st == "running"},
+                    {ICO_TROPHY, T("fest.results_ready"), capital(fmt_when(res)), n >= res, st == "counting" || st == "results"}};
     card_begin("steps");
     dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x, cw = w / 3;
@@ -261,7 +261,7 @@ void page_festival() {
     card_begin("mode", g.w);
     sticker(T("fest.mode"), a);
     { Font q2(T_H3); ImGui::TextUnformatted(f["mode"].str().c_str()); }
-    label_dim(T(st == "announced" ? "fest.choose" : "fest.next_announce"));
+    label_dim(T(st == "announced" || st == "running" ? "fest.choose" : "fest.next_announce"));
     if (st == "announced" || st == "running") {
         gap(4);
         if (btn(T("home.play"), ICO_PLAY, B_INK)) go(PG_PLAY);

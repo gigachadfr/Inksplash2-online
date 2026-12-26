@@ -43,6 +43,7 @@ string fmt_ago(int64_t t);            // "il y a 5 min", "hier à 21:04"
 string fmt_clock(int64_t t);          // "14:00"
 string fmt_day(int64_t t);            // "26 déc."
 string fmt_when(int64_t t);           // "26 déc. à 14:00"
+string capital(string s);             // its first letter in capitals, for the start of a line
 string fmt_num(int64_t n);            // 12 345
 string fmt_dec(double v, int digits); // 45,3
 

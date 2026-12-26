@@ -308,7 +308,7 @@ void topbar(float x, float y, float w) {
             if (ph < 1.f) ring = 14 * std::sin(ph * 25.f) * (1 - ph), anim::wake(0.1f);
         }
         Tilt q(dl, ImVec2(bc.x, bc.y - px(8)), ring);
-        icon_at(dl, bc, 23, U(unread ? theme().a : COL_TEXT), ICO_BELL);
+        icon_at(dl, bc, 23, U(unread && over(theme().a).x < 0.5f ? theme().a : COL_TEXT), ICO_BELL);   // (a dark team colour would not show)
     }
     count_badge(dl, ImVec2(bc.x + px(13), bc.y - px(13)), unread);
     tip(T("note.title"));
