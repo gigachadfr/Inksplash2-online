@@ -71,7 +71,7 @@ enum {   // node kinds / ops (glslang TOperator subset)
     // unary
     O_NEG, O_LNOT, O_BNOT, O_PREINC, O_PREDEC, O_POSTINC, O_POSTDEC, O_CONV,
     O_SIN, O_COS, O_EXP2, O_LOG2, O_SQRT, O_ISQRT, O_FLOOR, O_TRUNC, O_RNDEVEN, O_CEIL, O_FRACT, O_ABS, O_ISNAN,
-    O_ISINF, O_F2I, O_F2U, O_I2F, O_U2F, O_PACKD, O_UNPACKD, O_BITCNT, O_FMSB, O_ANY, O_ALL, O_SGMIN, O_SGALL, O_ARRLEN,
+    O_ISINF, O_F2I, O_F2U, O_I2F, O_U2F, O_PACKD, O_UNPACKD, O_BITCNT, O_FMSB, O_ANY, O_ALL, O_SAT, O_SGMIN, O_SGALL, O_ARRLEN,
     // aggregate
     O_MIN, O_MAX, O_CLAMP, O_MIX, O_FMA, O_POW, O_DOT, O_BFE, O_BFI, O_CTOR, O_TEX, O_ATOMIC, O_SGSHUF,
     // other
@@ -127,6 +127,7 @@ struct G {
     Var *globals, **gtail; int nuid;
     Var **undo; int nundo, cundo;
     int fs;
+    const char *src;     // the whole source (helper functions are recognised by their text)
     Var *perv;           // gl_PerVertex
     int invariant_pos, precise_pos;
     Node *main;
@@ -575,7 +576,7 @@ static Node *iarg(Node *x, int n) { if (x->t.arr || x->t.b != B_INT || x->t.n !=
 static Node *tex_call(int f, Node **a, int na) {
     if (na < 1 || a[0]->op != N_SYM || a[0]->t.b != B_SAMPLER) fail("tex sampler");
     SampDef *s = a[0]->t.samp;
-    if (s->dim == 3 && s->arrayed) fail("cube array");
+    if (s->dim == 3 && s->arrayed && s->shadow) fail("cube array shadow");
     int base = s->dim == 1 ? 2 : 3, pc = base + s->arrayed + s->shadow, kind;
     Ty rt = s->shadow ? ty(B_FLOAT, 1) : ty(B_FLOAT, 4);
     #define NA(k) do { if (na != (k)) fail("tex arg count"); } while (0)
@@ -612,8 +613,33 @@ static Node *atomic_call(Node **a, int na) {
     return agg(O_ATOMIC, p->t, a, 2);
 }
 
+// The translator's helper functions its bodies still call (2026-12-26: half of Splatoon 2's fragment shaders call saturate): written in place,
+// without a function call, when the definition in the source is the known one. Anything else falls back to glslang.
+static Node *helper_call(Intern *name, Node **a, int na) {
+    if (na == 1 && name->len == 8 && !memcmp(name->s, "saturate", 8) && a[0]->t.b == B_FLOAT && a[0]->t.n == 1 && !a[0]->t.arr && !isc(a[0]) &&
+        strstr(g->src, "\nfloat saturate(float x) { return isnan(x) ? 0.0f : clamp(x, 0.0f, 1.0f); }\n")) {
+        Node *n = nn(O_SAT, ty(B_FLOAT, 1));
+        n->l = a[0];
+        return n;
+    }
+    if (na == 1 && name->len >= 6 && name->len <= 7 && !memcmp(name->s, "tsize", 5) && a[0]->t.b == B_INT && a[0]->t.n == 1 && !a[0]->t.arr) {
+        char def[96], tn[8];
+        int k = atoi(name->s + 5);
+        snprintf(tn, sizeof tn, "t%d", k);
+        Intern *ti = intern(strcpy(amal(8), tn), (int)strlen(tn));
+        if (!ti->cur || ti->cur->t.b != B_SAMPLER) return NULL;
+        Node *ta[2] = {sym(ti->cur), a[0]}, *n = tex_call(F_TEXSIZE, ta, 2);
+        snprintf(def, sizeof def, n->t.n == 3 ? "\nivec3 tsize%d(int l) { return textureSize(t%d, l); }\n" : "\nivec3 tsize%d(int l) { return ivec3(textureSize(t%d, l), 1); }\n", k, k);
+        if (!strstr(g->src, def)) return NULL;
+        if (n->t.n == 3) return n;
+        Node *ca[2] = {n, c_int(1)};
+        return construct(ty(B_INT, 3), ca, 2);
+    }
+    return NULL;
+}
 static Node *call(Intern *name, Node **a, int na) {
     int f = name->fn;
+    if (!f && !name->cur) { Node *h = helper_call(name, a, na); if (h) return h; }
     if (!f) fail(name->cur ? "call non-function" : "user function call");
     #define NARGS(k) do { if (na != (k)) fail("arg count"); } while (0)
     Node *x = na ? a[0] : NULL;
@@ -1091,7 +1117,8 @@ static void layout_q(int *set, int *binding, int *location, int *std430) {
 static Ty sampler_type(Intern *id) {
     static const struct { const char *n; int dim, arr, sh; } st[] = {
         {"sampler2D", 1, 0, 0}, {"sampler2DArray", 1, 1, 0}, {"samplerCube", 3, 0, 0}, {"sampler2DArrayShadow", 1, 1, 1},
-        {"sampler2DShadow", 1, 0, 1}, {"sampler3D", 2, 0, 0}, {"samplerCubeShadow", 3, 0, 1}};
+        {"sampler2DShadow", 1, 0, 1}, {"sampler3D", 2, 0, 0}, {"samplerCubeShadow", 3, 0, 1},
+        {"samplerCubeArray", 3, 1, 0}};   // (Splatoon 2: reflections, half of its fragment shaders)
     for (unsigned i = 0; i < sizeof st / sizeof *st; i++)
         if ((int)strlen(st[i].n) == id->len && !memcmp(st[i].n, id->s, id->len)) {
             SampDef *sd = amal(sizeof *sd); sd->dim = st[i].dim; sd->arrayed = st[i].arr; sd->shadow = st[i].sh;
@@ -1543,6 +1570,7 @@ static uint32_t var_type(Ty t, int explicit_layout) {
     if (t.b == B_SAMPLER) {
         SampDef *s = t.samp;
         uint32_t io[7] = {t_float(32), (uint32_t)s->dim, (uint32_t)s->shadow, (uint32_t)s->arrayed, 0, 1, 0};
+        if (s->dim == 3 && s->arrayed) add_cap(45);   // SampledCubeArray
         uint32_t img = mk_type(OpTypeImage, io, 7, 0);
         return mk_type(OpTypeSampledImage, &img, 1, 0);
     }
@@ -2124,6 +2152,14 @@ static void ev(Node *n) {
         ac_rvalue(id);
         return;
     }
+    case O_SAT: {   // isnan(x) ? 0 : clamp(x, 0, 1)
+        uint32_t x = ld_expr(n->l), t = ty_id(n->t);
+        float one = 1.0f; uint32_t ob; memcpy(&ob, &one, 4);
+        uint32_t c0 = c_scalar(t, 0, 0, 0), c1 = c_scalar(t, ob, 0, 0), arg[3] = {x, c0, c1};
+        uint32_t nan = op1(OpIsNan, ty_id(ty(B_BOOL, 1)), x), cl = ext1(43, t, arg, 3);
+        ac_rvalue(op3(OpSelect, t, nan, c0, cl));
+        return;
+    }
     case O_SGMIN: case O_SGALL: case O_SGSHUF: {   // createSubgroupOperation: Subgroup scope, [Reduce], operands
         uint32_t o[4]; int k = 0;
         o[k++] = cu(3);
@@ -2284,6 +2320,7 @@ uint32_t *spvgen(const char *src, size_t len, int fs, size_t *nwords, const char
     defs = NULL; work = NULL; ndefs = cdefs = nwork = cwork = 0; nsm = 0; order = NULL; norder = 0;
     if (setjmp(g->jb)) goto done;
     g->fs = fs;
+    g->src = src;
     g->icap = 2048; g->itab = calloc(g->icap, sizeof(Intern *));
     init_keywords();
     I_cbr = intern_c("cbr"); I_length = intern_c("length"); I_min = intern_c("min"); I_uint = intern_c("uint");
