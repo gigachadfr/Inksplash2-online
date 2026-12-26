@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <vma/vk_mem_alloc.h>
 
 struct VmaAllocator_T {
@@ -33,6 +34,43 @@ VkDeviceSize vma_shim_size(VmaAllocation al) { return al ? al->size : 0; }
 // live bytes / allocations per memory heap (device.c vk_mem_report, LARECOMP_MEMREPORT_AT)
 static _Atomic uint64_t heap_bytes[VK_MAX_MEMORY_HEAPS];
 static _Atomic uint32_t heap_count[VK_MAX_MEMORY_HEAPS];
+// Live bytes of GPU-only memory outside VRAM: images (and buffers) the VRAM limit sent to the other heap.
+static _Atomic uint64_t spill_bytes, last_limit;
+static _Atomic bool spill_counted;
+static bool is_spill(VmaAllocator a, uint32_t type) {
+    return a->vram_cap && a->mp.memoryTypes[type].heapIndex != a->vram_heap && !(a->mp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+}
+uint64_t vma_shim_spill(uint64_t *limit, bool *counted) { *limit = last_limit; *counted = spill_counted; return spill_bytes; }   // (device.c "[vram]" line)
+// NVIDIA's Windows driver counts that memory as VRAM use all the same (RTX 3070 8 GB, log of 2026-12-25: 4.1 GB sent away, the
+// process usage did not move; usage - ours - spilled stayed at 0.8 GB for 8 min). Read as "the others take more", every image
+// sent away lowered our limit by its size and sent the next ones after it: 5.6 GB of images in VRAM at first, 2.2 GB at the end
+// with the same scene, the GPU drawing the rest across PCIe, then the other heap full and the game stopped. What the usage
+// grew by since nothing was spilled, up to the spilled bytes, is ours: returned here, to be taken off the usage. Linux drivers do not count
+// it (checked: 512 MB of that type, usage unchanged). LARECOMP_VRAM_SPILL_FIX=0: off; LARECOMP_VRAM_SPILL_SIM=1: Linux
+// behaves like that driver (tests).
+static uint64_t spill_in_usage(uint64_t *u, uint64_t ours) {
+    static int fix = -1, sim;
+    if (fix < 0) {
+        const char *e = getenv("LARECOMP_VRAM_SPILL_SIM"), *f = getenv("LARECOMP_VRAM_SPILL_FIX");
+        sim = e && atoi(e);
+#ifdef _WIN32
+        fix = !(f && !atoi(f));
+#else
+        fix = sim && !(f && !atoi(f));
+#endif
+    }
+    uint64_t s = spill_bytes;
+    if (sim) *u += s;
+    static uint64_t base;   // the others' part (driver, pipelines) while nothing was spilled
+    uint64_t others = *u > ours ? *u - ours : 0, grown;
+    if (!s) base = others;
+    grown = others > base ? others - base : 0;
+    if (!fix || s < (128ull << 20) || grown < s / 2) return 0;
+    if (!atomic_exchange(&spill_counted, true))
+        fprintf(stderr, "[vma] this driver counts images in system memory as VRAM use (%llu MB there, usage up by %llu MB): left out of the limit\n",
+                (unsigned long long)(s >> 20), (unsigned long long)(grown >> 20));
+    return grown < s ? grown : s;
+}
 uint32_t vma_shim_heaps(VmaAllocator a, uint64_t *bytes, uint32_t *count, uint64_t *size, uint32_t *flags) {
     for (uint32_t h = 0; h < a->mp.memoryHeapCount; h++) {
         bytes[h] = heap_bytes[h]; count[h] = heap_count[h];
@@ -113,13 +151,15 @@ static uint64_t vram_limit(VmaAllocator a) {
     if (fake && bud.heapBudget[a->vram_heap] > (uint64_t)fake) bud.heapBudget[a->vram_heap] = (uint64_t)fake;
     uint64_t hs = a->mp.memoryHeaps[a->vram_heap].size, b = bud.heapBudget[a->vram_heap], u = bud.heapUsage[a->vram_heap];
     uint64_t margin = hs / 100 * 8 > (512ull << 20) ? hs / 100 * 8 : 512ull << 20, ours = heap_bytes[a->vram_heap];
+    uint64_t mine = spill_in_usage(&u, ours);   // (may raise u: tests)
+    u -= mine;
     uint64_t cap = b == 0 ? hs / 100 * 56 : b > u + margin ? ours + (b - u - margin) : (ours > (u + margin - b) ? ours - (u + margin - b) : 0);
     static int logged;
     if (!logged++) fprintf(stderr, "[vma] VRAM budget %llu MB (heap %llu MB), process usage %llu MB: limit for our allocations %llu MB\n",
                            (unsigned long long)(b >> 20), (unsigned long long)(hs >> 20), (unsigned long long)(u >> 20),
                            (unsigned long long)(cap >> 20));
     a->att_extra = b ? margin - (192ull << 20) : 0;
-    a->budget_cap = cap ? cap : 1;
+    a->budget_cap = last_limit = cap ? cap : 1;
     return a->budget_cap;
 }
 
@@ -202,6 +242,7 @@ static VkResult alloc_for(VmaAllocator a, VkMemoryRequirements req, const VmaAll
     tag_bytes[al->tag] += req.size; tag_count[al->tag]++;
     heap_bytes[a->mp.memoryTypes[t].heapIndex] += req.size;
     heap_count[a->mp.memoryTypes[t].heapIndex]++;
+    if (is_spill(a, (uint32_t)t)) spill_bytes += req.size;
     if (host) {
         r = vkMapMemory(a->dev, al->mem, 0, VK_WHOLE_SIZE, 0, &al->mapped);
         if (r != VK_SUCCESS) { vkFreeMemory(a->dev, al->mem, NULL); free(al); return r; }
@@ -379,6 +420,7 @@ static void free_alloc(VmaAllocator a, VmaAllocation al) {
     if (al->blk) { tag_bytes[al->tag] -= al->size; tag_count[al->tag]--; block_give(a, al); return; }
     heap_bytes[a->mp.memoryTypes[al->type].heapIndex] -= al->size;
     heap_count[a->mp.memoryTypes[al->type].heapIndex]--;
+    if (is_spill(a, al->type)) spill_bytes -= al->size;
     tag_bytes[al->tag] -= al->size; tag_count[al->tag]--;
     if (al->mapped) vkUnmapMemory(a->dev, al->mem);
     vkFreeMemory(a->dev, al->mem, NULL);

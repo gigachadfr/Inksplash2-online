@@ -1829,6 +1829,10 @@ void backend_present(NvnTexture *t) {
             extern uint32_t vma_shim_blocks(uint64_t *bytes, uint64_t *avail);
             uint64_t bb, ba; uint32_t bn = vma_shim_blocks(&bb, &ba);
             LOG("[vram] shared image blocks: %u, %llu MB, %llu MB of it free\n", bn, (unsigned long long)(bb >> 20), (unsigned long long)(ba >> 20));
+            extern uint64_t vma_shim_spill(uint64_t *limit, bool *counted);
+            uint64_t sl; bool sc; uint64_t sp = vma_shim_spill(&sl, &sc);
+            LOG("[vram] images sent to system memory: %llu MB%s; limit for ours in VRAM: %llu MB\n", (unsigned long long)(sp >> 20),
+                sc ? " (counted as VRAM use by this driver)" : "", (unsigned long long)(sl >> 20));
             extern uint64_t vma_shim_att_sys(void);
             LOG("[vram] drawable images in system memory: %llu MB\n", (unsigned long long)(vma_shim_att_sys() >> 20));
             extern void vk_sys_targets_log(void);
