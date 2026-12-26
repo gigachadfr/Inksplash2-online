@@ -106,6 +106,7 @@ bool Child::start(const vector<string>& argv, std::function<void(const string&)>
     stop();
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE or_ = nullptr, ow = nullptr, ir = nullptr, iw = nullptr;
+    std::unique_lock<std::mutex> spawning(spawn_lock());
     if (!CreatePipe(&or_, &ow, &sa, 1 << 16) || !CreatePipe(&ir, &iw, &sa, 1 << 16)) return false;
     SetHandleInformation(or_, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(iw, HANDLE_FLAG_INHERIT, 0);
@@ -119,6 +120,7 @@ bool Child::start(const vector<string>& argv, std::function<void(const string&)>
     PROCESS_INFORMATION pi{};
     BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
     CloseHandle(ow); CloseHandle(ir); CloseHandle(nul);
+    spawning.unlock();
     if (!ok) { CloseHandle(or_); CloseHandle(iw); return false; }
     d = new Impl;
     d->job = CreateJobObjectW(nullptr, nullptr);
@@ -405,7 +407,7 @@ static Uint64 g_tray_next;   // (when to look again whether this desktop shows i
 static vector<std::unique_ptr<TrayItem>> g_tray_items;
 static bool tray_host() {   // does this desktop show such icons at all? (GNOME alone does not: the launcher would be lost there)
     string out;
-    run({"dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner",
+    run({"dbus-send", "--session", "--print-reply", "--reply-timeout=1000", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner",
          "string:org.kde.StatusNotifierWatcher"}, {}, "", [&](const string& l) { out += l; });
     return out.find("boolean true") != string::npos;
 }

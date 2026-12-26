@@ -261,6 +261,7 @@ void fx_dots(ImDrawList* dl, ImVec2 q, float s, const ImVec4& co, float a, bool 
     fx_image(dl, fx(FX_DOTS), ImVec2(fx_ ? q.x - s / 2 : q.x + s / 2, fy ? q.y - s / 2 : q.y + s / 2), ImVec2(s / 2, 0), ImVec2(0, s / 2), U(co, a), fx_, fy);
 }
 void grad_rect(ImDrawList* dl, ImVec2 a, ImVec2 b, const ImVec4& c0, const ImVec4& c1, float round, bool hor, int flags) {
+    if (b.x - a.x < 0.5f || b.y - a.y < 0.5f) return;   // (nothing to see; a gradient of no length gives no colour)
     int v0 = dl->VtxBuffer.Size;
     if (c0.w == c1.w) {
         dl->AddRectFilled(a, b, U(c0), round, flags);
@@ -662,6 +663,20 @@ void ink_bar(ImDrawList* dl, ImVec2 a, ImVec2 b, float frac, const ImVec4& c0, c
         dl->PopClipRect();
     }
 }
+void centered(Txt t, const string& s, const ImVec4& co) {
+    if (s.empty()) return;
+    Font f(t);
+    float w = ImGui::GetContentRegionAvail().x, mw = std::min(w, px(520));
+    const char *q = s.c_str(), *e = q + s.size();
+    while (q < e) {
+        const char* n = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(), q, e, mw);
+        if (n == q) n++;
+        ImVec2 ts = ImGui::CalcTextSize(q, n), o = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(std::floor(o.x + (w - ts.x) / 2), o.y), U(co), q, n);
+        ImGui::Dummy(ImVec2(w, ts.y - ImGui::GetStyle().ItemSpacing.y + px(3)));
+        for (q = n; q < e && (*q == ' ' || *q == '\n'); q++) {}
+    }
+}
 void empty_state(const char* icon, const string& title, const string& text) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float w = ImGui::GetContentRegionAvail().x;
@@ -669,22 +684,8 @@ void empty_state(const char* icon, const string& title, const string& text) {
     fx_splat(dl, c, px(62), COL_PURPLE, 1, 0.4f, 0.28f);
     icon_at(dl, c, 38, U(COL_TEXT, 0.92f), icon);
     ImGui::Dummy(ImVec2(w, px(126)));
-    auto line = [&](Txt t, const string& s, const ImVec4& co) {
-        if (s.empty()) return;
-        Font f(t);
-        float mw = std::min(w, px(520));
-        const char *q = s.c_str(), *e = q + s.size();
-        while (q < e) {   // (each line in the middle)
-            const char* n = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(), q, e, mw);
-            if (n == q) n++;
-            ImVec2 ts = ImGui::CalcTextSize(q, n), o = ImGui::GetCursorScreenPos();
-            dl->AddText(ImVec2(std::floor(o.x + (w - ts.x) / 2), o.y), U(co), q, n);
-            ImGui::Dummy(ImVec2(w, ts.y - ImGui::GetStyle().ItemSpacing.y + px(3)));
-            for (q = n; q < e && (*q == ' ' || *q == '\n'); q++) {}
-        }
-    };
-    line(T_H3, title, COL_TEXT);
-    line(T_SMALL, text, COL_DIM);
+    centered(T_H3, title, COL_TEXT);
+    centered(T_SMALL, text, COL_DIM);
     gap(16);
 }
 void title_sub(const string& t, const string& s) {

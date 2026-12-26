@@ -107,6 +107,7 @@ void count_badge(ImDrawList* dl, ImVec2 center, int n);
 void tip(const char* text);                             // (for the last item, when the mouse is on it)
 void spinner(ImDrawList* dl, ImVec2 center, float r, const ImVec4& c);
 void ink_bar(ImDrawList* dl, ImVec2 a, ImVec2 b, float frac, const ImVec4& c0, const ImVec4& c1);   // frac < 0: unknown
+void centered(Txt t, const string& s, const ImVec4& c);   // wrapped, each line in the middle
 void empty_state(const char* icon, const string& title, const string& text);
 void title_sub(const string& title, const string& sub);
 void label_dim(const string& s, Txt t = T_SMALL);      // small grey text, wrapped

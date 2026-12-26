@@ -206,12 +206,18 @@ static std::wstring env_block(const Env& env) {
 }
 #endif
 
+std::mutex& spawn_lock() {
+    static std::mutex m;
+    return m;
+}
+
 int run(const vector<string>& argv, const Env& env, const string& cwd, const std::function<void(const string&)>& on_line,
         std::atomic<intptr_t>* pid_out, bool kill_tree_on_exit) {
     if (argv.empty()) return -1;
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
+    std::unique_lock<std::mutex> spawning(spawn_lock());
     if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
@@ -232,12 +238,14 @@ int run(const vector<string>& argv, const Env& env, const string& cwd, const std
     }
     BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
                              envb.data(), cwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+    DWORD err = ok ? 0 : GetLastError();
     CloseHandle(wr);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    spawning.unlock();
     if (!ok) {
         CloseHandle(rd);
         if (job) CloseHandle(job);
-        if (on_line) on_line(TF("c.cant_start", argv[0].c_str(), std::to_string(GetLastError()).c_str()));
+        if (on_line) on_line(TF("c.cant_start", argv[0].c_str(), std::to_string(err).c_str()));
         return -1;
     }
     if (job) AssignProcessToJobObject(job, pi.hProcess);
@@ -259,7 +267,7 @@ int run(const vector<string>& argv, const Env& env, const string& cwd, const std
     return (int)code;
 #else
     int fds[2];
-    if (pipe(fds) != 0) return -1;
+    if (pipe2(fds, O_CLOEXEC) != 0) return -1;   // (a program another thread starts now must not keep our end open)
     pid_t parent = getpid();
     // (the message is made before fork, split around the error's place: the child only writes it)
     string cant = TF("c.cant_start", argv[0].c_str(), "\x01");

@@ -541,6 +541,9 @@ void share_bar(ImDrawList* dl, ImVec2 a, float w) {   // how much of the ground 
     float cell = (b.ink_area[2] - b.ink_area[0]) * (b.ink_area[3] - b.ink_area[1]) / (float)(b.ground->side * b.ground->side);
     float s[2];
     for (int i = 0; i < 2; i++) s[i] = anim::to(ImGui::GetID(i ? "share1" : "share0"), b.shares[i] * cell / b.land, 8);
+    if (float all = s[0] + s[1]; all > 1) s[0] /= all, s[1] /= all;   // (the ink is a little wider than the ground under it)
+    int pc[2] = {(int)std::lround(s[0] * 100), 0};
+    pc[1] = std::min(100 - pc[0], (int)std::lround(s[1] * 100));
     float h = px(34);
     ImVec2 e(a.x + w, a.y + h);
     dl->AddRectFilled(a, e, U(ImVec4(0.06f, 0.04f, 0.10f, 0.86f)), h / 2);
@@ -549,7 +552,7 @@ void share_bar(ImDrawList* dl, ImVec2 a, float w) {   // how much of the ground 
     if (s[1] > 0.01f) dl->AddRectFilled(ImVec2(x1 - std::max(y1 - y0, bw * std::min(1.f, s[1])), y0), ImVec2(x1, y1), U(kTeam[1]), h / 2);
     Font f(F_black, 17);
     for (int i = 0; i < 2; i++) {
-        string t = "≈ " + std::to_string((int)std::lround(s[i] * 100)) + " %";
+        string t = "≈ " + std::to_string(pc[i]) + " %";
         float tw = ImGui::CalcTextSize(t.c_str()).x;
         bool inside = bw * s[i] > tw + px(24);
         float x = i == 0 ? (inside ? x0 + px(12) : x0 + bw * s[0] + px(12)) : (inside ? x1 - px(12) - tw : x1 - bw * s[1] - px(12) - tw);

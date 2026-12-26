@@ -74,6 +74,9 @@ uint64_t ram_bytes();
 bool is_windows();
 // Runs a program and waits; each output line (stdout + stderr) goes to on_line. pid_out (optional) receives a handle for
 // kill(). kill_tree_on_exit: the child and its children die with this program (installs), not for the game.
+// Windows gives a new program every inheritable handle of the moment: two programs started at once would each keep the
+// other's output open, and its reader would wait for both. Held from the pipe's making to the closing of the child's ends.
+std::mutex& spawn_lock();
 int run(const vector<string>& argv, const Env& env, const string& cwd, const std::function<void(const string&)>& on_line,
         std::atomic<intptr_t>* pid_out = nullptr, bool kill_tree_on_exit = true);
 void kill(intptr_t pid);
@@ -243,6 +246,7 @@ void launcher_frame_hidden(bool& quit);   // instead of launcher_frame while the
 void launcher_message(const string& m);   // from another launcher just started: "show", "open FILE"
 string launcher_relaunch_target();        // after an update / a repair: the launcher to start on exit, else ""
 void launcher_end();
+void rebuild_leave();   // the launcher closes: an unfinished build goes on at the next start
 extern string g_move_to;                  // (updates.cpp: where the install was just moved)
 void start_shader_import_file(const string& from);   // tools.cpp
 void settings_init();                     // settings.cpp

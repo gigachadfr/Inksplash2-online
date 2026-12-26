@@ -14,6 +14,7 @@ std::mutex g_mu;
 string g_sha;            // of the version available
 std::atomic<bool> g_rebuild{false};     // the current task is a rebuild
 std::atomic<bool> g_pause{false};       // it was stopped for the game
+std::atomic<bool> g_leaving{false};     // the launcher closes: what is left of the build is done at the next start
 std::atomic<bool> g_play_after{false};  // the game starts once the task has ended
 bool g_paused = false, g_play_online = true;
 string g_kind;           // "update" / "repair": what was stopped
@@ -40,6 +41,7 @@ string mark() { return I.dir + "/cache/pending-build"; }   // (a build that has 
 
 bool job_is_rebuild() { return g_rebuild && g_job.running; }
 bool rebuild_paused() { return g_paused; }
+void rebuild_leave() { g_leaving = true; }
 
 void check_updates() {
     if (g_upd == 1 || g_job.running) return;
@@ -74,7 +76,7 @@ void start_rebuild(bool update) {
         }, [update](Job& j) {
             std::error_code e;
             bool ok = j.status == 0, stopped = g_pause.exchange(false);
-            if (!stopped) fs::remove(u8path(mark()), e);
+            if (ok || (!stopped && !g_leaving)) fs::remove(u8path(mark()), e);
             plat::on_main([ok, stopped, update] {
                 g_rebuild = false;
                 if (stopped) {

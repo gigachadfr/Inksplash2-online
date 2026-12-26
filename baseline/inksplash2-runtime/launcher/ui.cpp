@@ -76,7 +76,13 @@ string human(double b) {
 string now_stamp(const char* fmt) {
     char b[64];
     time_t t = time(nullptr);
-    strftime(b, sizeof b, fmt, localtime(&t));
+    struct tm r{};
+#ifdef _WIN32
+    localtime_s(&r, &t);
+#else
+    localtime_r(&t, &r);   // (several threads write to the log)
+#endif
+    strftime(b, sizeof b, fmt, &r);
     return b;
 }
 bool starts_with(const string& s, const string& p) { return s.compare(0, p.size(), p) == 0; }

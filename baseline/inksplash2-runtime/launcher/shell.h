@@ -54,7 +54,7 @@ void start_rebuild(bool update);
 void start_move(const string& to);
 extern std::atomic<bool> g_moving;
 void updates_frame();                // the hourly check, a build to resume, the restart after an update
-bool rebuild_paused();               // a build waits for the end of the game
+bool rebuild_paused();
 void rebuild_pause_for_game(bool online);   // Play during a build: stops it, starts the game, resumes afterwards
 bool job_is_rebuild();
 

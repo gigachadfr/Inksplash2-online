@@ -360,7 +360,11 @@ void cloud_card() {
                     set_row(fmt_when(iso_time(x["at"].str())), TF("cloud.version_h", x["device"].str("?").c_str(), human(x["size"].num()).c_str()), px(130), [&](float w) {
                         ImGui::PushID(id.c_str());
                         ImGui::BeginDisabled(G.running || G.starting);
-                        if (i == 0) { ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(6)); tag(T("cloud.current"), COL_OK); }
+                        if (i == 0) {   // (in the middle of the buttons' column)
+                            float tw; { Font f(F_bold, 15); tw = ImGui::CalcTextSize(T("cloud.current")).x + px(20); }
+                            ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::max(0.f, (w - tw) / 2), ImGui::GetCursorPosY() + px(6)));
+                            tag(T("cloud.current"), COL_OK);
+                        }
                         else if (btn(T("cloud.restore"), nullptr, B_SOFT, ImVec2(w, 0), true)) confirm(T("cloud.confirm_restore"), [id] { cloud_restore(id); });
                         ImGui::EndDisabled();
                         ImGui::PopID();

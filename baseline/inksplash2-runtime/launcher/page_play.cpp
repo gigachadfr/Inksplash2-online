@@ -69,7 +69,6 @@ bool stage_card(int64_t stage, float w, float h, const string& name) {
     return r;
 }
 void page_need_account() {
-    float W = ImGui::GetContentRegionAvail().x;
     card_begin("need");
     gap(18);
     empty_state(ICO_DISCORD_LOGO, T("home.not_signed_in"), T("login.text"));
@@ -79,15 +78,7 @@ void page_need_account() {
     if (btn(T("login.discord"), ICO_DISCORD_LOGO, B_DISCORD)) start_login(false);
     ImGui::EndDisabled();
     gap(6);
-    { Font f(T_SMALL);
-      string s = T("login.friends");
-      ImVec2 ts = ImGui::CalcTextSize(s.c_str(), nullptr, false, std::min(W - px(60), px(520)));
-      ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ts.x) / 2);
-      ImGui::PushStyleColor(ImGuiCol_Text, COL_DIM);
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ts.x + 1);
-      ImGui::TextUnformatted(s.c_str());
-      ImGui::PopTextWrapPos();
-      ImGui::PopStyleColor(); }
+    centered(T_SMALL, T("login.friends"), COL_DIM);
     gap(20);
     card_end();
 }
@@ -136,7 +127,7 @@ bool play_button(ImVec2 p, ImVec2 s, const char* label, const string& sub, const
     // ink under it, that moves a little
     float t = anim::t();
     fx_splat(dl, ImVec2(a.x + px(18), b.y - px(14)), px(66 + 5 * h), th.b, 1, 0.5f + 0.05f * std::sin(t * 0.8f), 0.95f * on);
-    fx_splat(dl, ImVec2(b.x - px(26), a.y + px(16)), px(60 + 6 * h), th.a, 2, 1.1f + 0.05f * std::cos(t * 0.7f), 0.95f * on);
+    fx_splat(dl, ImVec2(b.x - px(16), a.y + px(40)), px(58 + 4 * h), th.a, 2, 1.1f + 0.05f * std::cos(t * 0.7f), 0.95f * on);
     fx_splat(dl, ImVec2(b.x - px(90), b.y - px(4)), px(42 + 4 * h), th.b, 3, 2.4f + 0.06f * std::sin(t * 0.6f), 0.9f * on);
     dl->PopClipRect();
     float rd = px(26);
@@ -267,7 +258,7 @@ void side_salmon(const J& rot) {
     card_begin("s_coop", 0, 0, 1);
     if (!c) {
         if (side_head("Salmon Run", COL_ORANGE, "")) go(PG_ROTATIONS);
-        label_dim(T("salmon.none"));
+        label_dim(T(all.size() ? "salmon.none" : "sched.unavailable"));
         card_end();
         return;
     }
@@ -390,6 +381,10 @@ void banners() {
             if (btn(T("home.update"), ICO_DOWNLOAD_SIMPLE, B_SECOND, ImVec2(0, 0), true)) start_rebuild(true);
             ImGui::EndDisabled();
         });
+    if (cloud_state() == CL_CONFLICT && !G.running && !G.starting)
+        banner("b_save", COL_CYAN, ICO_CLOUD, T("cloud.two"), T("cloud.two_note"), [](float) {
+            if (btn(T("cloud.choose"), ICO_ARROWS_LEFT_RIGHT, B_INK, ImVec2(0, 0), true)) cloud_sync_now();
+        });
     if (G.ended && G.crashed && !G.running && !G.starting) {
         string sl;
         {
@@ -481,7 +476,7 @@ void page_play() {
         }
     }
     bool rebuild = job_is_rebuild(), can = !busy && (!g_job.running || rebuild);
-    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_h") : "", ICO_PLAY, can, busy)) {
+    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : "", ICO_PLAY, can, busy)) {
         G.ended = false;
         if (rebuild) rebuild_pause_for_game(online);
         else game_start(online);

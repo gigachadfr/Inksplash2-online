@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the Inksplash2 launcher / install wizard (baseline/inksplash2-runtime/launcher), one self-contained program.
 #   build_launcher.sh dev      this PC's compiler, SDL3 of work/deps/sdl3-install (shared): local tests only
+#                              (SAN=address,undefined or thread OBJ=... OUT=...: a checked build)
 #   build_launcher.sh linux    the Linux kit (clang + glibc 2.35 sysroot) and a static SDL3 -> Inksplash2-Setup-linux
 #   build_launcher.sh windows  llvm-mingw and a static SDL3 -> Inksplash2-Setup.exe
 # Environment: WORK (default ~/Documents/splat/work), OUT (default $WORK/release/out), KIT (the unpacked Linux kit),
@@ -19,7 +20,7 @@ WORK="${WORK:-$HOME/Documents/splat/work}"
 D="${DEPS:-$WORK/release/launcherdeps}"
 IM="$D/imgui-1.92.9b"
 OUT="${OUT:-$WORK/release/out}"
-OBJ="$WORK/release/launcher2-obj-$T"
+OBJ="${OBJ:-$WORK/release/launcher2-obj-$T}"
 mkdir -p "$OUT" "$OBJ"
 
 ( cd "$D" && sha256sum -c --quiet <<'EOF'
@@ -94,8 +95,8 @@ case "$T" in
   dev)
     CXX="${CXX:-clang++}"
     SDL="$WORK/deps/sdl3-install"
-    CXXFLAGS="-O1 -g -DINKSPLASH_DEV_BUILD"
-    LIBS="-L$SDL/lib -lSDL3 -Wl,-rpath,$SDL/lib -lpthread"
+    CXXFLAGS="-O1 -g -DINKSPLASH_DEV_BUILD ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
+    LIBS="-L$SDL/lib -lSDL3 -Wl,-rpath,$SDL/lib -lpthread ${SAN:+-fsanitize=$SAN}"
     EXE="$OUT/Inksplash2-dev"
     ;;
   linux)

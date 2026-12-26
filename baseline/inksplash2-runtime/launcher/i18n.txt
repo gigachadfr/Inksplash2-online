@@ -362,6 +362,7 @@ nav2.album | Album | Album | Album | Album | Álbum | Album | Альбом | ア
 srv.off | Serveur injoignable | Server unreachable | Server nicht erreichbar | Server irraggiungibile | Servidor inaccesible | Server onbereikbaar | Сервер недоступен | サーバーに接続できません
 srv.tip | État du serveur : clique pour les détails. | Server status: click for details. | Serverstatus: für Details klicken. | Stato del server: clicca per i dettagli. | Estado del servidor: haz clic para ver los detalles. | Serverstatus: klik voor details. | Состояние сервера: нажми, чтобы узнать больше. | サーバーの状態：クリックで詳細を表示します。
 job.paused | Compilation en pause | Build paused | Kompilierung pausiert | Compilazione in pausa | Compilación en pausa | Compileren gepauzeerd | Сборка приостановлена | ビルドを一時停止中
+job.paused_s | La compilation reprendra après | The build goes on afterwards | Die Kompilierung geht danach weiter | La compilazione riprenderà dopo | La compilación seguirá después | Het compileren gaat daarna verder | Сборка продолжится после | ビルドは終了後に再開
 job.paused_h | Elle reprendra après ta partie, là où elle s'est arrêtée. | It goes on after your game, from where it stopped. | Sie geht nach deinem Spiel dort weiter, wo sie aufgehört hat. | Riprenderà dopo la partita, da dove si è fermata. | Seguirá después de tu partida, donde se quedó. | Gaat na je spel verder waar het gestopt is. | Продолжится после игры с того же места. | ゲーム終了後、続きから再開します。
 job.login_h | Connecte-toi avec Discord dans ton navigateur. | Sign in with Discord in your browser. | Melde dich in deinem Browser mit Discord an. | Accedi con Discord nel browser. | Inicia sesión con Discord en tu navegador. | Meld je aan met Discord in je browser. | Войди через Discord в браузере. | ブラウザーで Discord にログインしてください。
 job.stopped | Arrêté. | Stopped. | Angehalten. | Interrotto. | Detenido. | Gestopt. | Остановлено. | 停止しました。
@@ -609,3 +610,5 @@ diag.help_h | Envoie le résumé de ta dernière partie, ou copie ces informatio
 diag.copy | Copier les informations | Copy the information | Angaben kopieren | Copia le informazioni | Copiar la información | Gegevens kopiëren | Скопировать данные | 情報をコピー
 s.enable | Activer | Turn on | Aktivieren | Attiva | Activar | Inschakelen | Включить | 有効にする
 s.rumble_power | Intensité | Strength | Stärke | Intensità | Intensidad | Sterkte | Сила | 強さ
+cloud.choose | Choisir | Choose | Auswählen | Scegli | Elegir | Kiezen | Выбрать | 選ぶ
+cloud.play_anyway | Jouer sur ce PC, choisir plus tard | Play on this PC, choose later | Auf diesem PC spielen, später wählen | Gioca su questo PC, scegli dopo | Jugar en este PC, elegir después | Op deze pc spelen, later kiezen | Играть на этом ПК, выбрать позже | このPCで遊んで後で選ぶ

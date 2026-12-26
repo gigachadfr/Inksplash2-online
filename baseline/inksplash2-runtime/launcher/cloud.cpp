@@ -258,8 +258,9 @@ string cloud_text() {
 }
 const J& cloud_versions() { return net::get("/api/app/save", 60).j["versions"]; }
 
+static std::atomic<bool> g_play_anyway{false};   // (the player wants to play first and choose later: with this PC's save)
 bool cloud_before_game() {
-    if (!C.on("cloud", true)) return true;
+    if (!C.on("cloud", true) || g_play_anyway.exchange(false)) return true;
     auto g = std::make_shared<Gate>();
     plat::on_main([g] {
         Run r;
@@ -386,12 +387,13 @@ void cloud_dialog() {   // two saves: which one?
         }
         ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(10)));
         label_dim(T("cloud.two_safe"), T_TINY);
-        bool later = btn(T("cloud.later"), nullptr, B_GHOST) || ImGui::IsKeyPressed(ImGuiKey_Escape);
-        if (pick || later) {
+        bool later = btn(T(g_ask.play ? "cloud.play_anyway" : "cloud.later"), nullptr, B_GHOST), leave = ImGui::IsKeyPressed(ImGuiKey_Escape);
+        if (pick || later || leave) {
             Choice q = g_ask;
             g_ask.open = false;
             ImGui::CloseCurrentPopup();
             bool online = q.online;
+            if (later && q.play && !G.running && !G.starting) g_play_anyway = true, game_start(online);
             if (pick) {
                 Run r;
                 r.turn = ++g_turn;

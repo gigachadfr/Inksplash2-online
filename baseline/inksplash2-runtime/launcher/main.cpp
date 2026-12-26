@@ -366,6 +366,7 @@ int main(int argc, char** argv) {
     }
     C.save();
     if (launcher && next.empty()) next = launcher_relaunch_target();
+    rebuild_leave();
     if (g_job.running) job_cancel();
     if (launcher) launcher_end();
     backdrop_free();
