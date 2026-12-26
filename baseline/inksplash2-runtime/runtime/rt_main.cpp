@@ -927,6 +927,7 @@ int main(int argc, char** argv) {
     // the decompressed NSO images (tools/nso.py): argv[1], else $INKSPLASH_IMG, else <exe dir>/data/img
     std::string dir = argc > 1 ? argv[1] : getenv("INKSPLASH_IMG") && *getenv("INKSPLASH_IMG") ? getenv("INKSPLASH_IMG") : std::string(rt_posix_exe_dir()) + "/data/img";
 #endif
+    if (argc > 1 && !strcmp(argv[1], "--prepare-shaders")) { extern int prep_main(); return prep_main(); }
     if (g_imp_count > (u64)kMaxImports) die("too many imports %llu", g_imp_count);
     for (u32 i = 0; i < g_imp_count; i++) g_imp_index[g_imp_names[i]] = i;
 

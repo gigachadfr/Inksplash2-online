@@ -189,6 +189,17 @@ static void heap_scan_thread(int every) {
                size >> 20, used >> 20, zero >> 8, in64k >> 8, in2m >> 8, never >> 8, holes);
     }
 }
+// Where the heap below will most likely land on this PC, for the shader preparation (no game runs then): same addresses, same order.
+extern "C" u64 rt_heap_probe(void) {
+    const u64 size = 0xcb000000ull;   // (what Splatoon 2 asks for)
+    const char* e = getenv("INKSPLASH_HEAP_ADDR");
+    u64 want = e ? strtoull(e, nullptr, 0) : 0x1000000000ull;
+    for (u64 k = 0; want && k < 12; k++) {
+        void* p = VirtualAlloc((void*)(want + k * 0x800000000ull), size, MEM_RESERVE, PAGE_READWRITE);
+        if (p) { VirtualFree(p, 0, MEM_RELEASE); return (u64)p; }
+    }
+    return want ? want : 0x1000000000ull;
+}
 HLE_AS(os_SetMemoryHeapSize, "_ZN2nn2os17SetMemoryHeapSizeEm") {
     std::lock_guard<std::mutex> l(g_heap_mtx);
     u64 size = c->x[0];

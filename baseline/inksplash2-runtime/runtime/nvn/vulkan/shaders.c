@@ -1,5 +1,6 @@
 // GLSL -> SPIR-V (shaderc), descriptor layouts from the SPIR-V itself, translated NVN programs, built-in shaders.
 #include <pthread.h>
+#include <stdatomic.h>
 #include <shaderc/shaderc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,8 @@ static uint32_t *cache_load(uint64_t h, size_t *nwords) {
 }
 
 static void cache_store(uint64_t h, const uint32_t *spv, size_t nwords) {
+    extern bool vk_preparing;
+    if (vk_preparing) return;   // (thousands of files for shaders that may never be drawn: remade in ~1 ms when needed)
     static int made;
     if (!made) { made = 1; mkdir("cache", 0755); mkdir("cache/spirv", 0755); }
     char path[64], tmp[80];
@@ -169,6 +172,7 @@ uint64_t vk_spirv_key(const char *src, int stage) { return src_hash(src, stage);
 uint32_t *vk_spirv_load(uint64_t key, size_t *nwords) { return add_float_preserve(cache_load(key, nwords), nwords); }
 
 // src's SPIR-V is in the disk cache (archive precompile: compile only what is missing)
+_Atomic int stat_spvgen, stat_glslang;   // (stages converted by spvgen / by glslang: exec.c sl_check)
 bool vk_spirv_cached(const char *src, int stage) {
     char path[64];
     struct stat sb;
@@ -210,6 +214,10 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
         static int nsg, nfb;
         const char *why = "";
         out = spvgen(src, strlen(src), stage == STAGE_FRAGMENT, nwords, &why);
+        atomic_fetch_add(out ? &stat_spvgen : &stat_glslang, 1);
+        static int whylog = -1;
+        if (whylog < 0) whylog = getenv("LARECOMP_SPVGEN_WHY") != NULL;
+        if (!out && whylog) printf("[why] %s %s\n", why, name);
         int k = out ? __atomic_add_fetch(&nsg, 1, __ATOMIC_RELAXED) : __atomic_add_fetch(&nfb, 1, __ATOMIC_RELAXED);
         if (!out && k <= 5) LOG("[shader] spvgen fallback to glslang (%s): %s\n", why, name);
         if ((k & (k - 1)) == 0 && k >= 1024) LOG("[shader] spvgen %d modules, %d glslang fallbacks\n", nsg, nfb);

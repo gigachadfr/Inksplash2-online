@@ -23,6 +23,7 @@
 #endif
 
 #include "../shim/las.h"  // TotK: was ../../kernel.h
+#include "prep.h"
 #include "shaders.h"
 #include "vk.h"
 #include "../shim/las.h"  // TotK: was ../renderer.h
@@ -2566,7 +2567,8 @@ typedef struct {
     VkPipeline lib_pre, lib_frag;   // GPL: pre-rasterization (VS, fill, no depth clamp) / fragment shader (1 sample) libraries
     _Atomic int lib_state;          // 0 none, 2 ready, 3 failed (g_vk.gpl)
     bool modules_dropped;           // vs / fs destroyed after the libraries: reload from the SPIR-V cache by spv_key
-    uint64_t spv_key[2];
+    uint64_t spv_key[2];            // (set with the modules when prepared shaders are in use, else when the modules are dropped)
+    bool translate_only;            // preparation: stop after the translation (sl_job decides what is left to build)
 } Prog;
 
 // Uniform buffers are bound as UNIFORM_BUFFER_DYNAMIC (the span's offset is given at vkCmdBindDescriptorSets): a stage's
@@ -2657,17 +2659,56 @@ static __thread uint64_t pa_tm[8];
 static _Atomic uint64_t pa_tm_sum[8], pa_tm_n;
 _Atomic int stat_gpl_links;
 _Atomic uint64_t stat_gpl_link_ns;
-static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelineLibraryFlagsEXT what) {
+// ---- prepared shaders (prep.h): the names of a program's entries. Stage 0 / 1: that stage's library. A library also depends on its
+// set's descriptor types (make_dynamic_ubos counts over both stages), so they are part of the name.
+static uint64_t hash_words(uint64_t h, const void *p, size_t n);
+static uint64_t prep_binds_hash(const Prog *p, int set) {   // set -1: both
+    uint64_t h = 0x3c6ef372fe94f82bull;
+    for (int i = 0; i < p->nbinds; i++) {
+        if (set >= 0 && p->binds[i].set != (uint32_t)set) continue;
+        uint32_t b[4] = {p->binds[i].set, p->binds[i].binding, (uint32_t)p->binds[i].type, 0};
+        h = hash_words(h, b, sizeof b);
+    }
+    return h;
+}
+static uint64_t prep_lib_key(const Prog *p, int s) {
+    if (!vk_prep_on() || !p->spv_key[s]) return 0;
+    uint64_t v[2] = {p->spv_key[s], prep_binds_hash(p, s)};
+    return hash_words(0xa54ff53a5f1d36f1ull + (uint64_t)s, v, sizeof v) | 1;
+}
+static uint64_t prep_mark_key(uint64_t spv_key) { return hash_words(0x9b05688c2b3e6c1full, &spv_key, 8) | 1; }   // "this stage is prepared"
+static bool prep_stage_ready(uint64_t spv_key) { return vk_prep_has(prep_mark_key(spv_key)); }
+static _Atomic int stat_prep_hit, stat_prep_miss;   // entries the driver took / compiled again all the same
+static _Atomic uint64_t stat_prep_ns;
+// What a pipeline is created with: its prepared entry (or, in the preparation, an empty cache to fill), else the common cache.
+static VkPipelineCache prep_begin(uint64_t key) { return key ? vk_prep_cache(key) : VK_NULL_HANDLE; }
+static void prep_end(uint64_t key, VkPipelineCache c, bool ok, const VkPipelineCreationFeedback *fb, uint64_t t0) {
+    if (!c) return;
+    if (vk_prep_writing()) {
+        if (ok) vk_prep_store(key, c);
+    } else if (ok) {
+        bool hit = !(fb->flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) ||
+                   (fb->flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+        atomic_fetch_add(hit ? &stat_prep_hit : &stat_prep_miss, 1);
+        atomic_fetch_add(&stat_prep_ns, SDL_GetTicksNS() - t0);
+        if (!hit) vkMergePipelineCaches(g_vk.dev, g_vk.pcache, 1, &c);   // (compiled just now: into the session's cache)
+    }
+    vkDestroyPipelineCache(g_vk.dev, c, NULL);
+}
+static VkPipeline gpl_create(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelineLibraryFlagsEXT what, uint64_t key) {
     VkGraphicsPipelineLibraryCreateInfoEXT li = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
                                                  .pNext = pi->pNext, .flags = what};
     pi->pNext = &li;
     VkPipelineCreationFeedback fb = {0};   // (warm-up stage timers: was it a pipeline-cache hit?)
     VkPipelineCreationFeedbackCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
                                                 .pNext = pi->pNext, .pPipelineCreationFeedback = &fb};
-    if (pa_tm_on) pi->pNext = &fci;
+    VkPipelineCache own = prep_begin(key);
+    if (pa_tm_on || own) pi->pNext = &fci;
     pi->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    VkResult r = timed_gp(CK_LIB, g_vk.dev, g_vk.pcache, 1, pi, NULL, &p);
+    uint64_t t0 = SDL_GetTicksNS();
+    VkResult r = timed_gp(CK_LIB, g_vk.dev, own ? own : g_vk.pcache, 1, pi, NULL, &p);
+    prep_end(key, own, r == VK_SUCCESS, &fb, t0);
     vk_note_compile_progress();
     if (pa_tm_on && r == VK_SUCCESS) {
         pa_tm[7]++;
@@ -2700,14 +2741,23 @@ static void gpl_program_libs(Prog *p) {
     VkGraphicsPipelineCreateInfo a = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1, .pStages = &vs,
                                       .pViewportState = &vp, .pRasterizationState = &rs, .pDynamicState = &dyp,
                                       .layout = p->lib_layout[0] ? p->lib_layout[0] : p->layout};
-    p->lib_pre = gpl_create(&a, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT);
+    uint64_t kp = prep_lib_key(p, 0), kf = prep_lib_key(p, 1);
+    bool mp = true, mf = true;   // (the preparation builds each library once: many programs share a vertex shader)
+    if (vk_prep_writing()) { mp = vk_prep_claim(kp); mf = vk_prep_claim(kf); }
+    if (mp) p->lib_pre = gpl_create(&a, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT, kp);
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
     VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     VkGraphicsPipelineCreateInfo b = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 1, .pStages = &fs,
                                       .pMultisampleState = &ms, .pDepthStencilState = &ds, .pDynamicState = &dy,
                                       .layout = p->lib_layout[1] ? p->lib_layout[1] : p->layout};
-    p->lib_frag = p->lib_pre ? gpl_create(&b, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) : VK_NULL_HANDLE;
+    if (mf && (p->lib_pre || !mp)) p->lib_frag = gpl_create(&b, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, kf);
+    if (vk_prep_writing()) {
+        if (mp) vk_prep_release(kp);
+        if (mf) vk_prep_release(kf);
+        atomic_store(&p->lib_state, vk_prep_wait(kp) && vk_prep_wait(kf) ? 2 : 3);
+        return;
+    }
     atomic_store(&p->lib_state, p->lib_pre && p->lib_frag ? 2 : 3);
 }
 
@@ -2793,6 +2843,7 @@ static void compile_program(void *arg) {
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, nf_, &nf) : NULL;
     if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); return; }
     uint64_t t1 = SDL_GetTicksNS();
+    if (vk_prep_on()) { p->spv_key[0] = vk_spirv_key(p->vi->msl, STAGE_VERTEX); p->spv_key[1] = vk_spirv_key(p->fi->msl, STAGE_FRAGMENT); }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     p->vs = vk_module(sv, nv);
@@ -2849,7 +2900,7 @@ static void prog_sync_note(const Prog *p, uint64_t t0, bool built) {
     static int n;
     if (n++ < 300)
         LOG("[newprog] vs %llx fs %llx: %s in %.1f ms\n", (unsigned long long)p->code[0], (unsigned long long)p->code[1],
-            built ? "built on the drawing thread (SPIR-V cached)" : "translated; SPIR-V not cached -> workers", dt / 1e6);
+            built ? "built on the drawing thread (SPIR-V cached or prepared)" : "translated; not cached -> workers", dt / 1e6);
 }
 // TotK's upscale pass (fs 32845c90c668fdbb, FSR 1 EASU 1600x900 -> 1920x1080) replaced when the scene or the canvas is
 // scaled: one resample from the scene's real pixels to the canvas's (INKSPLASH_RES_SCALE 2 + INKSPLASH_OUT_SCALE at 1440p = 3200x1800
@@ -3000,8 +3051,10 @@ static void translate_program(void *arg) {
         save_glsl(p->vi->msl, p->code[0], "vs");
         save_glsl(p->fi->msl, p->code[1], "fs");
     }
+    if (p->translate_only) return;
     if (p->inline_compile) compile_program(p);
-    else if (p->sync_try && vk_spirv_cached(p->vi->msl, STAGE_VERTEX) && vk_spirv_cached(p->fi->msl, STAGE_FRAGMENT)) {
+    else if (p->sync_try && ((vk_spirv_cached(p->vi->msl, STAGE_VERTEX) && vk_spirv_cached(p->fi->msl, STAGE_FRAGMENT)) ||
+                             (vk_prep_on() && prep_stage_ready(vk_spirv_key(p->vi->msl, STAGE_VERTEX)) && prep_stage_ready(vk_spirv_key(p->fi->msl, STAGE_FRAGMENT))))) {
         compile_program(p);   // (SPIR-V + driver cache hits after the archive warm-up: no skipped draw, no held frame)
         prog_sync_note(p, t0, true);
     } else {
@@ -3400,7 +3453,7 @@ static VkPipeline gpl_make_vi(const PipeKey *k) {
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = NDYN, .pDynamicStates = DYN};
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &vi,
                                        .pInputAssemblyState = &ia, .pDynamicState = &dy};
-    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT);
+    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, 0);
 }
 static VkPipeline gpl_make_fo(const PipeKey *k) {
     VkPipelineColorBlendAttachmentState cba[8] = {0};
@@ -3427,7 +3480,7 @@ static VkPipeline gpl_make_fo(const PipeKey *k) {
                                         .stencilAttachmentFormat = k->stencil};
     VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .pColorBlendState = &cb,
                                        .pMultisampleState = &ms, .pDynamicState = &dy};
-    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT);
+    return gpl_create(&pi, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT, 0);
 }
 static bool gpl_link(Pipe *pp) {
     const PipeKey *k = &pp->k;
@@ -3471,6 +3524,15 @@ static bool gpl_link(Pipe *pp) {
     return true;
 }
 
+// a pipeline built whole (line fill, multisampling, alpha to coverage; every one on a driver without pipeline libraries)
+static uint64_t prep_pipe_key(const PipeKey *k) {
+    const Prog *p = k->prog;
+    if (!vk_prep_on() || !p || !p->spv_key[0] || !p->spv_key[1]) return 0;
+    PipeKey c = *k;
+    c.prog = NULL;
+    uint64_t v[4] = {p->spv_key[0], p->spv_key[1], prep_binds_hash(p, -1), hash_words(0x510e527fade682d1ull, &c, sizeof c)};
+    return hash_words(0x1f83d9abfb41bd6bull, v, sizeof v) | 1;
+}
 static void build_pipeline_body(Pipe *pp) {
     PipeKey *k = &pp->k;
     if (gpl_linkable(k) && gpl_link(pp)) return;
@@ -3543,7 +3605,14 @@ static void build_pipeline_body(Pipe *pp) {
                                        .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
                                        .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = k->prog->layout};
-    VkResult r = timed_gp(CK_FULL, g_vk.dev, g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    uint64_t key = prep_pipe_key(k), t0 = SDL_GetTicksNS();
+    VkPipelineCache own = prep_begin(key);
+    VkPipelineCreationFeedback fb = {0};
+    VkPipelineCreationFeedbackCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = pi.pNext,
+                                                .pPipelineCreationFeedback = &fb};
+    if (own) pi.pNext = &fci;
+    VkResult r = timed_gp(CK_FULL, g_vk.dev, own ? own : g_vk.pcache, 1, &pi, NULL, &pp->pipe);
+    prep_end(key, own, r == VK_SUCCESS, &fb, t0);
     vk_note_compile_progress();
     for (int s = 0; s < 2; s++) if (tmp[s]) vkDestroyShaderModule(g_vk.dev, tmp[s], NULL);
     if (r != VK_SUCCESS) {
@@ -4033,6 +4102,18 @@ void vk_archive_warm_commit(uint32_t n) {
     pthread_mutex_unlock(&pa_wlock);
 }
 
+static void prog_free(Prog *p) {   // (a program no draw ever saw)
+    if (p->lib_pre) vkDestroyPipeline(g_vk.dev, p->lib_pre, NULL);
+    if (p->lib_frag) vkDestroyPipeline(g_vk.dev, p->lib_frag, NULL);
+    if (p->vs) vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
+    if (p->fs) vkDestroyShaderModule(g_vk.dev, p->fs, NULL);
+    if (p->layout) vkDestroyPipelineLayout(g_vk.dev, p->layout, NULL);
+    for (int s = 0; s < 2; s++) if (p->lib_layout[s]) vkDestroyPipelineLayout(g_vk.dev, p->lib_layout[s], NULL);
+    for (int s = 0; s < 2; s++) if (p->set_layout[s]) vkDestroyDescriptorSetLayout(g_vk.dev, p->set_layout[s], NULL);
+    maxwell_free(p->vi);
+    maxwell_free(p->fi);
+    free(p);
+}
 static void pa_job(int i) {
     const uint8_t *r = pa_prog + (size_t)i * PA_PROG;
     uint32_t ix[2];
@@ -4080,16 +4161,7 @@ static void pa_job(int i) {
         atomic_fetch_add(atomic_load(&p->state) == 1 ? &pa_compiled : &pa_failed, 1);
         if (!pa_full && atomic_load(&p->state) == 1 && p->lib_pre && p->lib_frag) pa_warm_add(ck);
         if (!pa_full) {
-            if (p->lib_pre) vkDestroyPipeline(g_vk.dev, p->lib_pre, NULL);
-            if (p->lib_frag) vkDestroyPipeline(g_vk.dev, p->lib_frag, NULL);
-            if (p->vs) vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
-            if (p->fs) vkDestroyShaderModule(g_vk.dev, p->fs, NULL);
-            if (p->layout) vkDestroyPipelineLayout(g_vk.dev, p->layout, NULL);
-            for (int s = 0; s < 2; s++) if (p->lib_layout[s]) vkDestroyPipelineLayout(g_vk.dev, p->lib_layout[s], NULL);
-            for (int s = 0; s < 2; s++) if (p->set_layout[s]) vkDestroyDescriptorSetLayout(g_vk.dev, p->set_layout[s], NULL);
-            maxwell_free(p->vi);
-            maxwell_free(p->fi);
-            free(p);
+            prog_free(p);
         }
         return;
     }
@@ -4271,6 +4343,7 @@ static void *pc_worker(void *arg) {
 }
 
 static void pc_start_workers(void);
+static bool prep_open(bool write);
 static int pc_load_file(const char *path);
 // Loads cache/precompile.bin (first program request: the heap base the translator bakes in is known by then) and
 // starts the workers. A file written for another heap base / gdev window / record layout is set aside as .old.
@@ -4279,6 +4352,7 @@ static void pc_start(void) {
     if (started) return;
     started = true;
     pc_t0 = SDL_GetTicksNS();
+    prep_open(false);
     int own = pc_load_file("cache/precompile.bin");
     if (own < 0) LOG("[precompile] no cache/precompile.bin yet: recording this session\n");
     if (own == 0) {
@@ -6868,7 +6942,17 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = lit ? NULL : &spec},
                                       .layout = cp->p.layout};
-    VkResult r = timed_cp(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    uint64_t key = 0, t0 = SDL_GetTicksNS();
+    if (vk_prep_on()) {
+        uint64_t v[4] = {vk_spirv_key(cp->si->msl, STAGE_COMPUTE), prep_binds_hash(&cp->p, -1), (uint64_t)cp->local[0] << 32 | cp->local[1], (uint64_t)cp->local[2] << 1 | lit};
+        key = hash_words(0x5be0cd19137e2179ull, v, sizeof v) | 1;
+    }
+    VkPipelineCache own = prep_begin(key);
+    VkPipelineCreationFeedback fb = {0};
+    VkPipelineCreationFeedbackCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pPipelineCreationFeedback = &fb};
+    if (own) ci.pNext = &fci;
+    VkResult r = timed_cp(g_vk.dev, own ? own : g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    prep_end(key, own, r == VK_SUCCESS, &fb, t0);
     vk_note_compile_progress();
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&cp->p.state, r == VK_SUCCESS ? 1 : 2);
@@ -7011,10 +7095,13 @@ static CsProg *compute_program(NvnProgram *np) {
     // SPIR-V already in the disk cache: build it here (module + pipeline-cache hit, about a millisecond) instead of
     // skipping the dispatch, which holds the frame (the user's 10-15 PC session: 20 holds for a compute shader alone)
     // ("persistent" mode: compute builds block, a skipped dispatch is lost work: the BC encodes at the tutorial)
-    if (vk_spirv_cached(cp->si->msl, STAGE_COMPUTE) || shader_mode() == 2) build_compute(cp);
+    if (vk_spirv_cached(cp->si->msl, STAGE_COMPUTE) || shader_mode() == 2 ||
+        (vk_prep_on() && prep_stage_ready(vk_spirv_key(cp->si->msl, STAGE_COMPUTE)))) build_compute(cp);
     else run_job(build_compute, cp);
     return cp;
 }
+
+#include "prep_run.h"
 
 // The last dispatches' guest-side inputs, for the device-lost report (a GPU page fault inside a dispatch names no resource).
 typedef struct { uint64_t cs, op, seq, src[16], size[16]; uint32_t g[3], ntex; bool wr; } CsNote;
@@ -7607,6 +7694,7 @@ static void draw_(CmdRec *r, bool indexed) {
         pipe_tab[pslot].key = ph;
         pipe_tab[pslot].pipe = pp;
         if (fresh && gpl_linkable(&k)) { pp->claimed = 1; build_pipeline_body(pp); }   // fast link here: no skip
+        else if (fresh && vk_prep_on() && vk_prep_has(prep_pipe_key(&k))) { pp->claimed = 1; build_pipeline_body(pp); }   // (prepared: no skip either)
         else if (fresh) run_job(build_pipeline, pp);
         if (pr->ckey) pc_record_pipe(pr->ckey, &k);
     }

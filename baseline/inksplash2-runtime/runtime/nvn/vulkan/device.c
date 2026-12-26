@@ -31,6 +31,7 @@ static _Atomic uint64_t g_compile_progress_ns;
 // (builds on the background precompile threads don't count: they go on while a frame is stuck elsewhere; AMD tester
 // 2026-12-06, the render thread was stuck in the driver and the precompile kept the watchdog waiting for minutes)
 _Thread_local int vk_compile_bg;   // set by exec.c pc_worker
+bool vk_preparing;   // "--prepare-shaders" (prep_scan.cpp prep_main): no game in this process
 void vk_note_compile_progress(void) { if (!vk_compile_bg) atomic_store(&g_compile_progress_ns, SDL_GetTicksNS()); }
 volatile uint64_t g_rt_op_ns;
 static volatile int g_present_tid;
@@ -589,6 +590,11 @@ static void create_device(void) {
                                   .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = g_vk.qfam};
     VK_CHECK(vkCreateCommandPool(g_vk.dev, &pi, NULL, &g_vk.pool));
 
+    if (vk_preparing) {   // (the preparation keeps what it builds in a file of its own: prep.h)
+        VkPipelineCacheCreateInfo none = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        VK_CHECK(vkCreatePipelineCache(g_vk.dev, &none, NULL, &g_vk.pcache));
+        return;
+    }
     // pipeline cache: cache/vk_pipelines.bin (written by vk_pipeline_cache_save)
     size_t sz = 0;
     void *data = NULL;
@@ -692,6 +698,7 @@ static void pcache_release(void) {
 }
 
 void vk_pipeline_cache_save(void) {
+    if (vk_preparing) return;
     pthread_mutex_lock(&pcache_save_lock);
     size_t sz = 0;
     uint32_t warm_n = vk_archive_warm_snapshot();   // archive programs warmed so far: inside the data read below
