@@ -387,6 +387,10 @@ static void create_device(void) {
     // NVIDIA's compiler miscompiles some programs in one shader form: those take the other (translate.c nv_pcloop)
     extern bool maxwell_nvidia;
     maxwell_nvidia = drv.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    extern int maxwell_plain;   // (translate.c nest_plan: nested ifs and loops, no pc loop; NVIDIA's players keep theirs: same speed, compiled caches)
+    { const char *e = getenv("LARECOMP_SHADER_PLAIN"); maxwell_plain = e ? atoi(e) : maxwell_nvidia ? 0 : 2; }
+    LOG("[vk] game shaders: %s (LARECOMP_SHADER_PLAIN=%d)\n",
+        maxwell_plain == 2 ? "written as nested ifs and loops" : maxwell_plain ? "blocks with flags, loops as loops" : "loops in the pc form", maxwell_plain);
     LOG("[vk] driver %s %s%s\n", drv.driverName, drv.driverInfo, maxwell_nvidia ? " (NVIDIA shader-form list on)" : "");
     g_vk.gpl = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                gplp.graphicsPipelineLibraryFastLinking && !getenv("LARECOMP_NO_GPL");
@@ -1429,14 +1433,17 @@ void backend_present(NvnTexture *t) {
         if (g_gpuprof_frame) { g_gpuprof_frame = false; vk_gpuprof_report(); }
         extern volatile int g_gpuprof_request;   // (exec.c vk_prof_frame: LARECOMP_GPUPROF_SLOW)
         if (g_gpuprof_request) {
+            bool pic = g_gpuprof_request == 1;   // (2: exec.c gp_auto_check, the log only)
             g_gpuprof_request = 0;
             g_gpuprof_frame = true;
+            if (pic) {
             vk_mem_report();
             mkdir("build", 0755);
             mkdir("build/frames", 0755);
             char path[256];
             snprintf(path, sizeof path, "build/frames/slow_%05llu.png", (unsigned long long)total_frames);
             if (b) renderer_save_texture_tex(b, path);
+            }
         }
         const char *e = getenv("LARECOMP_GPUPROF_AT");
         for (const char *p = e; p && *p;) {

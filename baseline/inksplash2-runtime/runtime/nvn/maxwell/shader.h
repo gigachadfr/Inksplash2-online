@@ -86,6 +86,10 @@ extern MAXWELL_TLS uint64_t maxwell_gmem_base, maxwell_gmem_size;
 extern MAXWELL_TLS const uint8_t *maxwell_const_data;  // (BRX jump tables: the program's c1 while it translates; NULL = unknown)
 extern MAXWELL_TLS size_t maxwell_const_size;
 extern const char maxwell_build_stamp[];  // compile date + time of translate.c
+// GLSL the way AMD's and Intel's compilers cope with (translate.c flat_plan, LDL / STL): loops as loops instead of the pc loop, local
+// memory as variables instead of an array. Set once, before the first translation (exec.c); off = the GLSL as it always was, so
+// NVIDIA's players keep their shader caches.
+extern int maxwell_plain;
 extern bool maxwell_nvidia;  // NVIDIA's proprietary driver (device.c): per-program form choices (translate.c nv_pcloop)
 // Device window (Vulkan, 0 = off): addresses [gmem_base + gmem_size, + maxwell_gdev_size) index the buffer at
 // GDEV_BUFFER_INDEX, VRAM copies of the storage buffers shaders write (exec.c gdev_*; run95: RED atomics into the

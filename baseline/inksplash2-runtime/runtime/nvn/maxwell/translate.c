@@ -23,6 +23,7 @@
 #include "shader.h"
 
 MAXWELL_TLS uint64_t maxwell_gmem_base, maxwell_gmem_size, maxwell_gdev_size;
+int maxwell_plain;
 // The program's compiler constants (c1) while translating it, when the caller has them (exec.c translate_program: the live
 // program; the archive precompile has only the code): BRX jump tables are read from them (brx_targets). NULL: every
 // instruction may be a BRX target.
@@ -56,6 +57,8 @@ typedef struct {
     char *buf;
     size_t len, cap;
 } Str;
+
+typedef struct { uint32_t head, last; } FlatLoop;   // (flat_plan) slots: the first of the loop's first block, the last of its last block
 
 static void sp(Str *s, const char *fmt, ...) {
     va_list ap, ap2;
@@ -112,6 +115,10 @@ typedef struct {
     uint32_t cur_pc;
     bool flat;            // forward-only branches: blocks in address order as flag-guarded ifs, no pc loop (flat_plan)
     uint32_t *flat_sync;  // flat: the static target (pc) of the SYNC in each slot (0: unreachable)
+    FlatLoop *flat_loop;  // flat: the loops (backward branches), outer ones first
+    int flat_nloop;
+    bool lmem_vars;       // (maxwell_plain) every LDL / STL has a constant address: a variable per word, no array
+    uint8_t lmem_used[LMEM_WORDS];
     uint32_t dag_guard;   // pc loop without backward branches: its iteration cap (2 x labels + 16); 0 = guard_limit()
     uint32_t dag_why;     // (no DAG guard) the pc of the first backward branch / loop / call op + 1 (GLSL comment)
 } Ctx;
@@ -1210,7 +1217,11 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0xe240000000000000ull, 0xfff0000000000020ull)) {  // BRA
         uint32_t target = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
         c->uses_branches = true;
-        if (c->flat) sp(&c->body, "    tk_ = true; f_%u = true;\n", target);
+        if (c->flat) {
+            sp(&c->body, "    tk_ = true; f_%u = true;", target);
+            for (int k = 0; target <= pc && k < c->flat_nloop; k++) if (c->flat_loop[k].head == target / 8) sp(&c->body, " la%d_ = true;", k);
+            sp(&c->body, "\n");
+        }
         else sp(&c->body, "    pc = %uu; continue;\n", target);
     } else if (OPM(0xe290000000000000ull, 0xfff0000000000020ull)) {  // SSY
         c->uses_branches = true;
@@ -1935,6 +1946,23 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         if (a == RZ) sprintf(addr, "%du", off);
         else sprintf(addr, "(%s + %du)", R(a), (uint32_t)off);
         int nw = size == 5 ? 2 : size >= 6 ? 4 : 1;
+        if (c->lmem_vars) {
+            uint32_t wd = ((uint32_t)off >> 2) & (LMEM_WORDS - 1), sh = ((uint32_t)off & 3) * 8, m = size < 2 ? 0xFFu : 0xFFFFu;
+            static const char *const ext[] = {"(lm%u >> %uu) & 0xFFu", "uint(int(char((lm%u >> %uu) & 0xFFu)))", "(lm%u >> %uu) & 0xFFFFu",
+                                              "uint(int(short((lm%u >> %uu) & 0xFFFFu)))"};
+            for (int k = 0; k < nw; k++) {
+                uint32_t x = (wd + (uint32_t)k) & (LMEM_WORDS - 1);
+                c->lmem_used[x] = 1;
+                if (store && size < 4) sp(&c->body, "    lm%u = (lm%u & ~(0x%xu << %uu)) | ((%s & 0x%xu) << %uu);\n", x, x, m, sh, R(d), m, sh);
+                else if (store) sp(&c->body, "    lm%u = %s;\n", x, R(d == RZ ? RZ : d + k));
+                else if (d != RZ && d + k < RZ) {
+                    c->reg_used[d + k] = 1;
+                    if (size < 4) { sprintf(t, ext[size], x, sh); sp(&c->body, "    r%d = %s;\n", d, t); }
+                    else sp(&c->body, "    r%d = lm%u;\n", d + k, x);
+                }
+            }
+            goto lmem_done;
+        }
         sp(&c->body, "    { uint la = %s;\n", addr);
         if (!store) {
             if (size < 4) {
@@ -1956,6 +1984,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             }
         }
         sp(&c->body, "    }\n");
+    lmem_done:;
     } else if (OPM(0xef10000000000000ull, 0xfff8000000000000ull)) {  // SHFL
         int mode = (int)bits(w, 30, 2);
         char bb[32];
@@ -2595,7 +2624,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         if (c->pred_used[i]) sp(&s, "  bool p%d = false;\n", i);
     sp(&s, "  precise float pf_;\n");   // (set_reg_precise)
     if (c->uses_cc) sp(&s, "  uint cc = 0u; bool ccz = false, ccs = false;\n");
-    if (c->uses_local) sp(&s, "  uint lmem[%d]; for (int li_ = 0; li_ < %d; li_++) lmem[li_] = 0u;\n", LMEM_WORDS, LMEM_WORDS);
+    for (int i = 0; i < LMEM_WORDS; i++) if (c->lmem_used[i]) sp(&s, "  uint lm%d = 0u;\n", i);
+    if (c->uses_local && !c->lmem_vars) sp(&s, "  uint lmem[%d]; for (int li_ = 0; li_ < %d; li_++) lmem[li_] = 0u;\n", LMEM_WORDS, LMEM_WORDS);
     if (dbg) sp(&s, maxwell_dbg_pc == 0xffffffffu ? "  float dbgv = 1.0f;\n" : "  float dbgv = -1.0f;\n");
     if (any_branch) {
         sp(&s, "  uint pc = 8u; uint ssy[16]; uint ssy_n = 0u; uint pbk[16]; uint pbk_n = 0u; uint pcnt[16]; uint pcnt_n = 0u;\n");
@@ -2727,6 +2757,17 @@ static bool brx_targets(const uint64_t *code, size_t i, size_t end, uint8_t *mar
 // the same, without the loop, subgroupMin or the switch. Each SYNC's target comes from the SSY stack simulated along the
 // edges; a join reached with two different stacks, a SYNC on an empty stack or any other flow op -> false (pc loop).
 // bstart[i] = 1 marks block starts. LARECOMP_NO_FLAT=1: off.
+// Loops (maxwell_plain, 2026-12-26): a backward BRA to H makes the blocks from H to its own a loop, "for (...) { bool la =
+// false; <the blocks> if (!la) break; }": it sets H's flag and la, so the lane goes round again, and a lane that left the loop has
+// no flag set in it (blocks clear theirs when they run). Loops that overlap without one holding the other are made to nest.
+// maxwell_plain 1 stops there; 2 (every driver but NVIDIA's) then writes the plan as nested ifs (nest_plan).
+// Why: 74 % of Splatoon 2's fragment shaders (4508 of 6067) have one small loop, which put all of their instructions in the pc
+// loop: one turn, one subgroupMin and one switch per block, and the SSY / PBK / PCNT / LDL arrays in memory. Compiled without a
+// card, 152 of them for an RX 6800 by RADV (pc loop / flags / nested, medians): 128 / 96 / 72 registers per pixel, 54 / 0 / 0
+// shaders with scratch memory, 5126 / 2584 / 2968 instructions, estimated cost 2921 / 5900 / 2374; 22 of them for an RX 7900 GRE by
+// AMD's LLPC: 156 / 66 / 62 registers on average (256 is all there is), scratch memory in 8 / 0 / 0. An RX 6800 on Windows took
+// 150-285 ms of GPU time per frame in the tutorial with the pc loop; that this was the reason is not proven, there is no AMD card here.
+// Checked: every recorded shader gives the same instructions in the same order in both forms, for the same branch results.
 // NVIDIA (2026-10-19, driver 617.14, RTX 5070; CURRENT.md): its compiler turns some programs into a jump to an invalid
 // address (GPU hang, device fault "ip invalid") in one form and not the other, chaotically (one statement more or less
 // flips it): the flat form of d4201cbc's VS faults on every draw and its pc-loop form draws (run477/478); with the flat
@@ -2746,8 +2787,10 @@ static bool nv_pcloop(const uint8_t *blob, size_t max_size, int stage) {
 static MAXWELL_TLS const char *maxwell_flat_why;
 static MAXWELL_TLS uint32_t maxwell_flat_why_pc;
 #define FLAT_NO(WHY, PC) do { if (ok) { maxwell_flat_why = (WHY); maxwell_flat_why_pc = (uint32_t)(PC); } ok = false; } while (0)
-static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, uint8_t *bstart, uint32_t *sync_t) {
+enum { FLAT_LOOPS = 32 };
+static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, uint8_t *bstart, uint32_t *sync_t, FlatLoop *lp, int *nlp) {
     enum { MAXD = 8 };
+    *nlp = 0;
     maxwell_flat_why = NULL;
     typedef struct { int8_t n; uint32_t t[MAXD]; } Stk;   // n < 0: no edge into this block yet
     Stk *in = malloc(sizeof(Stk) * (end + 1));
@@ -2765,7 +2808,14 @@ static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, ui
         if (label[i]) bstart[i] = 1;
         if (is_bra) {
             int64_t t = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
-            if (t <= pc || (size_t)(t / 8) >= end) FLAT_NO(t <= pc ? "backward BRA" : "BRA out of range", pc);   // (backward: a loop)
+            if (t < 8 || (size_t)(t / 8) >= end) FLAT_NO("BRA out of range", pc);
+            else if (t <= pc && (!maxwell_plain || t == pc)) FLAT_NO("backward BRA", pc);
+            else if (t <= pc) {   // a loop: [target, here]
+                int k = 0;
+                while (k < *nlp && lp[k].head != t / 8) k++;
+                if (k == FLAT_LOOPS) FLAT_NO("too many loops", pc);
+                else { if (k == *nlp) (*nlp)++; lp[k] = (FlatLoop){(uint32_t)(t / 8), (uint32_t)i}; }   // (i only grows)
+            }
         } else if (is_ssy) {
             int64_t t = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
             if (t <= pc || (size_t)(t / 8) >= end) FLAT_NO("backward SSY", pc);
@@ -2782,11 +2832,20 @@ static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, ui
         }
     }
     bstart[1] = 1;
-    // SSY stack along the edges, blocks in address order (every edge goes forward)
+    for (bool again = true; again;) {   // loops that cross: the first one goes to the end of the second
+        again = false;
+        for (int a = 0; a < *nlp; a++)
+            for (int b = 0; b < *nlp; b++)
+                if (lp[a].head < lp[b].head && lp[b].head <= lp[a].last && lp[a].last < lp[b].last) { lp[a].last = lp[b].last; again = true; }
+    }
+    for (int a = 1; a < *nlp; a++)   // by first block (each has its own): a loop comes after the ones it is in
+        for (int b = a; b > 0 && lp[b].head < lp[b - 1].head; b--) { FlatLoop x = lp[b]; lp[b] = lp[b - 1]; lp[b - 1] = x; }
+    // SSY stack along the edges, blocks in address order (every edge goes forward, or back to a block already seen)
     Stk cur = {0};
     bool live = false;
     #define FLAT_EDGE(T, ST) do { size_t ti_ = (T) / 8; if (ti_ >= end) { ok = false; break; } \
-        if (in[ti_].n < 0) in[ti_] = (ST); \
+        if (in[ti_].n < 0 && ti_ < i) FLAT_NO("loop entered from its end", ti_ * 8); \
+        else if (in[ti_].n < 0) in[ti_] = (ST); \
         else if (in[ti_].n != (ST).n || memcmp(in[ti_].t, (ST).t, sizeof(uint32_t) * (size_t)(ST).n)) FLAT_NO("join with two SSY stacks", ti_ * 8); } while (0)
     in[1].n = 0;
     for (size_t i = 1; i < end && ok; i++) {
@@ -2825,6 +2884,153 @@ static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, ui
     free(in);
     if (!ok && !maxwell_flat_why) maxwell_flat_why = "?";
     return ok;
+}
+
+// Nested form (maxwell_plain 2): the same plan written as "if (p) { ... } else { ... }" inside each other and "for" with break /
+// continue, no flag per block. An if ends where its two sides meet again (its immediate post-dominator); in a loop everything that
+// leaves the iteration (continue, break) counts as its end. A block two sides share without being that meeting point would have to be
+// written twice: then nest_plan says no and the flags stay (none of Splatoon 2's fragment shaders).
+enum { NEST_END = -1 };   // (stop / ipd) the end of the loop's iteration; the end of the program is block nb
+typedef struct { int head, last, nexit, exit[2], ipd; } NestLoop;   // blocks
+typedef struct { int nb; uint32_t *slot; int *to, *next, *ipd, *loop; uint8_t *seen; NestLoop lp[FLAT_LOOPS]; int nlp; bool ok; const uint64_t *code; uint8_t *bstart; bool annotate; } Nest;
+static bool flow_end(uint64_t w) {   // BRA, SYNC, EXIT that can execute
+    return ((w & 0xfff0000000000020ull) == 0xe240000000000000ull || (w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w >> 52) == 0xe30) &&
+           bits(w, 16, 4) != (PT | 8);
+}
+static int nest_ip(const Nest *x, int b) { return x->loop[b] >= 0 && x->lp[x->loop[b]].head == b ? x->lp[x->loop[b]].ipd : x->ipd[b]; }
+static int nest_meet(const Nest *x, int a, int b) {
+    while (a != b) {
+        if (a == NEST_END || b == NEST_END) return NEST_END;
+        if (a < b) a = nest_ip(x, a); else b = nest_ip(x, b);
+    }
+    return a;
+}
+// block t as an edge inside loop k (-1: none) sees it
+static int nest_in(const Nest *x, int t, int k) { return k < 0 ? t : t > x->lp[k].head && t <= x->lp[k].last ? t : NEST_END; }
+static void nest_free(Nest *x) { free(x->slot); free(x->to); free(x->next); free(x->ipd); free(x->loop); free(x->seen); }
+static void nest_seq(Ctx *c, Nest *x, int b, int stop, int k, bool dry);
+static bool nest_plan(Ctx *c, Nest *x, const uint64_t *code, size_t end, uint8_t *bstart, bool annotate) {
+    memset(x, 0, sizeof *x);
+    x->code = code; x->bstart = bstart; x->annotate = annotate; x->ok = true;
+    for (size_t i = 1; i < end; i++) if (bstart[i] && i % 4) x->nb++;
+    size_t n = (size_t)x->nb + 1;
+    int *of = malloc(sizeof(int) * (end + 4));   // slot -> block
+    x->slot = calloc(n, sizeof *x->slot); x->to = calloc(n, sizeof(int)); x->next = calloc(n, sizeof(int)); x->ipd = calloc(n, sizeof(int));
+    x->loop = calloc(n, sizeof(int)); x->seen = calloc(n, 1);
+    if (!of || !x->slot || !x->to || !x->next || !x->ipd || !x->loop || !x->seen) { free(of); return false; }
+    int b = -1;
+    for (size_t i = 0; i < end + 4; i++) { if (i < end && i % 4 && bstart[i]) x->slot[++b] = (uint32_t)i; of[i] = b; }
+    x->slot[x->nb] = (uint32_t)end;
+    x->nlp = c->flat_nloop;
+    for (int k = 0; k < x->nlp; k++) x->lp[k] = (NestLoop){.head = of[c->flat_loop[k].head], .last = of[c->flat_loop[k].last]};
+    for (b = 0; b <= x->nb; b++) {   // edges; the innermost loop of each block (loops are sorted, outer ones first)
+        x->loop[b] = -1;
+        for (int k = 0; k < x->nlp && b < x->nb; k++) if (b >= x->lp[k].head && b <= x->lp[k].last) x->loop[b] = k;
+        x->to[b] = -1; x->next[b] = b + 1;
+        if (b == x->nb) break;
+        size_t l = x->slot[b + 1] - 1;
+        while (l % 4 == 0) l--;
+        uint64_t w = code[l];
+        if (!flow_end(w)) continue;
+        if ((w >> 52) == 0xe30) x->to[b] = x->nb;
+        else if ((w >> 52) == 0xe24) x->to[b] = of[norm_target((int64_t)(l * 8) + 8 + sbits(w, 20, 24)) / 8];
+        else if (c->flat_sync[l]) x->to[b] = of[c->flat_sync[l] / 8];
+        else x->to[b] = x->nb;   // (unreachable block)
+        if (bits(w, 16, 4) == PT) x->next[b] = -1;
+    }
+    for (b = x->nb - 1; b >= 0 && x->ok; b--) {
+        int k = x->loop[b], e[2] = {x->to[b], x->next[b]}, m = -2;
+        for (int j = 0; j < 2; j++) {
+            if (e[j] < 0) continue;
+            for (int q = 0; q < x->nlp; q++) {   // out of loop q, or into it (only through its first block)
+                NestLoop *l = &x->lp[q];
+                bool from = b >= l->head && b <= l->last, in = e[j] >= l->head && e[j] <= l->last;
+                if (!from && in && e[j] != l->head) x->ok = false;
+                if (from && !in) {
+                    int y = 0;
+                    while (y < l->nexit && l->exit[y] != e[j]) y++;
+                    if (y == 2) x->ok = false;
+                    else if (y == l->nexit) l->exit[l->nexit++] = e[j];
+                }
+            }
+            int t = nest_in(x, e[j], k);
+            m = m == -2 ? t : nest_meet(x, m, t);
+        }
+        x->ipd[b] = m;
+        if (k >= 0 && x->lp[k].head == b) {   // the whole loop, seen from around it
+            NestLoop *l = &x->lp[k];
+            int o = -1;
+            for (int q = 0; q < k; q++) if (b >= x->lp[q].head && b <= x->lp[q].last) o = q;
+            if (!l->nexit || (o >= 0 && x->lp[o].head == b)) { x->ok = false; break; }
+            l->ipd = nest_in(x, l->exit[0], o);
+            if (l->nexit == 2) l->ipd = nest_meet(x, l->ipd, nest_in(x, l->exit[1], o));
+        }
+    }
+    free(of);
+    if (x->ok) nest_seq(c, x, 0, x->nb, -1, true);
+    return x->ok;
+}
+static void nest_block(Ctx *c, Nest *x, int b) {   // its instructions, without the branch at its end
+    for (size_t i = x->slot[b]; i < x->slot[b + 1]; i++) {
+        if (i % 4 == 0) continue;
+        if (x->annotate) sp(&c->body, "    // pc %x: %016llx\n", (unsigned)(i * 8), (unsigned long long)x->code[i]);
+        if (flow_end(x->code[i])) c->uses_branches |= (x->code[i] >> 52) != 0xe30;
+        else emit_insn(c, x->code[i], (uint32_t)(i * 8));
+        c->info->num_insts++;
+    }
+}
+// Blocks from b up to stop (not included), inside loop k.
+static void nest_seq(Ctx *c, Nest *x, int b, int stop, int k, bool dry) {
+    int stage = c->stage;   // (guard_limit)
+    for (bool first = true; b != stop && !c->fail && x->ok; first = false) {
+        if (k >= 0 && b == x->lp[k].head && !(first && stop == NEST_END && x->seen[b] != (dry ? 1 : 3))) { if (!dry) sp(&c->body, "    continue;\n"); return; }
+        if (k >= 0 && (b < x->lp[k].head || b > x->lp[k].last)) {
+            if (dry) return;
+            if (x->lp[k].nexit == 2) sp(&c->body, "    lx%d_ = %s;\n", k, b == x->lp[k].exit[1] ? "true" : "false");
+            sp(&c->body, "    break;\n");
+            return;
+        }
+        if (b >= x->nb || b < 0) { x->ok = false; return; }
+        int in = x->loop[b], e, m;
+        if (in >= 0 && in != k && x->lp[in].head == b) {   // a loop starts here
+            NestLoop *l = &x->lp[in];
+            if (!dry && l->nexit == 2) sp(&c->body, "    bool lx%d_ = false;\n", in);
+            if (!dry) sp(&c->body, "  for (uint lg%d_ = 0u; lg%d_ < %luu; lg%d_++) {\n", in, in, guard_limit(), in);
+            nest_seq(c, x, b, NEST_END, in, dry);
+            if (!dry) sp(&c->body, "  }\n");
+            if (l->nexit == 1) { b = l->exit[0]; continue; }
+            m = l->ipd;
+            if (!dry) sp(&c->body, "  if (lx%d_) {\n", in);
+            nest_seq(c, x, l->exit[1], m, k, dry);
+            if (!dry) sp(&c->body, "  } else {\n");
+            nest_seq(c, x, l->exit[0], m, k, dry);
+            if (!dry) sp(&c->body, "  }\n");
+            if (m == NEST_END) return;
+            b = m;
+            continue;
+        }
+        if (dry) { if (x->seen[b]) { x->ok = false; return; } x->seen[b] = 1; }
+        else { x->seen[b] = 3; nest_block(c, x, b); }
+        e = x->to[b];
+        if (e < 0) { b = x->next[b]; continue; }
+        if (x->next[b] < 0) { b = e; continue; }
+        if (e == x->next[b]) { b = e; continue; }
+        m = x->ipd[b];
+        size_t i = x->slot[b + 1] - 1;
+        while (i % 4 == 0) i--;
+        int pr = (int)bits(x->code[i], 16, 3);
+        bool prn = bits(x->code[i], 19, 1);
+        if (e == m) { if (!dry) sp(&c->body, "  if (%s) {\n", P(pr, !prn)); }
+        else {
+            if (!dry) sp(&c->body, "  if (%s) {\n", P(pr, prn));
+            nest_seq(c, x, e, m, k, dry);
+            if (!dry && x->next[b] != m) sp(&c->body, "  } else {\n");
+        }
+        if (x->next[b] != m) nest_seq(c, x, x->next[b], m, k, dry);
+        if (!dry) sp(&c->body, "  }\n");
+        if (m == NEST_END) return;
+        b = m;
+    }
 }
 
 ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
@@ -2953,24 +3159,46 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     static int no_flat = -1;
     if (no_flat < 0) no_flat = getenv("LARECOMP_NO_FLAT") != NULL;
     uint8_t *bstart = NULL;
+    Nest nest = {0};
+    bool nested = false;
     if (any_branch && c->glsl && !brx_any && !no_flat && !dbg && !c->trace && !nv_pcloop(blob, max_size, stage)) {
         bstart = calloc(end + 4, 1);
         c->flat_sync = calloc(end + 4, sizeof(uint32_t));
-        if (bstart && c->flat_sync && flat_plan((const uint64_t *)code, end, label, bstart, c->flat_sync)) {
+        c->flat_loop = calloc(FLAT_LOOPS, sizeof(FlatLoop));
+        if (bstart && c->flat_sync && c->flat_loop &&
+            flat_plan((const uint64_t *)code, end, label, bstart, c->flat_sync, c->flat_loop, &c->flat_nloop)) {
             c->flat = true;
             c->minpc = false;
             c->branchy = false;
-            for (size_t i = 2; i < end; i++)   // (the block flags, declared ahead of the first block)
-                if (bstart[i] && i % 4) sp(&c->body, "  bool f_%u = false;\n", (uint32_t)(i * 8));
+            nested = maxwell_plain == 2 && nest_plan(c, &nest, (const uint64_t *)code, end, bstart, annotate);
+            if (maxwell_plain == 2 && !nested) maxwell_flat_why = "nested: a block two sides share, or a loop with three exits";
+            for (size_t i = 1; i < end && !nested; i++)   // (the block flags, declared ahead of the first block)
+                if (bstart[i] && i % 4 && (i > 1 || (c->flat_nloop && c->flat_loop[0].head == 1)))
+                    sp(&c->body, "  bool f_%u = %s;\n", (uint32_t)(i * 8), i == 1 ? "true" : "false");
         }
     }
+    int in_loop = 0, loops[FLAT_LOOPS];   // (flat) the loops around the current block, by index, outer ones first
+    c->lmem_vars = maxwell_plain && c->glsl;
+    for (size_t i = 0; i < end && c->lmem_vars; i++) {
+        uint64_t w = i % 4 ? ((const uint64_t *)code)[i] : 0, op = w & 0xfff8000000000000ull;
+        if ((op == 0xef40000000000000ull || op == 0xef50000000000000ull) && bits(w, 8, 8) != RZ) c->lmem_vars = false;
+    }
     bool any_label = false;
-    for (size_t i = 0; i < end && !c->fail; i++) {
+    if (nested) nest_seq(c, &nest, 0, nest.nb, -1, false);
+    nest_free(&nest);
+    for (size_t i = 0; i < end && !c->fail && !nested; i++) {
         if (i % 4 == 0) continue;
         uint32_t pc = (uint32_t)(i * 8);
         if (c->flat && bstart[i]) {
             if (any_label) sp(&c->body, "    if (!tk_) f_%u = true;\n  }\n", pc);   // (falls through unless a branch was taken)
-            if (i == 1) sp(&c->body, "  { bool tk_ = false;\n");
+            for (; in_loop && c->flat_loop[loops[in_loop - 1]].last < i; in_loop--) sp(&c->body, "  if (!la%d_) break;\n  }\n", loops[in_loop - 1]);
+            for (int k = 0; k < c->flat_nloop; k++)
+                if (c->flat_loop[k].head == i) {
+                    sp(&c->body, "  for (uint lg%d_ = 0u; lg%d_ < %luu; lg%d_++) { bool la%d_ = false;\n", k, k, guard_limit(), k, k);
+                    loops[in_loop++] = k;
+                }
+            if (in_loop) sp(&c->body, "  if (f_%u) { f_%u = false; bool tk_ = false;\n", pc, pc);
+            else if (i == 1) sp(&c->body, "  { bool tk_ = false;\n");
             else sp(&c->body, "  if (f_%u) { bool tk_ = false;\n", pc);
             any_label = true;
         } else if (!c->flat && any_branch && label[i]) {
@@ -2988,11 +3216,14 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         info->num_insts++;
     }
-    if (c->flat && any_label) sp(&c->body, "  }\n");
+    if (c->flat && !nested && any_label) sp(&c->body, "  }\n");
+    while (in_loop) sp(&c->body, "  if (!la%d_) break;\n  }\n", loops[--in_loop]);
     free(label);
     free(bstart);
     free(c->flat_sync);
+    free(c->flat_loop);
     c->flat_sync = NULL;
+    c->flat_loop = NULL;
     if (c->fail) { free(c->body.buf); free(c); return info; }
     if (c->glsl) return glsl_finish(c, any_branch && !c->flat, dbg);
 

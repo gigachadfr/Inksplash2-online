@@ -581,9 +581,15 @@ static inline void hang_op(VkCommandBuffer cb, uint32_t kind, uint64_t a, uint64
     o->seq = submit_seq + 1, o->a = a, o->b = b, o->kind = kind, o->x = x, o->y = y, o->z = z;
     hang_n++;
     if (hang_cp && cb && !vkq_enabled()) hang_cp(cb, (void *)(uintptr_t)hang_n);   // (marker = ring position + 1)
-    if (hang_mk && cb) q_vkCmdMarkAMD(hang_mk, cb, hang_mk_buf, (uint32_t)hang_n);
-    static int mk_test = -1;   // LARECOMP_AMD_MARKER=2 (test): the markers every 2^14 operations
-    if (mk_test < 0) mk_test = getenv("LARECOMP_AMD_MARKER") && atoi(getenv("LARECOMP_AMD_MARKER")) == 2;
+    static int mk_test = -1, mk_draws;   // LARECOMP_AMD_MARKER=2 (test): the markers every 2^14 operations
+    if (mk_test < 0) {
+        const char *e = getenv("LARECOMP_AMD_MARKER");
+        mk_test = e && atoi(e) == 2;
+        mk_draws = e && atoi(e) > 0;
+    }
+    // (passes, dispatches and copies only: with every draw it was ~800 x 2 writes to host memory per frame in the tutorial, ~100 x 2
+    // now. LARECOMP_AMD_MARKER=1: the draws too, to name the one that faults)
+    if (hang_mk && cb && (kind != HOP_DRAW || mk_draws)) q_vkCmdMarkAMD(hang_mk, cb, hang_mk_buf, (uint32_t)hang_n);
     if (mk_test && !(hang_n & ((1u << 14) - 1))) hang_markers();
 }
 static void hang_op_log(const char *tag, uint64_t pos);
@@ -595,7 +601,9 @@ static void hang_markers(void) {   // (after a device loss) the operations the G
     // ring positions: marker v was written before operation v - 1; in flight = [bot - 1, top - 1]
     uint64_t hi = (uint64_t)(top - 1), lo = bot ? (uint64_t)(bot - 1) : (hi > 8 ? hi - 8 : 0);
     if (hi - lo > 12) lo = hi - 12;
-    for (uint64_t i = lo; i <= hi; i++) hang_op_log(i == hi ? "  in flight (newest started)" : "  in flight", i);
+    for (uint64_t i = lo; i <= hi; i++) hang_op_log(i == hi ? "  in flight (newest marked)" : "  in flight", i);
+    // the draws after it carry no marker (hang_op): any of them may have started, up to the next marked operation
+    for (uint64_t i = hi + 1, n = 0; i < hang_n && n < 40 && hang_ops[i & (HANG_OPS - 1)].kind == HOP_DRAW; i++, n++) hang_op_log("  after it, maybe started", i);
 }
 static void hang_op_log(const char *tag, uint64_t pos) {   // pos = ring position
     if (pos >= hang_n || hang_n - pos > HANG_OPS) { LOG("[hang] %s: #%llu (no longer in the ring)\n", tag, (unsigned long long)pos); return; }
@@ -700,20 +708,91 @@ static void gp_mark(VkCommandBuffer cb, const char *fmt, ...) {
 // LARECOMP_GPUPROF_DRAWS=1: the profiled frame also gets a timestamp before every draw, and the report adds the GPU time
 // per fragment shader hash (sum over the frame's draws, top 30). Timestamps between draws keep the GPU from overlapping
 // them, so the per-draw times are each draw's cost on its own (the frame total grows); rank by them, don't add them up.
+static _Atomic int g_jobs_pending;    // (shader jobs, below)
+static int gp_ab, gp_ab_form;         // (gp_ab_check) 1: whole frame, 2: draw by draw
+static bool gp_auto, gp_auto_draws;   // (gp_auto_check) this profile was not asked for: short form / with the draws timed
 static bool gp_per_draw(void) {
     static int on = -1;
     if (on < 0) on = getenv("LARECOMP_GPUPROF_DRAWS") && strcmp(getenv("LARECOMP_GPUPROF_DRAWS"), "0");
-    return on;
+    return on || (gp_auto && gp_auto_draws) || gp_ab == 2;
 }
+// LARECOMP_SHADER_AB=<form>,<form>...[@<frame>]: from that frame on, the fragment and vertex shaders alternate between these
+// forms (maxwell_plain) in the running game, and the log gives the GPU time of the same scene with each: "[ab] form 0: 21.3 ms",
+// then per shader (work of 2026-12-26: two separate sessions differed by 1.7x with nothing but noise between them).
+static bool gp_ab_on(void) { static int on = -1; if (on < 0) on = getenv("LARECOMP_SHADER_AB") != NULL; return on; }
+static void gp_ab_switch(int k);
+static void gp_ab_check(uint64_t frame) {
+    static int form[8], n, cur, step = -1;
+    static uint64_t at = 1200, quiet;
+    if (!gp_ab_on() || g_gpuprof_frame || g_gpuprof_request) return;
+    if (!n) {
+        const char *e = getenv("LARECOMP_SHADER_AB"), *a = strchr(e, '@');
+        if (a) at = strtoull(a + 1, NULL, 10);
+        while (n < 8 && *e >= '0' && *e <= '9') { form[n++] = atoi(e); e += strcspn(e, ",@"); if (*e == ',') e++; else break; }
+        if (!n) return;
+    }
+    if (frame < at) return;
+    if (atomic_load(&g_jobs_pending) > 0) { quiet = frame; return; }
+    if (step < 0) { maxwell_plain = form[cur]; gp_ab_switch(cur); step = 0; quiet = frame; gp_ab_form = form[cur]; return; }
+    if (frame - quiet < (step ? 5 : 90)) return;
+    quiet = frame;
+    if (step == 11) { gp_ab = 0; step = -1; cur = (cur + 1) % n; return; }   // (8 frames whole, 3 draw by draw)
+    gp_ab = step++ < 8 ? 1 : 2;
+    g_gpuprof_request = 2;
+}
+// A GPU that cannot follow tells why by itself (AMD tester 2026-12-26: 150-285 ms per frame, and nothing in the log said in what):
+// after 60 frames in a row over 45 ms spent mostly waiting for the GPU, one frame is timed pass by pass, the one 40 frames later
+// draw by draw, and the 25 dearest rows of each go to the log. Twice per session at most. LARECOMP_GPUPROF_AUTO=0: off, =<ms>: after 60
+// frames over that, whatever they waited for (test).
+static void gp_auto_check(uint64_t frame, uint64_t dt, uint64_t gpu_wait) {
+    static int on = -1, slow, rounds;   // (on: the limit in ms, 45 unless given)
+    static bool any;
+    static uint64_t next;
+    if (on < 0) { const char *e = getenv("LARECOMP_GPUPROF_AUTO"); any = e && *e; on = any ? atoi(e) : 45; }
+    if (!on || g_gpuprof_frame || g_gpuprof_request || atomic_load(&g_jobs_pending) > 0) return;
+    if (gp_auto && !gp_auto_draws) {   // the second half of a round
+        if (frame < next) return;
+        gp_auto_draws = true;
+        g_gpuprof_request = 2;
+        next = frame + 3000;
+        rounds++;
+        return;
+    }
+    slow = dt > (uint64_t)on * 1000000 && (any || gpu_wait * 10 > dt * 6) ? slow + 1 : 0;
+    if (slow < 60 || rounds >= 2 || frame < next) return;
+    slow = 0;
+    gp_auto = true;
+    gp_auto_draws = false;
+    g_gpuprof_request = 2;
+    next = frame + 40;
+    LOG("[gpuprof] the GPU is slow (%.0f ms per frame, %.0f of them waiting for it): timing frame %llu\n", dt / 1e6, gpu_wait / 1e6,
+        (unsigned long long)frame + 1);
+}
+typedef struct { double ms; int i; } GpRow;
+static int gp_row_cmp(const void *a, const void *b) { double x = ((const GpRow *)a)->ms, y = ((const GpRow *)b)->ms; return x < y ? 1 : x > y ? -1 : 0; }
 void renderer_flush(void);
 void vk_gpuprof_report(void) {
     if (!gp_n) return;
     renderer_flush();
-    static uint64_t t[GP_MAX];
-    if (vkGetQueryPoolResults(g_vk.dev, gp_qp, 0, (uint32_t)gp_n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+    static uint64_t t[GP_MAX], ta[GP_MAX][2];   // (time, written) pairs, read without waiting: AMD's driver waits forever for a query that was not written
+    memset(ta, 0, sizeof ta);
+    VkResult gr = vkGetQueryPoolResults(g_vk.dev, gp_qp, 0, (uint32_t)gp_n, sizeof ta, ta, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    bool got = gr == VK_SUCCESS || gr == VK_NOT_READY;   // (not ready: one of them was not written)
+    for (int i = 0; i < gp_n; i++) t[i] = ta[i][1] ? ta[i][0] : i ? t[i - 1] : 0;
+    if (got) {
         double per = g_vk.props.limits.timestampPeriod / 1e6, total = (t[gp_n - 1] - t[0]) * per;
-        LOG("[gpuprof] %d marks, %.2f ms first to last (rows: the work after each mark, until the next)\n", gp_n, total);
-        for (int i = 0; i + 1 < gp_n; i++) {
+        if (gp_ab == 1) LOG("[ab] form %d: %.2f ms\n", gp_ab_form, total);
+        else LOG("[gpuprof] %d marks, %.2f ms first to last (rows: the work after each mark, until the next)%s\n", gp_n, total,
+            !gp_auto ? "" : gp_auto_draws ? ", every draw timed on its own" : ", dearest first");
+        if (gp_auto && !gp_auto_draws) {
+            static GpRow row[GP_MAX];
+            for (int i = 0; i + 1 < gp_n; i++) row[i] = (GpRow){(t[i + 1] - t[i]) * per, i};
+            qsort(row, (size_t)(gp_n - 1), sizeof *row, gp_row_cmp);
+            for (int k = 0; k + 1 < gp_n && k < 25; k++)
+                LOG("[gpuprof] %6.3f ms %5.1f%%  #%d %s, %u draws\n", row[k].ms, 100 * row[k].ms / (total > 0 ? total : 1), row[k].i, gp_label[row[k].i],
+                    gp_draws[row[k].i]);
+        }
+        for (int i = 0; !gp_auto && !gp_ab && i + 1 < gp_n; i++) {
             double ms = (t[i + 1] - t[i]) * per;
             LOG("[gpuprof] %6.3f ms %5.1f%%  %s%s", ms, 100 * ms / (total > 0 ? total : 1), gp_label[i], gp_draws[i] ? "" : "\n");
             if (gp_draws[i]) LOG(", %u draws\n", gp_draws[i]);
@@ -738,12 +817,15 @@ void vk_gpuprof_report(void) {
                 for (int b = a + 1; b < na; b++)
                     if (agg[b].ms > agg[a].ms) { GpAgg x = agg[a]; agg[a] = agg[b]; agg[b] = x; }
             LOG("[gpuprof] per fs (draws timed one by one: %.2f ms over %d shaders):\n", all, na);
-            for (int a = 0; a < na && a < 30; a++)
+            for (int a = 0; gp_ab && a < na; a++)
+                LOG("[ab] form %d fs %016llx %.4f ms %u draws\n", gp_ab_form, (unsigned long long)agg[a].h, agg[a].ms, agg[a].n);
+            for (int a = 0; !gp_ab && a < na && a < 30; a++)
                 LOG("[gpuprof]   fs %016llx %7.3f ms %5.1f%% %5u draws, max %.3f ms\n", (unsigned long long)agg[a].h, agg[a].ms,
                     100 * agg[a].ms / (all > 0 ? all : 1), agg[a].n, agg[a].max);
         }
     }
     gp_n = 0;
+    if (gp_auto_draws) gp_auto = gp_auto_draws = false;   // (the round is over)
 }
 
 // INKSPLASH_TEST_DEVLOST=<present#>[,<present#>...] (device-lost recovery tests): at that presented frame the submission ends
@@ -1522,6 +1604,8 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
         LOG("[gpuprof] frame %llu took %.0f ms: profiling the next frame (slow trigger %d of 4)\n", (unsigned long long)frame,
             (now - last_t) / 1e6, slow_n);
     }
+    gp_ab_check(frame);
+    if (last_t && !gp_ab_on()) gp_auto_check(frame, now - last_t, cum_wait - l_wait + present_ns);
     last_t = now; l_exec = cum_exec; l_wait = cum_wait; l_draws = cum_draws; l_subs = cum_submits;
 }
 
@@ -2942,6 +3026,16 @@ static void pc_record_prog(const Prog *p, const uint64_t code_hash[2]);
 // pipeline key (pre 0.70 + key 0.50 us a draw). The memo compares the same inputs by value, so a hit returns what the
 // table lookup would. vk_exec_reset bumps g_memo_gen (tables cleared).
 static uint32_t g_memo_gen;
+static void gp_ab_switch(int k) {   // (gp_ab_check) one program table per form
+    static __typeof__(prog_tab[0]) *tab[8];
+    static int cur;
+    if (!tab[cur]) tab[cur] = malloc(sizeof prog_tab);
+    memcpy(tab[cur], prog_tab, sizeof prog_tab);
+    if (tab[k]) memcpy(prog_tab, tab[k], sizeof prog_tab);
+    else memset(prog_tab, 0, sizeof prog_tab);
+    cur = k;
+    g_memo_gen++;
+}
 static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey);
 static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (!(np->stage_mask & 1) || !(np->stage_mask & 2)) return NULL;
@@ -2969,7 +3063,7 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
 #define GPS_ZONE(i) do { if (prof) { uint64_t n_ = prof_now(); gps_ns[i] += n_ - gz; gz = n_; } } while (0)
     // same code + keys under another address, or built ahead by the shader precompile: share that program
     uint64_t chash[2], cmax[2], ck = 0;
-    if (pc_on()) { pc_start(); ck = pc_prog_key(np, vkey, fkey, chash, cmax); }
+    if (pc_on() && !gp_ab_on()) { pc_start(); ck = pc_prog_key(np, vkey, fkey, chash, cmax); }
     GPS_ZONE(0);
     Prog *p = calloc(1, sizeof *p);
     for (int i = 0; i < 2; i++) {
@@ -3837,7 +3931,7 @@ enum { PA_WARM_STAMP = 32 };
                                        // 4: 2026-10-20, one precise pf_, fmin/fmax/saturate as selects, integer attributes)
 static void pa_warm_stamp(char *s) {
     extern int vk_spirv_float_preserve(void);
-    snprintf(s, PA_WARM_STAMP, "%s%s%s%s", PA_WARM_EPOCH, vk_spirv_float_preserve() ? " fp" : "", gpl_shared() ? " gs" : "",
+    snprintf(s, PA_WARM_STAMP, "%s%s%s%s", PA_WARM_EPOCH, vk_spirv_float_preserve() ? " fp" : "", maxwell_plain ? gpl_shared() ? " gs pl" : " pl" : gpl_shared() ? " gs" : "",
              g_vk.feedback_loop ? " fl" : "");   // (gs: shared stage libraries)
 }
 static void pa_warm_load(void) {
