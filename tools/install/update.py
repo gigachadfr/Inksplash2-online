@@ -7,7 +7,7 @@ The launcher runs it from a copy (DIR/cache/update.py), then tools/install/setup
 changed. DIR/src only holds the project's files (the repository): it is replaced as a whole, nothing personal is in it.
 The commit of the source is in DIR/src/.version.
 """
-import io, json, os, shutil, sys, urllib.request, zipfile
+import io, json, os, shutil, ssl, subprocess, sys, tempfile, urllib.request, zipfile
 
 # UTF-8 output whatever the system's code page: the launcher reads it as UTF-8, and Windows gives a pipe its ANSI code
 # page (cp1252 cannot write Japanese or Russian: the first message failed); -I makes Python ignore PYTHONUTF8
@@ -51,12 +51,37 @@ def T(key, **kw):
     return _MSG[key][_COLS.index(_UI) if _UI in _COLS else 1].format(**kw)
 
 
+def ssl_problem(e):
+    return isinstance(e, ssl.SSLError) or isinstance(getattr(e, 'reason', None), ssl.SSLError)
+
+
+def curl(url, dst, headers=(), timeout=600):
+    """The same download by the system's curl (certificates checked by Windows itself): on some PCs Python finds no root certificate
+    and refuses GitHub, while everything else reaches it (2026-12-28)."""
+    exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'curl.exe') if os.name == 'nt' else 'curl'
+    argv = [exe, '-sSL', '--fail', '--proto', '=https', '--retry', '2', '--max-time', str(timeout), '-o', dst]
+    for h in headers:
+        argv += ['-H', h]
+    r = subprocess.run(argv + [url], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if r.returncode:
+        raise OSError('curl %d: %s' % (r.returncode, r.stderr.decode('utf-8', 'replace').strip()[:300]))
+
+
 def get(url, accept=None, timeout=120):
     h = {'User-Agent': 'Inksplash2-update'}
     if accept:
         h['Accept'] = accept
-    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
-        return r.read()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+            return r.read()
+    except OSError as e:
+        if not ssl_problem(e):
+            raise
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'f')
+        curl(url, p, ['%s: %s' % kv for kv in h.items()], timeout)
+        with open(p, 'rb') as f:
+            return f.read()
 
 
 def read(p):

@@ -20,7 +20,7 @@ Run by the Inksplash2 launcher (install wizard, "Repair", updates) or, on Window
   5. the game folder, the launcher, install.json
 Nothing built from the game may be shared: the game folder is for this player only.
 """
-import ctypes, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tarfile, time, urllib.request, zipfile
+import ctypes, glob, hashlib, json, os, re, shutil, ssl, stat, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 # UTF-8 output whatever the system's code page: the launcher reads it as UTF-8, and Windows gives a pipe its ANSI code
 # page (cp1252 cannot write Japanese or Russian: the first message failed); -I makes Python ignore PYTHONUTF8
@@ -189,6 +189,22 @@ def sha256(path):
     return h.hexdigest()
 
 
+def ssl_problem(e):
+    return isinstance(e, ssl.SSLError) or isinstance(getattr(e, 'reason', None), ssl.SSLError)
+
+
+def curl(url, dst, headers=(), timeout=600):
+    """The same download by the system's curl (certificates checked by Windows itself): on some PCs Python finds no root certificate
+    and refuses GitHub, while everything else reaches it (2026-12-28)."""
+    exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'curl.exe') if os.name == 'nt' else 'curl'
+    argv = [exe, '-sSL', '--fail', '--proto', '=https', '--retry', '2', '--max-time', str(timeout), '-o', dst]
+    for h in headers:
+        argv += ['-H', h]
+    r = subprocess.run(argv + [url], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if r.returncode:
+        raise OSError('curl %d: %s' % (r.returncode, r.stderr.decode('utf-8', 'replace').strip()[:300]))
+
+
 def fetch(key):
     ent = FILES[key]
     url = ent.get('url') or MANIFEST['release_base'].rstrip('/') + '/' + ent['release']
@@ -208,19 +224,24 @@ def fetch(key):
     say('  ' + T('download', url=url))
     tmp = dst + '.part'
     req = urllib.request.Request(url, headers={'User-Agent': 'Inksplash2-setup'})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
-        total = int(r.headers.get('Content-Length') or 0); got = 0; last = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            f.write(b); got += len(b)
-            if total and time.time() - last > 1:
-                last = time.time()
-                if PROGRESS:
-                    emit(f'progress {got} {total}')
-                else:
-                    print('\r    ' + T('mb', got=got >> 20, total=total >> 20), end='', flush=True)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, 'wb') as f:
+            total = int(r.headers.get('Content-Length') or 0); got = 0; last = 0
+            while True:
+                b = r.read(1 << 20)
+                if not b:
+                    break
+                f.write(b); got += len(b)
+                if total and time.time() - last > 1:
+                    last = time.time()
+                    if PROGRESS:
+                        emit(f'progress {got} {total}')
+                    else:
+                        print('\r    ' + T('mb', got=got >> 20, total=total >> 20), end='', flush=True)
+    except OSError as e:
+        if not ssl_problem(e):
+            raise
+        curl(url, tmp, timeout=3600)
     if not PROGRESS:
         print()
     if want and sha256(tmp) != want:
