@@ -374,7 +374,11 @@ extern "C" void rt_watch_write(u64 addr) {
 static void on_crash_signal(int sig, siginfo_t* si, void* uc) {
     fflush(stdout);
     ucontext_t* ctx = (ucontext_t*)uc;
-    u64 rip = (u64)ctx->uc_mcontext.gregs[REG_RIP];
+#ifdef __aarch64__   // (an Android phone)
+    u64 rip = (u64)ctx->uc_mcontext.pc, rsp = (u64)ctx->uc_mcontext.sp;
+#else
+    u64 rip = (u64)ctx->uc_mcontext.gregs[REG_RIP], rsp = (u64)ctx->uc_mcontext.gregs[REG_RSP];
+#endif
     u64 gf = guest_fn_of(rip);
     fprintf(stderr, "[crash] signal %d (%s) code %d at host %llx (guest fn %s_%llx) addr %llx  stage %s #%llu\n", sig, strsignal(sig), si->si_code,
             (unsigned long long)rip, gf >> 40 == 1 ? "s" : "f", (unsigned long long)(gf & 0xFFFFFFFFFFull), (unsigned long long)(u64)si->si_addr,
@@ -403,7 +407,6 @@ static void on_crash_signal(int sig, siginfo_t* si, void* uc) {
                 l = nl + 1;
             }
         }
-        u64 rsp = (u64)ctx->uc_mcontext.gregs[REG_RSP];
         fprintf(stderr, "[crash] host stack:");
         int shown = 0;
         for (u64 a = rsp; a < rsp + 0x2000 && shown < 24 && rt_posix_readable(a, 8); a += 8) {
@@ -422,8 +425,12 @@ static void on_crash_signal(int sig, siginfo_t* si, void* uc) {
     if (sig == SIGSEGV || sig == SIGBUS)   // what the faulting page is
         fprintf(stderr, "[crash] fault address %llx is %sreadable; main heap %llx+%llx\n", (unsigned long long)(u64)si->si_addr,
                 rt_posix_readable((u64)si->si_addr, 1) ? "" : "NOT ", (unsigned long long)g_rt_heap_base, (unsigned long long)kernel_heap_size());
+#ifdef __aarch64__
+    for (int i = 0; i < 31; i++) fprintf(stderr, "h%-2d=%016llx%s", i, (unsigned long long)ctx->uc_mcontext.regs[i], i % 4 == 3 ? "\n" : "  ");
+#else
     static const char* const rn[] = {"r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rdi", "rsi", "rbp", "rbx", "rdx", "rax", "rcx", "rsp", "rip"};
     for (int i = 0; i < 17; i++) fprintf(stderr, "%-3s=%016llx%s", rn[i], (unsigned long long)ctx->uc_mcontext.gregs[i], i % 4 == 3 ? "\n" : "  ");
+#endif
     fprintf(stderr, "\n");
     if (Ctx* c = t_ctx) {
         for (int i = 0; i < 31; i++) fprintf(stderr, "x%-2d=%016llx%s", i, (unsigned long long)c->x[i], i % 4 == 3 ? "\n" : "  ");

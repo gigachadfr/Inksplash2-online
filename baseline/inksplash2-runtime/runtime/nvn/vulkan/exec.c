@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 #ifdef _MSC_VER
 #include <intrin.h>
+#elif defined(__aarch64__)   // (an Android phone: the generic timer in the TSC's place, calibrated the same way)
+static inline uint64_t __rdtsc(void) { uint64_t t; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t)); return t; }
 #else
 #include <x86intrin.h>
 #endif

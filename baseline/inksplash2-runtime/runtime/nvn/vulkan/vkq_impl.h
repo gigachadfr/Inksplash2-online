@@ -57,6 +57,8 @@ int vkq_enabled(void) {
 static inline void q_pause(void) {
 #if defined(__x86_64__) || defined(_M_X64)
     _mm_pause();
+#elif defined(__aarch64__)
+    __asm__ volatile("isb");   // (a short wait; yield does nothing on these cores)
 #endif
 }
 // room for n more bytes after q_wl
