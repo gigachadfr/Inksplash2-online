@@ -27,6 +27,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,7 +125,20 @@ var siteFuncs = template.FuncMap{
 		return m
 	},
 	"blankLine": func() festLine { return festLine{Speaker: "Left", Emotion: "Talk"} },
+	"has":       func(p string) bool { _, err := fs.Stat(siteFS, "site/static/"+p); return err == nil },
+	"kindIcon": func(kind string) string {
+		return map[string]string{"mode.regular": "drop", "mode.ranked": "trophy", "mode.league": "users-three", "mode.x": "crown", "mode.fest": "confetti"}[kind]
+	},
+	"wpnImg": func(id int64) string {
+		if id < 0 {
+			return ""
+		}
+		return weaponWiki(uint32(id), nameOr(siteNames("en-US").Weapons, id, ""))
+	},
+	"slotIcon": func(kind int) string { return []string{"baseball-cap", "t-shirt", "sneaker"}[kind%3] },
 }
+
+func assetURL(p string) string { return "/static/" + p + "?v=" + assetVersion }
 
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
 var assetVersion = func() string {
@@ -145,7 +159,7 @@ var logoVersion = func() string {
 }()
 
 func init() {
-	siteFuncs["asset"] = func(p string) string { return "/static/" + p + "?v=" + assetVersion }
+	siteFuncs["asset"] = assetURL
 	pages, _ := fs.Glob(siteFS, "site/*.html")
 	for _, p := range pages {
 		name := strings.TrimSuffix(filepath.Base(p), ".html")
@@ -168,6 +182,8 @@ type sitePage struct {
 	Path       string // (the page's own path and query: the language menu comes back to it)
 	Me         *PlayerView
 	Admin      bool // (festadmin.go: INKSPLASH_ADMINS)
+	Online     int  // (players online: the side bar)
+	Requests   int  // (friend requests waiting for an answer)
 	CSRF       string
 	Flash      string
 	Site       string
@@ -243,10 +259,12 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	if _, ok := catalog[title]; ok {
 		title = tr(lang, title)
 	}
-	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI()}
+	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI(), Online: w.status().Online}
 	if a, sess := w.sessionAccount(r); a != nil {
 		v := w.view(a, false)
 		p.Me, p.CSRF, p.Admin = &v, w.csrfToken(sess), w.isAdmin(a)
+		in, _ := w.graph.Pending(a.PID)
+		p.Requests = len(in)
 	}
 	if c, err := r.Cookie("isw_flash"); err == nil {
 		if b, err := base64.RawURLEncoding.DecodeString(c.Value); err == nil {
@@ -265,7 +283,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	rw.Header().Set("Content-Language", lang)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
-	rw.Write(buf.Bytes())
+	io.WriteString(rw, withIcons(buf.String()))
 }
 
 func siteHeaders(rw http.ResponseWriter) {
@@ -590,6 +608,40 @@ type profileData struct {
 	Gear     []gearView    // (the gear of the newest battle)
 	Order    *orderView    // (orders.go: the viewer's current SplatNet order)
 	Controls *controlsView // (own profile: crossinput.go)
+	Figures  *vsFigures    // (nil without a battle)
+}
+
+// vsFigures: averages of the last battles (at most 50), the launcher's (page_people.cpp)
+type vsFigures struct {
+	Wins  int    // of 100
+	Kills string // per battle
+	Ink   int
+}
+
+func figuresOf(vs []vsView, lang string) *vsFigures {
+	n := min(len(vs), 50)
+	if n == 0 {
+		return nil
+	}
+	var wins, kills, ink float64
+	for _, v := range vs[:n] {
+		if v.Win {
+			wins++
+		}
+		kills += float64(v.Me.Kills)
+		ink += float64(v.Me.Inked)
+	}
+	k := float64(n)
+	return &vsFigures{Wins: int(math.Round(100 * wins / k)), Kills: decimal(lang, kills/k), Ink: int(math.Round(ink / k))}
+}
+
+// decimal: one digit after the language's decimal mark
+func decimal(lang string, v float64) string {
+	s := fmt.Sprintf("%.1f", v)
+	if b := langInfo(lang).base; b != "en" && b != "ja" {
+		s = strings.Replace(s, ".", ",", 1)
+	}
+	return s
 }
 
 // vsGroup: the battles of one kind (Turf War, Ranked...): the newest ones shown, the others behind "see more"
@@ -671,7 +723,7 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 		d.Coop, d.CoopMore = d.Coop[:profileShown], d.Coop[profileShown:]
 	}
 	d.VS = w.vsResults(a.PID, 150, langOf(r))
-	d.VSGroups = groupBattles(d.VS)
+	d.VSGroups, d.Figures = groupBattles(d.VS), figuresOf(d.VS, langOf(r))
 	if len(d.VS) > 0 {
 		d.Gear = d.VS[0].Gear
 	}

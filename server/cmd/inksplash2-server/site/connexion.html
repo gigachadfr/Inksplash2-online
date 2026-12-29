@@ -1,12 +1,12 @@
 {{define "content"}}
 <section class="card login">
-  <img src="/static/splat.png" alt="" width="72" height="72">
-  <h1 class="tilt">{{t "nav.login"}}</h1>
+  <span class="login-logo">{{icon "splat0"}}<img src="/static/splat.png" alt="" width="96" height="96"></span>
+  <p class="big">{{t "nav.login"}}</p>
   <p>{{t "login.text"}}</p>
   {{if .Data.dev}}
-    <form action="/connexion"><input type="hidden" name="next" value="{{.Data.next}}"><label>{{t "login.dev_name"}} <input name="name" maxlength="10" required></label> <button class="btn">OK</button></form>
+    <form action="/connexion" class="inline"><input type="hidden" name="next" value="{{.Data.next}}"><input name="name" maxlength="10" required aria-label="{{t "login.dev_name"}}" placeholder="{{t "login.dev_name"}}"> <button class="btn">OK</button></form>
   {{else}}
-    <a class="btn discord big" href="/connexion?next={{.Data.next}}">{{t "login.discord"}}</a>
+    <a class="btn discord big" href="/connexion?next={{.Data.next}}">{{icon "discord-logo"}}{{t "login.discord"}}</a>
     {{if .Data.friends}}<p class="muted">{{t "login.friends"}}</p>{{end}}
   {{end}}
 </section>

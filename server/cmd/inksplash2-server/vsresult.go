@@ -187,6 +187,7 @@ type vsView struct {
 	Replay              uint64 // (replay.go: 0 when there is none)
 	Win                 bool
 	MyScore, TheirScore string
+	Share               int // (my team's part of both scores, of 100: the bar)
 	Me                  vsPlayerView
 	Team, Opponents     []vsPlayerView
 	Gear                []gearView
@@ -304,15 +305,14 @@ func (w *Web) vsResults(pid uint64, n int, lang string) []vsView {
 		}
 		score := func(s uint32) string {
 			if v.Rule == 0 {
-				pct := fmt.Sprintf("%.1f %%", float64(s)/10)
-				if b := langInfo(lang).base; b != "en" && b != "ja" {
-					pct = strings.Replace(pct, ".", ",", 1)
-				}
-				return pct
+				return decimal(lang, float64(s)/10) + " %"
 			}
 			return fmt.Sprint(s)
 		}
 		view.MyScore, view.TheirScore = score(v.MyScore), score(v.TheirScore)
+		if both := uint64(v.MyScore) + uint64(v.TheirScore); both > 0 {
+			view.Share = int((uint64(v.MyScore)*100 + both/2) / both)
+		}
 		view.Me.Me = true
 		view.Team = append(view.Team, view.Me)
 		for _, p := range v.Team {

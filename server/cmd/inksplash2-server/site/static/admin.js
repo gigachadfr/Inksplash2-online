@@ -35,7 +35,9 @@
   });
   document.querySelectorAll("input[type=range][data-out]").forEach(function (r) {
     var o = document.getElementById(r.dataset.out);
-    r.addEventListener("input", function () { o.textContent = Number(r.value).toFixed(2); });
+    function fill() { r.style.setProperty("--p", (r.value - r.min) / (r.max - r.min) * 100 + "%"); }
+    fill();
+    r.addEventListener("input", function () { o.textContent = Number(r.value).toFixed(2); fill(); });
   });
 
   // language tabs (without JS: every language one after the other)

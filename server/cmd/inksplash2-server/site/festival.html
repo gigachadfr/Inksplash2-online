@@ -1,32 +1,40 @@
 {{define "content"}}
-<h1 class="tilt">{{t "nav.festival"}}</h1>
 {{with .Data}}{{if and (ne .State "past") (ne .State "upcoming")}}
-<section class="fest" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
-  <div class="fest-vs">
-    <div class="team a"><span>{{(index .Teams 0).Name}}</span></div>
-    <div class="vs">VS</div>
-    <div class="team b"><span>{{(index .Teams 1).Name}}</span></div>
-  </div>
-  <div class="fest-info">
-    {{if eq .State "announced"}}<p class="big">{{tpre "fest.starts_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "fest.starts_in"}}</p><p>{{t "fest.choose"}}</p>
-    {{else if eq .State "running"}}<p class="big">🎆 {{tpre "fest.running_ends"}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "fest.running_ends"}}</p>
-    {{else if eq .State "counting"}}<p class="big">{{t "fest.counting"}}</p><p>{{tpre "fest.results_at"}}<time datetime="{{iso .Result}}">{{when .Result}}</time>{{tsuf "fest.results_at"}}</p>
-    {{else}}<p class="big">🏆 {{t "fest.results_ingame"}}</p>{{end}}
-    <dl class="facts">
-      <div><dt>{{t "fest.start"}}</dt><dd><time datetime="{{iso .Start}}">{{when .Start}}</time></dd></div>
-      <div><dt>{{t "fest.end"}}</dt><dd><time datetime="{{iso .End}}">{{when .End}}</time></dd></div>
-      <div><dt>{{t "fest.mode"}}</dt><dd>{{.Mode}}</dd></div>
-      {{with .Stage}}<div><dt>{{t "fest.special_stage"}}</dt><dd>{{.Name}}</dd></div>{{end}}
-    </dl>
-  </div>
+<div class="fest" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
+<section class="fest-vs">
+  <span class="ink-a" aria-hidden="true">{{icon "splat2"}}{{icon "splat1"}}{{icon "splat0"}}</span>
+  <h2 class="team a">{{(index .Teams 0).Name}}</h2>
+  <span class="vs">{{icon "splat0"}}<b>VS</b></span>
+  <h2 class="team b">{{(index .Teams 1).Name}}</h2>
+  <p class="fest-when">{{if eq .State "results"}}{{t "fest.results_ingame"}}{{else}}{{template "feststate" .}}{{end}}</p>
 </section>
+<section class="card">
+  <ol class="steps">
+    <li{{if past .Start}} class="done"{{end}}><i>{{icon "flag"}}</i><b>{{t "fest.start"}}</b><time datetime="{{iso .Start}}">{{when .Start}}</time></li>
+    <li{{if past .End}} class="done"{{end}}><i>{{icon "confetti"}}</i><b>{{t "fest.end"}}</b><time datetime="{{iso .End}}">{{when .End}}</time></li>
+    <li{{if past .Result}} class="done"{{end}}><i>{{icon "trophy"}}</i><b>{{t "fest.results_ready"}}</b><time datetime="{{iso .Result}}">{{when .Result}}</time></li>
+  </ol>
+</section>
+<div class="grid2">
+  <section class="card">
+    <h2 class="sticker team-a">{{t "fest.mode"}}</h2>
+    <p class="big">{{.Mode}}</p>
+    <p class="muted">{{if eq .State "announced"}}{{t "fest.choose"}}{{else}}{{t "fest.next_announce"}}{{end}}</p>
+  </section>
+  {{with .Stage}}<section class="card">
+    <h2 class="sticker team-b">{{t "fest.special_stage"}}</h2>
+    {{template "stage" .}}
+  </section>{{end}}
+</div>
+</div>
 {{else}}
 <section class="card empty">
+  {{icon "confetti"}}
   <p class="big">{{t "fest.none_now"}}</p>
   <p class="muted">{{t "fest.last"}} <b>{{(index .Teams 0).Name}}</b> {{t "fest.versus"}} <b>{{(index .Teams 1).Name}}</b>, {{tpre "fest.ended_on"}}<time datetime="{{iso .End}}" data-fmt="date">{{when .End}}</time>{{tsuf "fest.ended_on"}}</p>
   <p class="muted">{{t "fest.next_announce"}}</p>
 </section>
 {{end}}{{else}}
-<section class="card empty"><p class="big">{{t "fest.none"}}</p><p class="muted">{{t "fest.next_announce"}}</p></section>
+<section class="card empty">{{icon "confetti"}}<p class="big">{{t "fest.none"}}</p><p class="muted">{{t "fest.next_announce"}}</p></section>
 {{end}}
 {{end}}

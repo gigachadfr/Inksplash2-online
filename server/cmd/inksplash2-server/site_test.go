@@ -149,3 +149,24 @@ func TestGroupBattles(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+// The League of an ID the game makes, the pages of the sign-in from the launcher, and icons that exist.
+func TestSitePages(t *testing.T) {
+	if s, n := leagueTimes("26122903P"); n != 2 || s.Format("2006-01-02 15") != "2026-12-29 03" {
+		t.Fatalf("league: %v %d", s, n)
+	}
+	if _, n := leagueTimes("L1"); n != 0 {
+		t.Fatal("league: not one of the game's")
+	}
+	rw := httptest.NewRecorder()
+	page(rw, "fr", "<Titre>", "<p>Texte</p>")
+	b := rw.Body.String()
+	for _, want := range []string{"&lt;Titre&gt;</h1><p>Texte</p>", `<symbol id="i-splat0"`, "/static/style.css?v="} {
+		if !strings.Contains(b, want) {
+			t.Fatalf("page: no %q in %s", want, b)
+		}
+	}
+	if css, _ := siteFS.ReadFile("site/static/style.css"); bytes.ContainsFunc(css, func(r rune) bool { return r > 126 }) {
+		t.Fatal("style.css: ASCII only")
+	}
+}

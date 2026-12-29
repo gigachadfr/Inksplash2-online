@@ -1,9 +1,8 @@
 {{define "content"}}
-<h1 class="tilt">{{t "nav.plaza"}}</h1>
-<p class="lead">{{t "plaza.lead"}}</p>
 {{if .Data}}
+<p class="lead">{{t "plaza.lead"}}</p>
 <div class="posts">{{range .Data}}{{template "post" .}}{{end}}</div>
 {{else}}
-<section class="card empty"><p class="big">{{t "plaza.none"}}</p><p class="muted">{{t "plaza.hint"}}</p></section>
+<section class="card empty">{{icon "paint-brush"}}<p class="big">{{t "plaza.none"}}</p><p class="muted">{{t "plaza.hint"}}</p></section>
 {{end}}
 {{end}}

@@ -113,6 +113,7 @@ type rankEntry struct {
 	Name    string
 	Value   uint64
 	Battles int
+	Avatar  string // (Discord picture, "" without one)
 }
 
 type rankBoard struct {
@@ -134,6 +135,8 @@ type leagueTeamView struct {
 
 type leagueView struct {
 	ID      string
+	Start   time.Time // from the ID (zero when it is not one of the game's), and the players of a team
+	Size    int
 	Updated time.Time
 	Teams   []leagueTeamView
 }
@@ -380,6 +383,21 @@ func (a *App) registerRanking(ls *leagueStore) {
 	})
 }
 
+// leagueTimes: "26122903T" is the League of 2026-12-29 03:00 UTC, in teams of four (P: pairs)
+func leagueTimes(id string) (start time.Time, size int) {
+	if len(id) != 9 || (id[8] != 'T' && id[8] != 'P') {
+		return
+	}
+	t, err := time.Parse("06010215", id[:8])
+	if err != nil {
+		return
+	}
+	if id[8] == 'P' {
+		return t, 2
+	}
+	return t, 4
+}
+
 // leagueViews: the newest leagues (at most n), their teams by point
 func (w *Web) leagueViews(n int) []leagueView {
 	if w.app == nil || w.app.league == nil {
@@ -391,6 +409,7 @@ func (w *Web) leagueViews(n int) []leagueView {
 	var out []leagueView
 	for id, teams := range ls.Leagues {
 		lv := leagueView{ID: id}
+		lv.Start, lv.Size = leagueTimes(id)
 		for _, t := range teams {
 			if t.Updated.After(lv.Updated) {
 				lv.Updated = t.Updated
@@ -425,7 +444,19 @@ func (w *Web) leagueViews(n int) []leagueView {
 }
 
 func (w *Web) rankingsNow() rankingsData {
-	return rankingsData{Boards: w.turfRankings(time.Now(), 20), League: w.leagueViews(6)}
+	d := rankingsData{Boards: w.turfRankings(time.Now(), 20), League: w.leagueViews(6)}
+	for _, b := range d.Boards {
+		for _, p := range b.Periods {
+			for i := range p.Entries {
+				if e := &p.Entries[i]; e.PID != 0 {
+					if a := w.store.ByPID(e.PID); a != nil {
+						e.Avatar = discordAvatarURL(a)
+					}
+				}
+			}
+		}
+	}
+	return d
 }
 
 func (w *Web) pageRankings(rw http.ResponseWriter, r *http.Request) {

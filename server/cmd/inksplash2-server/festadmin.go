@@ -595,7 +595,7 @@ func (w *Web) pageAdminFests(rw http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Start.Before(rows[j].Start) })
-	w.render(rw, r, "admin-fests", "Festivals (admin)", "admin", map[string]any{"Rows": rows, "Base": w.fests.bcat != ""})
+	w.render(rw, r, "admin-fests", "Festivals", "admin", map[string]any{"Rows": rows, "Base": w.fests.bcat != ""})
 }
 
 func (w *Web) postAdminFests(rw http.ResponseWriter, r *http.Request) {
@@ -748,7 +748,7 @@ func (w *Web) pageAdminFest(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tint := strconv.FormatFloat(s.TeeTint, 'f', 2, 64)
-	w.render(rw, r, "admin-fest", s.Title+" (admin)", "admin", map[string]any{
+	w.render(rw, r, "admin-fest", s.Title, "admin", map[string]any{
 		"Slug": slug, "S": s, "Langs": langs, "Specials": festSpecials,
 		"Dates":    map[string]string{"announce": toLocalInput(s.Announce), "start": toLocalInput(s.Start), "end": toLocalInput(s.End), "result": toLocalInput(s.Result)},
 		"Problems": s.problems(w.fests.ids(slug)), "Built": bi, "Stale": bi != nil && bi.SHA != w.fests.specSHA(slug, s),

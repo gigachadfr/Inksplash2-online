@@ -1,10 +1,13 @@
+{{define "tab"}}<a href="{{.To}}" title="{{.Text}}"{{with .Class}} class="{{.}}"{{end}}{{if .On}} aria-current="page"{{end}}>{{icon .Icon}}<span>{{.Text}}</span>{{with .N}}<b class="badge">{{.}}</b>{{end}}</a>{{end}}
+
+{{define "face"}}{{if .AvatarURL}}<img class="av" src="{{.AvatarURL}}" alt="" width="48" height="48" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}{{end}}
+
+{{define "stage"}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}
+
 {{define "person"}}
 <li class="person">
-  <a href="/profil/{{.PID}}">
-    {{if .AvatarURL}}<img src="{{.AvatarURL}}" alt="" width="44" height="44" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}
-    <span class="pn">{{.Name}}</span>
-  </a>
-  <span class="st {{.Status}}">{{status .Status}}</span>
+  <a href="/profil/{{.PID}}"><span class="face {{.Status}}">{{template "face" .}}</span>
+    <span class="pn"><b>{{.Name}}</b><small class="st {{.Status}}">{{if and (eq .Status "offline") (not .LastSeen.IsZero)}}{{tpre "friends.seen"}}<time data-ago datetime="{{iso .LastSeen}}">{{when .LastSeen}}</time>{{tsuf "friends.seen"}}{{else}}{{status .Status}}{{end}}</small></span></a>
 </li>
 {{end}}
 
@@ -14,3 +17,22 @@
   <figcaption><a href="/profil/{{.Owner}}">{{.Author}}</a> <time data-ago datetime="{{iso .Created}}">{{when .Created}}</time></figcaption>
 </figure>
 {{end}}
+
+{{define "festbanner"}}
+<a class="fest-banner" href="/festival" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
+  <strong>{{(index .Teams 0).Name}}</strong>
+  <span class="vs">{{icon "splat0"}}<b>VS</b></span>
+  <strong>{{(index .Teams 1).Name}}</strong>
+  <span class="fest-when">{{template "feststate" .}}</span>
+</a>
+{{end}}
+
+{{define "feststate"}}{{if eq .State "announced"}}{{tpre "fest.starts_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "fest.starts_in"}}
+  {{else if eq .State "running"}}{{tpre "fest.running_ends"}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "fest.running_ends"}}
+  {{else if eq .State "counting"}}{{t "fest.counting"}}
+  {{else}}{{t "fest.results_ready"}}{{end}}{{end}}
+
+{{define "weapons"}}<ul class="weapons">{{range .}}<li{{if lt .ID 0}} class="rand"{{end}} title="{{.Name}}">{{if lt .ID 0}}<b class="wpn">?</b>{{else}}{{with wpnImg .ID}}<img class="wpn" src="{{.}}" alt="" width="60" height="60" loading="lazy">{{end}}{{end}}<span>{{.Name}}</span></li>{{end}}</ul>{{end}}
+
+{{/* a choice of panes: radio buttons, the panes follow in the same .views (style.css). Icons alone on a phone */}}
+{{define "seg"}}<label title="{{.Text}}"{{with .Class}} class="{{.}}"{{end}}><input type="radio" name="{{.Name}}"{{if .On}} checked{{end}}>{{with .Icon}}{{icon .}}{{end}}<span>{{.Text}}</span></label>{{end}}

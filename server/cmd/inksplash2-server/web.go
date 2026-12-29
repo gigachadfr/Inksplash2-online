@@ -158,11 +158,12 @@ func writeJSON(rw http.ResponseWriter, code int, v any) {
 // page: a small page of the sign-in flows (opened by inksplash2-login in the browser); body is HTML
 func page(rw http.ResponseWriter, lang, title, body string) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(rw, `<!doctype html><html lang="%s"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>%s</title>
-<style>body{font-family:system-ui,sans-serif;background:#1b1b2f;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
-main{max-width:28rem;padding:2rem;background:#26264a;border-radius:1rem;text-align:center}h1{color:#c6f432;margin-top:0}
-a.btn{display:inline-block;margin-top:1rem;padding:.8rem 1.4rem;border-radius:.6rem;background:#5865f2;color:#fff;text-decoration:none;font-weight:600}</style>
-<main><h1>%s</h1>%s</main>`, lang, html.EscapeString(title), html.EscapeString(title), body)
+	io.WriteString(rw, withIcons(fmt.Sprintf(`<!doctype html><html lang="%s"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title>
+<link rel="icon" href="/static/splat.png" type="image/png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&amp;display=swap"><link rel="stylesheet" href="%s">
+<body class="solo">`+iconsMark+`<div class="bg" aria-hidden="true"></div>
+<main><section class="card login"><span class="login-logo"><svg class="i" aria-hidden="true"><use href="#i-splat0"/></svg><img src="/static/splat.png" alt="" width="96" height="96"></span><h1>%s</h1>%s</section></main>`,
+		lang, html.EscapeString(title), assetURL("style.css"), html.EscapeString(title), body)))
 }
 
 // pageMsg: page() with a title and a sentence of the catalog (i18n.txt; its %s, arg, in bold)
@@ -223,7 +224,7 @@ func (w *Web) loginPage(rw http.ResponseWriter, r *http.Request) {
 	}
 	if w.devLogin {
 		page(rw, langOf(r), "Inksplash2 (test local)", `<form action="/auth/dev"><input type="hidden" name="device" value="`+html.EscapeString(code)+
-			`"><p>Nom de joueur (test) :</p><input name="name" maxlength="10" required> <button>OK</button></form>`)
+			`"><p>Nom de joueur (test) :</p><input name="name" maxlength="10" required> <button class="btn">OK</button></form>`)
 		return
 	}
 	if w.clientID == "" {
@@ -236,7 +237,7 @@ func (w *Web) loginPage(rw http.ResponseWriter, r *http.Request) {
 		note = "<p>" + html.EscapeString(tr(L, "login.friends")) + "</p>"
 	}
 	page(rw, L, "Inksplash2", "<p>"+html.EscapeString(tr(L, "page.connect"))+"</p>"+note+`
-<a class="btn" href="/auth/discord/start?device=`+url.QueryEscape(code)+`">`+html.EscapeString(tr(L, "login.discord"))+`</a>`)
+<a class="btn discord" href="/auth/discord/start?device=`+url.QueryEscape(code)+`"><svg class="i" aria-hidden="true"><use href="#i-discord-logo"/></svg>`+html.EscapeString(tr(L, "login.discord"))+`</a>`)
 }
 
 // state = device code + MAC (the callback only binds a device the server handed out)

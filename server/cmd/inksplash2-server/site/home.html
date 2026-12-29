@@ -1,64 +1,48 @@
 {{define "content"}}{{with .Data}}
+<div class="home-grid">
 <section class="hero">
-  <div>
-    <h1 class="tilt">{{tpre "home.title"}}<span class="hl">Inksplash2</span>{{tsuf "home.title"}}</h1>
-    <p class="lead">{{t "home.lead"}}</p>
-    <p class="pills" data-live-status>
-      <span class="pill ok"><i></i>{{t "home.server_online"}}</span>
-      <span class="pill">{{tpre "home.n_online"}}<b data-k="online">{{.Status.Online}}</b>{{tsuf "home.n_online"}}</span>
-      <span class="pill">{{tpre "home.n_playing"}}<b data-k="playing">{{.Status.Playing}}</b>{{tsuf "home.n_playing"}}</span>
-    </p>
-    {{if not $.Me}}<p><a class="btn discord" href="/connexion">{{t "login.discord"}}</a> <span class="muted">{{t "home.login_hint"}}</span></p>{{end}}
-  </div>
+  <h1>{{tpre "home.title"}}<span class="hl">Inksplash2</span>{{tsuf "home.title"}}</h1>
+  <p class="lead">{{t "home.lead"}}</p>
+  <p class="pills" data-live-status>
+    <span class="pill"><i class="dot"></i>{{t "home.server_online"}}</span>
+    <span class="pill">{{tpre "home.n_online"}}<b data-k="online">{{.Status.Online}}</b>{{tsuf "home.n_online"}}</span>
+    <span class="pill">{{tpre "home.n_playing"}}<b data-k="playing">{{.Status.Playing}}</b>{{tsuf "home.n_playing"}}</span>
+  </p>
+  {{if not $.Me}}<p class="hero-login"><a class="btn discord big" href="/connexion">{{icon "discord-logo"}}{{t "login.discord"}}</a> <span class="muted">{{t "home.login_hint"}}</span></p>{{end}}
+  {{if has "bg-play.webp"}}<p class="credit">{{tpre "home.credit"}}<a href="https://jisuart.com" target="_blank" rel="noopener noreferrer">JISUART</a>{{tsuf "home.credit"}}</p>{{end}}
 </section>
 
-{{with .Sched.Fest}}{{if or (eq .State "announced") (eq .State "running") (eq .State "counting") (eq .State "results")}}
-<a class="fest-banner" href="/festival" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
-  <span class="tag">{{t "nav.festival"}}</span>
-  <strong>{{(index .Teams 0).Name}} <em>{{t "fest.versus"}}</em> {{(index .Teams 1).Name}}</strong>
-  {{if eq .State "announced"}}<span>{{tpre "fest.starts_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "fest.starts_in"}}</span>
-  {{else if eq .State "running"}}<span>{{tpre "fest.running_ends"}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "fest.running_ends"}}</span>
-  {{else if eq .State "counting"}}<span>{{t "fest.counting"}}</span>
-  {{else}}<span>{{t "fest.results_ready"}}</span>{{end}}
-</a>
-{{end}}{{end}}
+<div class="home-cards">
+{{with .Sched.Fest}}{{if or (eq .State "announced") (eq .State "running") (eq .State "counting") (eq .State "results")}}{{template "festbanner" .}}{{end}}{{end}}
 
-<div class="grid2">
-  <section class="card turf">
-    <h2 class="sticker">{{rule "cPnt" "turf.title"}}</h2>
-    {{with .Sched.Turf}}{{with index . 0}}
-      <div class="stages">
-        {{range .Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}
-      </div>
-      {{if not .End.IsZero}}<p class="muted">{{tpre "turf.until"}}<time datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "turf.until"}}</p>{{end}}
-    {{end}}{{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
-    {{if .Sched.RankedKnown}}
-    <ul class="ranked-now">
-      {{with index .Sched.Ranked 0}}<li><b>{{t "mode.ranked"}}</b> · <span class="rule">{{.Mode}}</span><br><span class="muted">{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</span></li>{{end}}
-      {{with index .Sched.League 0}}<li><b>{{t "mode.league"}}</b> · <span class="rule">{{.Mode}}</span><br><span class="muted">{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</span></li>{{end}}
-    </ul>
-    {{else}}<p class="note">{{t "rot.ranked_wait"}}</p>{{end}}
-    <a class="more" href="/rotations">{{t "turf.more"}}</a>
-  </section>
+<section class="card glass">
+  <a class="bar" href="/rotations" aria-label="{{t "turf.more"}}"><h2>{{rule "cPnt" "turf.title"}}</h2>
+    {{with .Sched.Turf}}{{with index . 0}}{{if not .End.IsZero}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{end}}{{end}}{{end}}{{icon "caret-right"}}</a>
+  {{with .Sched.Turf}}<div class="stages">{{range (index . 0).Stage}}{{template "stage" .}}{{end}}</div>{{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
+  {{if .Sched.RankedKnown}}
+  <ul class="ranked-now">
+    {{with index .Sched.Ranked 0}}<li>{{icon "trophy"}}<span><b>{{t "mode.ranked"}}</b> · {{.Mode}}<small>{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</small></span></li>{{end}}
+    {{with index .Sched.League 0}}<li class="league">{{icon "users-three"}}<span><b>{{t "mode.league"}}</b> · {{.Mode}}<small>{{range $i, $s := .Stage}}{{if $i}} · {{end}}{{$s.Name}}{{end}}</small></span></li>{{end}}
+  </ul>
+  {{end}}
+</section>
 
-  <section class="card salmon">
-    <h2 class="sticker orange">Salmon Run</h2>
-    {{with .Sched.Coop}}{{with index . 0}}
-      {{if past .Start}}<p class="live"><i></i>{{tpre "salmon.open_closes"}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{tsuf "salmon.open_closes"}}</p>
-      {{else}}<p class="soon">{{tpre "salmon.opens_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "salmon.opens_in"}}</p>{{end}}
-      <div class="stage wide{{with stageImg .Stage.ID}} pic{{end}}" style="--h:{{hue .Stage.ID}}{{with stageImg .Stage.ID}};background-image:url({{.}}){{end}}"><span>{{.Stage.Name}}</span></div>
-      <ul class="weapons">{{range .Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
-    {{end}}{{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
-    <a class="more" href="/rotations#salmon">{{t "salmon.more"}}</a>
-  </section>
-</div>
+<section class="card glass">
+  <a class="bar orange" href="/rotations#salmon" aria-label="{{t "salmon.more"}}"><h2>Salmon Run</h2>
+    {{with .Sched.Coop}}{{with index . 0}}{{if past .Start}}<time data-countdown datetime="{{iso .End}}">{{when .End}}</time>{{else}}<span class="soon">{{tpre "salmon.opens_in"}}<time data-countdown datetime="{{iso .Start}}">{{when .Start}}</time>{{tsuf "salmon.opens_in"}}</span>{{end}}{{end}}{{end}}{{icon "caret-right"}}</a>
+  {{with .Sched.Coop}}{{with index . 0}}
+    {{template "stage" .Stage}}
+    {{template "weapons" .Weapons}}
+  {{end}}{{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
+</section>
 
 {{if $.Me}}
-<section class="card">
-  <h2 class="sticker pink">{{t "home.friends_online"}}</h2>
-  {{if .Online}}
-    <ul class="people">{{range .Online}}{{template "person" .}}{{end}}</ul>
-  {{else}}<p class="muted">{{t "home.no_friends_online"}} <a href="/amis">{{t "home.manage_friends"}}</a></p>{{end}}
+<section class="card glass">
+  <a class="bar pink" href="/amis" aria-label="{{t "home.manage_friends"}}"><h2>{{t "home.friends_online"}}</h2>{{icon "caret-right"}}</a>
+  {{if .Online}}<ul class="people">{{range .Online}}{{template "person" .}}{{end}}</ul>
+  {{else}}<p class="muted">{{t "home.no_friends_online"}}</p>{{end}}
 </section>
 {{end}}
+</div>
+</div>
 {{end}}{{end}}

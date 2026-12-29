@@ -20,8 +20,7 @@
 {{end}}
 
 {{define "content"}}{{with .Data}}
-<p><a href="/admin/festivals">← Festivals</a></p>
-<h1 class="tilt">{{.S.Title}}</h1>
+<p><a class="btn small ghost" href="/admin/festivals">{{icon "arrow-left"}}Festivals</a></p>
 
 <div class="pills fest-state">
   {{if .Active}}<span class="tag lime">Servi aux joueurs en ce moment</span>{{end}}

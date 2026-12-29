@@ -1,148 +1,171 @@
 {{define "content"}}{{with .Data}}
-<section class="card profile">
-  <div class="pf-head">
-    {{if .P.AvatarURL}}<img class="pf-av" src="{{.P.AvatarURL}}" alt="" width="96" height="96">{{else}}<span class="av big" style="--h:{{hue .P.PID}}">{{initials .P.Name}}</span>{{end}}
-    <div>
-      <h1 class="tilt">{{.P.Name}}</h1>
-      <p><span class="st {{.P.Status}}">{{status .P.Status}}</span>{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}} <span class="muted">· {{tpre "friends.seen"}}<time data-ago datetime="{{iso .P.LastSeen}}">{{when .P.LastSeen}}</time>{{tsuf "friends.seen"}}</span>{{end}}</p>
-    </div>
-  </div>
-  <dl class="facts">
-    <div><dt>{{t "nav.friends"}}</dt><dd>{{.Friends}}</dd></div>
-    <div><dt>{{t "profile.joined"}}</dt><dd>{{day .P.Created}}</dd></div>
-    {{if .IsMe}}<div><dt>{{t "friends.code_label"}}</dt><dd><code>{{.P.FriendCode}}</code></dd></div>{{end}}
-    <div><dt>{{t "profile.posts"}}</dt><dd>{{len .Posts}}</dd></div>
-  </dl>
-  {{if not .IsMe}}
-    {{if .IsFriend}}<p class="muted">{{t "profile.are_friends"}}</p>
+<section class="card pf">
+  <span class="pf-ink" aria-hidden="true">{{icon "splat0"}}{{icon "splat2"}}{{icon "splat1"}}</span>
+  <span class="face {{.P.Status}}">{{template "face" .P}}</span>
+  <div class="pf-id">
+    <h1>{{.P.Name}}</h1>
+    <p class="muted"><span class="st {{.P.Status}}">{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}}{{tpre "friends.seen"}}<time data-ago datetime="{{iso .P.LastSeen}}">{{when .P.LastSeen}}</time>{{tsuf "friends.seen"}}{{else}}{{status .P.Status}}{{end}}</span> <span>{{t "profile.joined"}} {{day .P.Created}}</span></p>
+    {{if .IsMe}}<button class="btn ghost" type="button" data-copy-btn data-done="{{t "friends.copied"}}" title="{{t "friends.code_label"}} : {{t "friends.copy"}}">{{icon "copy"}}<span data-copy>{{.P.FriendCode}}</span></button>
+    {{else if .IsFriend}}<p class="muted">{{t "profile.are_friends"}}</p>
     {{else if .Pending}}<p class="muted">{{t "profile.pending"}} <a href="/amis">{{t "profile.see"}}</a></p>
-    {{else}}
-    <form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">{{t "profile.request"}}</button></form>
-    {{end}}
-  {{end}}
+    {{else}}<form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">{{icon "user-plus"}}{{t "profile.request"}}</button></form>{{end}}
+  </div>
+  <dl class="figs">
+    <div><dd>{{.Friends}}</dd><dt>{{t "nav.friends"}}</dt></div>
+    {{with .Figures}}
+    <div><dd>{{.Wins}} %</dd><dt>{{t "rank.wins"}}</dt></div>
+    <div><dd>{{.Kills}}</dd><dt>{{t "profile.avg_splats"}}</dt></div>
+    <div><dd>{{.Ink}} {{t "rank.unit_ink"}}</dd><dt>{{t "profile.avg_ink"}}</dt></div>
+    {{else}}<div><dd>{{len .Posts}}</dd><dt>{{t "profile.posts"}}</dt></div>{{end}}
+  </dl>
 </section>
 
+<div class="views pf-views{{if or .Gear .Order}} has-gear{{end}}">
+<div class="seg" role="radiogroup" aria-label="{{t "nav.profile"}}">
+  {{template "seg" dict "Name" "pf" "Icon" "drop" "Text" (t "profile.recent") "On" true}}
+  {{template "seg" dict "Name" "pf" "Icon" "fish" "Text" "Salmon Run"}}
+  {{if or .Gear .Order}}{{template "seg" dict "Name" "pf" "Icon" "t-shirt" "Text" (t "profile.gear") "Class" "gear-tab"}}{{end}}
+  {{if .Posts}}{{template "seg" dict "Name" "pf" "Icon" "paint-brush" "Text" (t "profile.posts")}}{{end}}
+  {{if .Controls}}{{template "seg" dict "Name" "pf" "Icon" "gear-six" "Text" (t "account.title")}}{{end}}
+</div>
+<div class="panes">
+
+<section class="pf-main">
+  {{if .VSGroups}}
+  <div class="views all-views">
+  {{if gt (len .VSGroups) 1}}<div class="seg icons" role="radiogroup" aria-label="{{t "fest.mode"}}">
+    {{template "seg" dict "Name" "kind" "Text" (t "profile.all_modes") "On" true "Class" "first"}}
+    {{range .VSGroups}}{{template "seg" dict "Name" "kind" "Icon" (kindIcon .Kind) "Text" (t .Kind)}}{{end}}
+  </div>{{end}}
+  <div class="panes">{{range .VSGroups}}
+  <div>
+    <h3 class="mode-title">{{icon (kindIcon .Kind)}}{{t .Kind}}</h3>
+    <ul class="battles">{{range .Shown}}{{template "battle" .}}{{end}}</ul>
+    {{if .More}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .More)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
+      <ul class="battles">{{range .More}}{{template "battle" .}}{{end}}</ul>
+    </details>{{end}}
+  </div>{{end}}
+  </div>
+  </div>
+  {{else}}<div class="card empty">{{icon "drop"}}<p class="muted">{{t "vs.none"}}</p></div>{{end}}
+</section>
+
+<section class="pf-main">
+  {{if .Coop}}
+  <ul class="battles">{{range .Coop}}{{template "shift" .}}{{end}}</ul>
+  {{if .CoopMore}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .CoopMore)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
+    <ul class="battles">{{range .CoopMore}}{{template "shift" .}}{{end}}</ul>
+  </details>{{end}}
+  {{else}}<div class="card empty">{{icon "fish"}}<p class="muted">{{t "coop.none"}}</p></div>{{end}}
+</section>
+
+{{if or .Gear .Order}}
+<div class="pf-gear">
+{{if .Gear}}
+<section class="card">
+  <h2 class="sticker purple">{{t "profile.gear"}}</h2>
+  <p class="muted small">{{t "profile.gear_last"}}{{with index .VS 0}} (<time data-ago datetime="{{iso .Start}}">{{when .Start}}</time>), {{t "profile.weapon"}} : <b>{{.Me.Weapon}}</b>{{end}}</p>
+  <div class="gear">{{range .Gear}}
+    <div class="gear-item">
+      <span class="gear-pic">{{icon (slotIcon .Kind)}}{{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="72" height="72">{{end}}</span>
+      <div>
+        <small class="muted">{{.Slot}}</small>
+        {{if .Wiki}}<a class="gear-name" href="{{.Wiki}}" target="_blank" rel="noopener noreferrer"><b>{{.Name}}</b></a>{{else}}<b class="gear-name">{{.Name}}</b>{{end}}
+        <span class="subs"><span class="ab main">{{if .Main}}{{.Main}}{{else}}?{{end}}</span>{{range .Subs}}<span class="ab{{if not .}} locked{{end}}">{{if .}}{{.}}{{else}}{{icon "lock"}}{{end}}</span>{{end}}</span>
+        {{if .Price}}<form class="gear-order" method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="order"><input type="hidden" name="pid" value="{{$.Data.P.PID}}"><input type="hidden" name="kind" value="{{.Kind}}"><button class="btn small second" title="{{t "order.hint"}}">{{icon "shopping-bag"}}{{t "order.button" .Price}}</button></form>{{end}}
+      </div>
+    </div>{{end}}
+  </div>
+</section>
+{{end}}
+{{with .Order}}
+<section class="card">
+  <h2 class="sticker orange">{{t "order.title"}}</h2>
+  <div class="gear"><div class="gear-item">
+    <span class="gear-pic">{{icon "shopping-bag"}}{{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="72" height="72">{{end}}</span>
+    <div><small class="muted">{{.Slot}}</small><b class="gear-name">{{.Name}}</b>
+    <span class="subs"><span class="ab main">{{.Ability}}</span></span><small>{{t "order.price" .Price}}{{if .From}} · <span class="muted">{{t "order.from" .From}}</span>{{end}}</small></div>
+  </div></div>
+  <p class="muted small">{{t "order.pickup"}}</p>
+  <form method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="cancel"><button class="btn small ghost">{{icon "x"}}{{t "order.cancel"}}</button></form>
+</section>
+{{end}}
+</div>
+{{end}}
+
+{{if .Posts}}<section class="pf-main"><div class="posts">{{range .Posts}}{{template "post" .}}{{end}}</div></section>{{end}}
+
 {{with .Controls}}
-<section class="card" id="compte">
+<section class="card pf-main" id="compte">
   <h2 class="sticker pink">{{t "account.title"}}</h2>
   <h3>{{t "cross.title"}}</h3>
-  <p>{{t "cross.help"}}</p>
+  <p class="muted">{{t "cross.help"}}</p>
   <form method="post" action="/compte" class="choices">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <label><input type="radio" name="cross" value=""{{if eq .Choice ""}} checked{{end}}><span><b>{{t "cross.auto"}}</b><small>{{t "cross.auto_h"}}</small></span></label>
     <label><input type="radio" name="cross" value="on"{{if eq .Choice "on"}} checked{{end}}><span><b>{{t "cross.on"}}</b><small>{{t "cross.on_h"}}</small></span></label>
     <label><input type="radio" name="cross" value="off"{{if eq .Choice "off"}} checked{{end}}><span><b>{{t "cross.off"}}</b><small>{{t "cross.off_h"}}</small></span></label>
-    <button class="btn">{{t "cross.save"}}</button>
+    <button class="btn">{{icon "check"}}{{t "cross.save"}}</button>
   </form>
   <p class="muted small">{{t "cross.last"}} <b>{{if .KBM}}{{t "cross.kbm"}}{{else}}{{t "cross.pad"}}{{end}}</b>. {{t "cross.now"}} <b>{{if .On}}{{t "cross.is_on"}}{{else}}{{t "cross.is_off"}}{{end}}</b>.<br>{{t "cross.note"}}</p>
 </section>
 {{end}}
-
-{{if .Gear}}
-<section class="card">
-  <h2 class="sticker purple">{{t "profile.gear"}}</h2>
-  <p class="muted small">{{t "profile.gear_last"}}{{with index .VS 0}} (<time datetime="{{iso .Start}}">{{when .Start}}</time>), {{t "profile.weapon"}} : <b>{{.Me.Weapon}}</b>{{end}}</p>
-  <div class="gear">{{range .Gear}}
-    <div class="gear-item">
-      <span class="gear-slot">{{.Slot}}</span>
-      {{if .Wiki}}<a class="gear-name" href="{{.Wiki}}" target="_blank" rel="noopener noreferrer">{{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="64" height="64">{{end}}<b>{{.Name}}</b></a>{{else}}<b>{{.Name}}</b>{{end}}
-      <span class="ab main">{{if .Main}}{{.Main}}{{else}}?{{end}}</span>
-      <span class="subs">{{range .Subs}}<span class="ab{{if not .}} locked{{end}}">{{if .}}{{.}}{{else}}🔒{{end}}</span>{{end}}</span>
-      {{if .Price}}<form class="gear-order" method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="order"><input type="hidden" name="pid" value="{{$.Data.P.PID}}"><input type="hidden" name="kind" value="{{.Kind}}"><button class="btn small" title="{{t "order.hint"}}">🛒 {{t "order.button" .Price}}</button></form>{{end}}
-    </div>{{end}}
-  </div>
-</section>
-{{end}}
-
-{{with .Order}}
-<section class="card order-card">
-  <h2 class="sticker orange">{{t "order.title"}}</h2>
-  <div class="gear-item">
-    {{if .Image}}<img class="gear-img" src="{{.Image}}" alt="" loading="lazy" width="64" height="64">{{end}}
-    <div><b>{{.Name}}</b> <span class="muted small">({{.Slot}})</span><br>
-    <span class="ab main">{{.Ability}}</span> · {{t "order.price" .Price}}{{if .From}} · <span class="muted small">{{t "order.from" .From}}</span>{{end}}</div>
-  </div>
-  <p class="muted small">{{t "order.pickup"}}</p>
-  <form method="post" action="/commander"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="cancel"><button class="btn small">{{t "order.cancel"}}</button></form>
-</section>
-{{end}}
-
-<section class="card">
-  <h2 class="sticker">{{t "profile.recent"}}</h2>
-  {{range .VSGroups}}
-  <h3 class="mode-title">{{t .Kind}}</h3>
-  <ul class="battles">{{range .Shown}}{{template "battle" .}}{{end}}</ul>
-  {{if .More}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .More)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
-    <ul class="battles">{{range .More}}{{template "battle" .}}{{end}}</ul>
-  </details>{{end}}
-  {{else}}<p class="muted">{{t "vs.none"}}</p>{{end}}
-</section>
-
-<section class="card salmon">
-  <h2 class="sticker orange">{{t "coop.recent"}}</h2>
-  {{if .Coop}}
-  <ul class="coop">{{range .Coop}}{{template "shift" .}}{{end}}</ul>
-  {{if .CoopMore}}<details class="more-list"><summary><span class="sm">{{t "profile.see_more" (len .CoopMore)}}</span><span class="sl">{{t "profile.see_less"}}</span></summary>
-    <ul class="coop">{{range .CoopMore}}{{template "shift" .}}{{end}}</ul>
-  </details>{{end}}
-  {{else}}<p class="muted">{{t "coop.none"}}</p>{{end}}
-</section>
-
-{{if .Posts}}
-<section class="card">
-  <h2 class="sticker pink">{{t "profile.posts"}}</h2>
-  <div class="posts">{{range .Posts}}{{template "post" .}}{{end}}</div>
-</section>
-{{end}}
+</div>
+</div>
 {{end}}{{end}}
+
+{{define "shot"}}<span class="shot" style="--h:{{hue .ID}}">{{with stageImg .ID}}<img src="{{.}}" alt="" loading="lazy">{{end}}{{with .Res}}<b class="sticker{{if not $.Win}} pink{{end}}">{{.}}</b>{{end}}</span>{{end}}
 
 {{define "battle"}}
 <li class="battle {{if .Win}}win{{else}}lose{{end}}">
-      <div class="coop-top">
-        <span><b class="res">{{if .Win}}{{t "vs.win"}}{{else}}{{t "vs.lose"}}{{end}}</b>{{with .Rule}} · {{.}}{{end}} · <b>{{.Stage}}</b></span>
-        <span class="muted"><time datetime="{{iso .Start}}">{{when .Start}}</time></span>
-      </div>
-      <div class="coop-stats">
-        <span>{{.MyScore}} <span class="muted">{{t "fest.versus"}}</span> {{.TheirScore}}</span>
-        <span>{{.Me.Weapon}}</span>
-        <span title="{{t "vs.kills"}}">🎯 {{.Me.Kills}}{{if .Me.Assists}} ({{.Me.Assists}}){{end}}</span>
-        <span title="{{t "vs.deaths"}}">💀 {{.Me.Deaths}}</span>
-        <span title="{{t "vs.specials"}}">✨ {{.Me.Special}}</span>
-        <span title="{{t "vs.inked"}}">🖌️ {{.Me.Inked}}</span>
-        {{if .Replay}}<a class="btn small rp-link" href="/replay/{{.Replay}}">▶ {{t "replay.link"}}</a>{{end}}
-      </div>
-      <details class="teams"><summary>{{t "vs.teams"}}</summary>
-        <div class="two">
-          <div class="vsteam"><h4>{{t "vs.my_team"}}</h4>{{range .Team}}{{template "vsplayer" .}}{{end}}</div>
-          <div class="vsteam foe"><h4>{{t "vs.opponents"}}</h4>{{range .Opponents}}{{template "vsplayer" .}}{{end}}</div>
-        </div>
-      </details>
+  {{if .Win}}{{template "shot" dict "ID" .StageID "Win" true "Res" (t "vs.win")}}{{else}}{{template "shot" dict "ID" .StageID "Win" false "Res" (t "vs.lose")}}{{end}}
+  <div class="bt">
+    <b>{{if .Rule}}{{.Rule}}{{else}}{{t .Kind}}{{end}}</b>
+    <small class="muted">{{.Stage}} · <time data-ago datetime="{{iso .Start}}">{{when .Start}}</time></small>
+    <span class="nums">
+      {{if .Me.WeaponImg}}<img class="wpn" src="{{.Me.WeaponImg}}" alt="{{.Me.Weapon}}" title="{{.Me.Weapon}}" loading="lazy" width="60" height="60">{{end}}
+      <span class="k" title="{{t "vs.kills"}}">{{icon "target"}}{{.Me.Kills}}{{if .Me.Assists}} <small>({{.Me.Assists}})</small>{{end}}</span>
+      <span class="d" title="{{t "vs.deaths"}}">{{icon "skull"}}{{.Me.Deaths}}</span>
+      <span class="s" title="{{t "vs.specials"}}">{{icon "sparkle"}}{{.Me.Special}}</span>
+      <span class="p" title="{{t "vs.inked"}}">{{icon "drop"}}{{.Me.Inked}}</span>
+    </span>
+  </div>
+  <div class="score" style="--p:{{.Share}}%"><b>{{.MyScore}}</b><b>{{.TheirScore}}</b><i></i></div>
+  {{if .Replay}}<a class="round rp-link" href="/replay/{{.Replay}}" title="{{t "replay.title"}}" aria-label="{{t "replay.title"}}">{{icon "play"}}</a>{{end}}
+  <details class="teams"><summary class="round" title="{{t "vs.teams"}}" aria-label="{{t "vs.teams"}}">{{icon "caret-down"}}</summary>
+    <div class="two">
+      <div class="vsteam"><h4>{{t "vs.my_team"}}</h4>{{range .Team}}{{template "vsplayer" .}}{{end}}</div>
+      <div class="vsteam foe"><h4>{{t "vs.opponents"}}</h4>{{range .Opponents}}{{template "vsplayer" .}}{{end}}</div>
+    </div>
+  </details>
 </li>
 {{end}}
 
 {{define "vsplayer"}}
-          <div class="pcard{{if .Me}} self{{end}}">
-            {{if .WeaponImg}}<img class="wpn" src="{{.WeaponImg}}" alt="" title="{{.Weapon}}" loading="lazy" width="48" height="48">{{else}}<span class="wpn"></span>{{end}}
-            <span class="pinfo">{{if .PID}}<a class="pname" href="/profil/{{.PID}}">{{.Name}}</a>{{else}}<b class="pname">{{.Name}}</b>{{end}}<small class="muted">{{.Weapon}}</small></span>
-            <span class="pstats"><span title="{{t "vs.kills"}} / {{t "vs.deaths"}}">🎯 {{.Kills}}{{if .Assists}} <small class="muted">({{.Assists}})</small>{{end}} · 💀 {{.Deaths}}</span><span title="{{t "vs.inked"}}">🖌️ {{.Inked}}</span></span>
-          </div>
+      <div class="pcard{{if .Me}} self{{end}}">
+        {{if .WeaponImg}}<img class="wpn" src="{{.WeaponImg}}" alt="" title="{{.Weapon}}" loading="lazy" width="48" height="48">{{else}}<span class="wpn"></span>{{end}}
+        <span class="pinfo">{{if .PID}}<a class="pname" href="/profil/{{.PID}}">{{.Name}}</a>{{else}}<b class="pname">{{.Name}}</b>{{end}}<small class="muted">{{.Weapon}}</small></span>
+        <span class="pstats nums"><span class="k" title="{{t "vs.kills"}}">{{icon "target"}}{{.Kills}}{{if .Assists}} <small>({{.Assists}})</small>{{end}}</span><span class="d" title="{{t "vs.deaths"}}">{{icon "skull"}}{{.Deaths}}</span><span class="p" title="{{t "vs.inked"}}">{{icon "drop"}}{{.Inked}}</span></span>
+      </div>
 {{end}}
 
 {{define "shift"}}
-    <li>
-      <div class="coop-top">
-        <b>{{.Stage}}</b>
-        <span class="muted"><time datetime="{{iso .PlayedAt}}">{{when .PlayedAt}}</time></span>
-      </div>
-      <div class="coop-stats">
-        <span class="egg gold" title="{{t "coop.golden"}}">{{.GoldenEggs}}</span>
-        <span class="egg" title="{{t "coop.eggs"}}">{{.PowerEggs}}</span>
-        <span title="{{t "coop.bosses_title"}}">🎯 {{t "coop.bosses" .BossKills}}</span>
-        <span>{{.Grade}} {{.GradePoints}} <em class="{{if lt .GradeChange 0}}down{{else if gt .GradeChange 0}}up{{end}}">({{if gt .GradeChange 0}}+{{end}}{{.GradeChange}})</em></span>
-        <span class="muted">{{.Score}} pts · {{.PayGrade}} %</span>
-        {{if .Replay}}<a class="btn small rp-link" href="/replay/{{.Replay}}">▶ {{t "replay.link"}}</a>{{end}}
-      </div>
-      <p class="muted small">{{range $i, $w := .Weapons}}{{if $i}} · {{end}}{{$w}}{{end}}{{if .Special}} · {{t "coop.special" .Special}}{{end}}{{if .Team}} · {{tpre "coop.with"}}{{range $i, $t := .Team}}{{if $i}}, {{end}}{{$t}}{{end}}{{tsuf "coop.with"}}{{end}}</p>
-      {{if .Kills}}<p class="kills">{{range .Kills}}<span>{{.Name}} ×{{.Count}}</span>{{end}}</p>{{end}}
-    </li>
+<li class="battle shift-row">
+  {{template "shot" dict "ID" .StageID "Win" true "Res" ""}}
+  <div class="bt">
+    <b>{{.Stage}}</b>
+    <small class="muted"><time data-ago datetime="{{iso .PlayedAt}}">{{when .PlayedAt}}</time> · {{.Score}} pts · {{.PayGrade}} %</small>
+    <span class="nums">
+      <span class="g" title="{{t "coop.golden"}}">{{icon "egg"}}{{.GoldenEggs}}</span>
+      <span class="e" title="{{t "coop.eggs"}}">{{icon "egg"}}{{.PowerEggs}}</span>
+      <span class="k" title="{{t "coop.bosses_title"}}">{{icon "target"}}{{t "coop.bosses" .BossKills}}</span>
+    </span>
+  </div>
+  <div class="score grade"><b>{{.Grade}} {{.GradePoints}}</b><b class="{{if lt .GradeChange 0}}down{{else if gt .GradeChange 0}}up{{end}}">{{if gt .GradeChange 0}}+{{end}}{{.GradeChange}}</b></div>
+  {{if .Replay}}<a class="round rp-link" href="/replay/{{.Replay}}" title="{{t "replay.shift"}}" aria-label="{{t "replay.shift"}}">{{icon "play"}}</a>{{end}}
+  <details class="teams"><summary class="round" title="{{t "friends.options"}}" aria-label="{{t "friends.options"}}">{{icon "caret-down"}}</summary>
+    <p class="muted small">{{range $i, $w := .Weapons}}{{if $i}} · {{end}}{{$w}}{{end}}{{if .Special}} · {{t "coop.special" .Special}}{{end}}{{if .Team}} · {{tpre "coop.with"}}{{range $i, $t := .Team}}{{if $i}}, {{end}}{{$t}}{{end}}{{tsuf "coop.with"}}{{end}}</p>
+    {{if .Kills}}<p class="kills">{{range .Kills}}<span>{{.Name}} ×{{.Count}}</span>{{end}}</p>{{end}}
+  </details>
+</li>
 {{end}}

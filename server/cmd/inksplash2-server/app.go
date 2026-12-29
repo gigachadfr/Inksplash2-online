@@ -506,11 +506,7 @@ func (w *Web) appRankings() any {
 		for _, p := range b.Periods {
 			y := period{Key: p.Key, Entries: []entry{}}
 			for _, e := range p.Entries {
-				z := entry{Pos: e.Pos, PID: e.PID, Name: e.Name, Value: e.Value, Battles: e.Battles}
-				if a := w.store.ByPID(e.PID); a != nil && e.PID != 0 {
-					z.Avatar = discordAvatarURL(a)
-				}
-				y.Entries = append(y.Entries, z)
+				y.Entries = append(y.Entries, entry{Pos: e.Pos, PID: e.PID, Name: e.Name, Value: e.Value, Battles: e.Battles, Avatar: e.Avatar})
 			}
 			x.Periods = append(x.Periods, y)
 		}

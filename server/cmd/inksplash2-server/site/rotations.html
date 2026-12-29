@@ -1,30 +1,24 @@
 {{define "content"}}{{with .Data}}
-<h1 class="tilt">{{t "nav.rotations"}}</h1>
+{{with .Fest}}{{if eq .State "running"}}{{template "festbanner" .}}{{end}}{{end}}
 
-{{with .Fest}}{{if eq .State "running"}}
-<a class="fest-banner" href="/festival" style="--a:{{(index .Teams 0).Color}};--b:{{(index .Teams 1).Color}}">
-  <span class="tag">{{t "fest.running"}}</span>
-  <strong>{{(index .Teams 0).Name}} <em>{{t "fest.versus"}}</em> {{(index .Teams 1).Name}}</strong>
-  <span>{{.Mode}}{{with .Stage}} · {{t "fest.special_stage"}} : {{.Name}}{{end}}</span>
-</a>
-{{end}}{{end}}
-
-<div class="rot-grid">
-<section class="card turf">
+<div class="views phone-views">
+<div class="seg" role="radiogroup" aria-label="{{t "nav.rotations"}}">
+  {{template "seg" dict "Name" "mode" "Icon" "drop" "Text" (rule "cPnt" "turf.title") "On" true}}
+  {{if .RankedKnown}}
+  {{template "seg" dict "Name" "mode" "Icon" "trophy" "Text" (t "mode.ranked")}}
+  {{template "seg" dict "Name" "mode" "Icon" "users-three" "Text" (t "mode.league")}}
+  {{else}}{{template "seg" dict "Name" "mode" "Icon" "trophy" "Text" (printf "%s · %s" (t "mode.ranked") (t "mode.league"))}}{{end}}
+  {{template "seg" dict "Name" "mode" "Icon" "fish" "Text" "Salmon Run"}}
+</div>
+<div class="panes rot-grid">
+<section class="card">
   <h2 class="sticker">{{rule "cPnt" "turf.title"}}</h2>
-  {{range $i, $p := .Turf}}
-  <div class="period">
-    <p class="when">{{if eq $i 0}}<b>{{t "rot.now"}}</b>{{else}}<b>{{t "rot.next"}}</b>{{end}}
-      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time>
-      {{if not $p.End.IsZero}}→ <time datetime="{{iso $p.End}}" data-fmt="time">{{when $p.End}}</time>{{end}}</p>
-    <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}</div>
-  </div>
-  {{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
+  {{range $i, $p := .Turf}}{{template "period" dict "First" (eq $i 0) "P" $p}}{{else}}<p class="muted">{{t "sched.unavailable"}}</p>{{end}}
 </section>
 
 {{if .RankedKnown}}
-{{template "ranked" dict "Title" (t "mode.ranked") "Class" "purple" "Phases" .Ranked}}
-{{template "ranked" dict "Title" (t "mode.league") "Class" "pink" "Phases" .League}}
+<section class="card"><h2 class="sticker purple">{{t "mode.ranked"}}</h2>{{range $i, $p := .Ranked}}{{template "period" dict "First" (eq $i 0) "P" $p "Rule" true}}{{end}}</section>
+<section class="card"><h2 class="sticker pink">{{t "mode.league"}}</h2>{{range $i, $p := .League}}{{template "period" dict "First" (eq $i 0) "P" $p "Rule" true}}{{end}}</section>
 {{else}}
 <section class="card">
   <h2 class="sticker purple">{{t "mode.ranked"}} · {{t "mode.league"}}</h2>
@@ -32,37 +26,31 @@
 </section>
 {{end}}
 
-<section class="card salmon" id="salmon">
+<section class="card" id="salmon">
   <h2 class="sticker orange">Salmon Run</h2>
   <div class="shift-grid">
   {{range $i, $p := .Coop}}
-  <div class="shift">
+  <div class="period">
     <p class="when">
-      {{if past $p.Start}}<span class="live"><i></i>{{tpre "salmon.open_closes"}}<time data-countdown datetime="{{iso $p.End}}">{{when $p.End}}</time>{{tsuf "salmon.open_closes"}}</span>
+      {{if past $p.Start}}<b class="live"><i class="dot"></i>{{tpre "salmon.open_closes"}}<time data-countdown datetime="{{iso $p.End}}">{{when $p.End}}</time>{{tsuf "salmon.open_closes"}}</b>
       {{else}}<b>{{tpre "salmon.in"}}<time data-countdown datetime="{{iso $p.Start}}">{{when $p.Start}}</time>{{tsuf "salmon.in"}}</b>{{end}}
-      <span class="muted"><time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> → <time datetime="{{iso $p.End}}">{{when $p.End}}</time></span>
+      <small><time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> – <time datetime="{{iso $p.End}}" data-after="{{iso $p.Start}}">{{when $p.End}}</time></small>
     </p>
-    <div class="shift-body">
-      <div class="stage wide{{with stageImg $p.Stage.ID}} pic{{end}}" style="--h:{{hue $p.Stage.ID}}{{with stageImg $p.Stage.ID}};background-image:url({{.}}){{end}}"><span>{{$p.Stage.Name}}</span></div>
-      <ul class="weapons">{{range $p.Weapons}}<li class="{{if lt .ID 0}}rand{{end}}">{{.Name}}</li>{{end}}</ul>
-    </div>
+    {{template "stage" $p.Stage}}
+    {{template "weapons" $p.Weapons}}
   </div>
   {{else}}<p class="muted">{{t "salmon.none"}}</p>{{end}}
   </div>
 </section>
 </div>
+</div>
 {{end}}{{end}}
 
-{{define "ranked"}}
-<section class="card ranked">
-  <h2 class="sticker {{.Class}}">{{.Title}}</h2>
-  {{range $i, $p := .Phases}}
+{{define "period"}}{{$p := .P}}
   <div class="period">
-    <p class="when">{{if eq $i 0}}<b>{{t "rot.now"}}</b>{{else}}<b>{{t "rot.next"}}</b>{{end}}
-      · <span class="rule">{{$p.Mode}}</span>
-      · <time datetime="{{iso $p.Start}}">{{when $p.Start}}</time> → <time datetime="{{iso $p.End}}" data-fmt="time">{{when $p.End}}</time></p>
-    <div class="stages">{{range $p.Stage}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}</div>
+    <p class="when"><b{{if .First}} class="live"{{end}}>{{if .First}}{{t "rot.now"}}{{else}}{{t "rot.next"}}{{end}}{{if .Rule}} · <span class="rule">{{$p.Mode}}</span>{{end}}</b>
+      <small><time datetime="{{iso $p.Start}}">{{when $p.Start}}</time>{{if not $p.End.IsZero}} – <time datetime="{{iso $p.End}}" data-after="{{iso $p.Start}}">{{when $p.End}}</time>{{end}}</small></p>
+    {{if and .First (not $p.End.IsZero)}}<i class="lapse" data-from="{{iso $p.Start}}" data-to="{{iso $p.End}}"></i>{{end}}
+    <div class="stages">{{range $p.Stage}}{{template "stage" .}}{{end}}</div>
   </div>
-  {{end}}
-</section>
 {{end}}

@@ -118,7 +118,7 @@ func (w *Web) telemetryRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /admin/performances", func(rw http.ResponseWriter, r *http.Request) {
 		if w.admin(rw, r) != nil {
-			w.render(rw, r, "admin-perf", "Performances", "", w.telemetry.summary())
+			w.render(rw, r, "admin-perf", "Performances", "admin", w.telemetry.summary())
 		}
 	})
 	mux.HandleFunc("DELETE /api/telemetry", func(rw http.ResponseWriter, r *http.Request) {

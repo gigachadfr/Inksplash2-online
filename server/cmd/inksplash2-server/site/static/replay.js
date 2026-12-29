@@ -18,6 +18,24 @@
     if (text !== undefined) e.textContent = text;
     return e;
   }
+  // the page's icons (icons.go): in the page, and drawn on the map at the height of 15 px text
+  function ico(name) {
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    s.setAttribute("class", "i i-" + name); s.setAttribute("aria-hidden", "true"); u.setAttribute("href", "#i-" + name); s.appendChild(u);
+    return s;
+  }
+  var shapes = {};
+  function drawIco(name, x, y, size, c) {
+    var p = document.querySelector("#i-" + name + " path");
+    if (!shapes[name] && p) shapes[name] = new Path2D(p.getAttribute("d"));
+    if (!shapes[name]) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(size / 256, size / 256); ctx.fillStyle = c; ctx.fill(shapes[name]); ctx.restore();
+  }
+  function num(parent, cls, icon, title) { // an icon and its number; returns the number's element
+    var s = el("span", cls), n = document.createTextNode("0");
+    s.title = title; s.appendChild(ico(icon)); s.appendChild(n); parent.appendChild(s);
+    return n;
+  }
   function time(f) { var s = Math.floor(f / 60); return Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2); }
 
   // the teams' colours: this battle's own, as the game showed them; lighter where a dark one could not be read
@@ -245,6 +263,11 @@
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
+  function inside(text, x) { // the middle of a name that would be cut by the side of the picture
+    ctx.font = "700 13px Rubik, system-ui, sans-serif";
+    var w = ctx.measureText(text).width / 2 + 5;
+    return Math.max(w, Math.min(W - w, x));
+  }
   function label(text, x, y, c, size, alpha) {
     ctx.font = "700 " + size + "px Rubik, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.globalAlpha = alpha; ctx.lineJoin = "round";
@@ -459,18 +482,18 @@
     });
     rows.reverse().slice(0, small ? 2 : 4).forEach(function (l) {
       var e = l[0], d = l[1] / Math.max(1, speed / 2), p = bySlot[e.s], q = bySlot[e.o], bits = [], w = 22, x, k = Math.min(1, d / 10), o = Math.min(1, (260 - d) / 40);
-      if (e.t === "boss") bits.push(["💥", "#fff"], [e.w, "#ffb3a6"]);
+      if (e.t === "boss") bits.push(["", "#ff8f29", 0, "fish"], [e.w, "#ffb3a6"]);
       else if (!p) return;
-      else if (e.t === "egg") bits.push(["🥚", "#fff"], [p.name, name(p)], ["+" + e.v, EGG]);
-      else if (e.t === "death" && q) bits.push([q.name, name(q)], ["🎯", "#fff"], [p.name, name(p)]);
-      else bits.push([e.t === "special" ? "✨" : e.t === "death" ? "💀" : "🌊", "#fff"], [p.name, name(p)]);
+      else if (e.t === "egg") bits.push(["", EGG, 0, "egg"], [p.name, name(p)], ["+" + e.v, EGG]);
+      else if (e.t === "death" && q) bits.push([q.name, name(q)], ["", "#fff", 0, "target"], [p.name, name(p)]);
+      else bits.push(["", e.t === "special" ? "#ffe14d" : e.t === "death" ? "#ff5e6b" : "#2edbfa", 0, e.t === "special" ? "sparkle" : e.t === "death" ? "skull" : "waves"], [p.name, name(p)]);
       ctx.font = "700 13px Rubik, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      bits.forEach(function (b) { b[2] = ctx.measureText(b[0]).width; w += b[2] + 6; });
+      bits.forEach(function (b) { b[2] = b[3] ? 16 : ctx.measureText(b[0]).width; w += b[2] + 6; });
       x = W - 12 - w + (1 - k) * (1 - k) * 60;
       ctx.globalAlpha = o * k * .88; ctx.fillStyle = "#14101d";
       ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w - 4, 28, 14); else ctx.rect(x, y, w - 4, 28); ctx.fill();
       ctx.globalAlpha = o * k; x += 11;
-      bits.forEach(function (b) { ctx.fillStyle = b[1]; ctx.fillText(b[0], x, y + 15); x += b[2] + 6; });
+      bits.forEach(function (b) { if (b[3]) drawIco(b[3], x, y + 6, 16, b[1]); else { ctx.fillStyle = b[1]; ctx.fillText(b[0], x, y + 15); } x += b[2] + 6; });
       ctx.globalAlpha = 1; y += 33 * k;
     });
   }
@@ -565,8 +588,8 @@
         ctx.lineWidth = g >= 1 ? 3.5 + Math.sin(frame / 6) : 2.5; ctx.strokeStyle = "#ffe14d"; ctx.stroke();
       }
       if (coop && step(p.coop.carry, frame)) egg(s[0] + R * .85, s[1] - R * .95 + Math.sin(frame / 9), R * .55);
-      if (!small || players.length < 5) label(p.name, s[0], s[1] + R + 6, "#fff", 13, 1);
-      if (up && frame - up[0] < 100) { a = Math.min(1, (frame - up[0]) / 10); label("✨ " + T.special, s[0], s[1] - R * 2 - 18 * a, "#ffe14d", 13 + 2 * a, Math.min(1, (100 - frame + up[0]) / 25)); }
+      if (!small || players.length < 5) label(p.name, inside(p.name, s[0]), s[1] + R + 6, "#fff", 13, 1);
+      if (up && frame - up[0] < 100) { a = Math.min(1, (frame - up[0]) / 10); label(T.special, s[0], s[1] - R * 2 - 18 * a, "#ffe14d", 13 + 2 * a, Math.min(1, (100 - frame + up[0]) / 25)); }
     });
     if (coop) hud(small);
     feed(small);
@@ -630,18 +653,18 @@
       p.down.forEach(function (d) { if (d[0] <= frame) n[1]++; });
       p.card.classList.toggle("dead", dead);
       if (coop) {
-        p.points.textContent = "🟠 " + step(p.coop.power, frame); p.score.textContent = "🥚 " + step(p.coop.golden, frame) + " · 💀 " + n[1];
+        p.points.data = step(p.coop.power, frame); p.score.data = step(p.coop.golden, frame); p.falls.data = n[1];
         i = Math.max(0, at(p.coop.weapons, frame));
         if (p.wpn && p.coop.images && p.shown !== i) { p.shown = i; p.wpn.src = p.coop.images[i]; }
         return;
       }
-      p.points.textContent = "🖌️ " + (i < 0 ? 0 : p.painted[i][1]);
-      p.score.textContent = "🎯 " + n[0] + " · 💀 " + n[1];
+      p.points.data = i < 0 ? 0 : p.painted[i][1];
+      p.score.data = n[0]; p.falls.data = n[1];
       p.inkBar.style.transform = "scaleX(" + (dead ? 0 : value(p.ink, frame)) + ")";
       p.gaugeBar.style.transform = "scaleX(" + value(p.special, frame) + ")";
     });
     clock.textContent = time(frame) + " / " + time(data.frames);
-    range.value = Math.round(frame);
+    range.value = Math.round(frame); range.style.setProperty("--p", frame / data.frames * 100 + "%");
     var now = -1;
     log.forEach(function (l, k) { if (l.f <= frame) now = k; });
     log.forEach(function (l, k) { l.li.classList.toggle("now", k === now); l.li.classList.toggle("later", l.f > frame); });
@@ -652,7 +675,7 @@
     return [b, f];
   }
   function buildCard(p) {
-    var c = el("div", "pcard"), w, info = el("span", "pinfo"), name, s = el("span", "pstats");
+    var c = el("div", "pcard"), w, info = el("span", "pinfo"), name, s = el("span", "pstats nums");
     if (p.image) { w = el("img", "wpn"); w.src = p.image; w.alt = ""; w.title = p.weapon; w.onerror = function () { w.style.visibility = "hidden"; }; }
     else w = el("span", "wpn");
     if (p.pid) { name = el("a", "pname", p.name); name.href = "/profil/" + p.pid; } else name = el("b", "pname", p.name);
@@ -663,9 +686,9 @@
       info.appendChild(ink[0]); info.appendChild(gauge[0]);
       p.inkBar = ink[1]; p.gaugeBar = gauge[1];
     }
-    p.score = el("span"); p.score.title = (coop ? T.golden : T.kills) + " / " + T.deaths;
-    p.points = el("span"); p.points.title = coop ? T.power : T.inked;
-    s.appendChild(p.score); s.appendChild(p.points);
+    p.score = coop ? num(s, "g", "egg", T.golden) : num(s, "k", "target", T.kills);
+    p.falls = num(s, "d", "skull", T.deaths);
+    p.points = coop ? num(s, "e", "egg", T.power) : num(s, "p", "drop", T.inked);
     c.appendChild(w); c.appendChild(info); c.appendChild(s);
     p.card = c;
     root.querySelector(".rp-team.t" + p.team).appendChild(c);
@@ -682,13 +705,13 @@
       b.type = "button";
       b.appendChild(el("span", "rp-at", time(e.f)));
       if (e.t === "wave" || e.t === "clear") b.appendChild(el("b", "rp-wave", e.t === "wave" ? T.wave.replace("%d", e.v) : T.clear));
-      else if (e.t === "boss") { b.appendChild(el("span", "", "💥")); b.appendChild(el("b", "", e.w)); b.appendChild(el("small", "muted", T.boss)); }
-      else if (e.t === "egg") { b.appendChild(el("span", "", "🥚")); b.appendChild(tagged(e.s)); b.appendChild(el("small", "muted", "+" + e.v)); }
+      else if (e.t === "boss") { b.appendChild(ico("fish")); b.appendChild(el("b", "", e.w)); b.appendChild(el("small", "muted", T.boss)); }
+      else if (e.t === "egg") { b.appendChild(ico("egg")); b.appendChild(tagged(e.s)); b.appendChild(el("small", "muted", "+" + e.v)); }
       else if (e.t === "death" && e.o >= 0) {
-        b.appendChild(tagged(e.o)); b.appendChild(el("span", "", "🎯")); b.appendChild(tagged(e.s));
+        b.appendChild(tagged(e.o)); b.appendChild(ico("target")); b.appendChild(tagged(e.s));
         if (e.w) b.appendChild(el("small", "muted", e.w));
       } else {
-        b.appendChild(el("span", "", e.t === "special" ? "✨" : e.t === "death" ? "💀" : "🌊")); b.appendChild(tagged(e.s));
+        b.appendChild(ico(e.t === "special" ? "sparkle" : e.t === "death" ? "skull" : "waves")); b.appendChild(tagged(e.s));
         if (e.t !== "death") b.appendChild(el("small", "muted", T[e.t]));
       }
       b.onclick = function () { seek(e.f - 90); root.scrollIntoView({ block: "start" }); };
@@ -704,7 +727,7 @@
   function set(on) {
     if (on && frame >= data.frames) frame = 0;
     playing = on; last = 0;
-    play.textContent = on ? T.pause : T.play;
+    play.classList.toggle("on", on); play.lastElementChild.textContent = on ? T.pause : T.play; play.setAttribute("aria-label", on ? T.pause : T.play);
     big.hidden = on || frame > 0;
     if (on) requestAnimationFrame(tick);
   }

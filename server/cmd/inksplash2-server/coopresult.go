@@ -236,6 +236,7 @@ type coopKill struct {
 type coopView struct {
 	PlayedAt    time.Time
 	Stage       string
+	StageID     int64
 	Weapons     []string
 	Special     string
 	GoldenEggs  uint32
@@ -264,7 +265,7 @@ func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 	names := w.sched.NamesFor(lang)
 	var out []coopView
 	w.eachShift(pid, n, func(c *CoopResult) {
-		v := coopView{PlayedAt: c.PlayedAt, Stage: nameOr(names.CoopStages, c.Stage, "Salmon Run"),
+		v := coopView{PlayedAt: c.PlayedAt, StageID: c.Stage, Stage: nameOr(names.CoopStages, c.Stage, "Salmon Run"),
 			Special: nameOr(names.Specials, c.Me.Special, ""), GoldenEggs: c.Me.GoldenEggs, PowerEggs: c.Me.PowerEggs,
 			Waves: len(c.Waves), Grade: nameOr(names.Grades, c.Grade, ""), GradePoints: c.GradePoints, GradeChange: c.GradeChange,
 			Score: c.Score, PayGrade: c.PayGrade}
