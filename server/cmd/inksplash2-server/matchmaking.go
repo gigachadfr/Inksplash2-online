@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -58,9 +60,10 @@ type Session struct {
 	Codeword          string
 	Participants      []uint64
 	Created           time.Time
-	Opened            bool   // its host opened it at least once (a new versus session starts closed: awaitOpening)
-	Camp              uint32 // Splatfest versus session: attribute 3 when it was created (campMatches)
-	Auto              bool   // made by a search, not by a player who opens a room (crossinput.go)
+	Opened            bool      // its host opened it at least once (a new versus session starts closed: awaitOpening)
+	Camp              uint32    // Splatfest versus session: attribute 3 when it was created (campMatches)
+	Auto              bool      // made by a search, not by a player who opens a room (crossinput.go)
+	Over              time.Time // its battle has just ended, it opens again soon (inBattle)
 }
 
 type matchmaker struct {
@@ -334,6 +337,66 @@ var (
 	teamOpeningWait = 20 * time.Second // Splatfest versus sessions
 )
 
+// Attribute 3 of an ordinary battle's session: 0 = it takes players, 1 = its battle is on; searches ask for 0. The host sends
+// the start time (UpdateMatchmakeSessionPart, partStarted) when the battle ends, then writes 0 when the players are back in the
+// lobby, 30-80 s later (live, 2026-12-28). A search in between waits for that instead of making a session nobody else is in.
+const reopeningWait = 110 * time.Second
+
+func (s *Session) ordinary() bool {
+	return !s.festVersus() && s.GameMode != coopMode && len(s.Attribs) > campAttrib
+}
+func (s *Session) inBattle() bool { return s.ordinary() && s.Attribs[campAttrib] == 1 }
+func (s *Session) reopening() bool {
+	return s.inBattle() && s.Open && !s.Over.IsZero() && time.Since(s.Over) < reopeningWait
+}
+
+// free: the session as it will be once its battle is over
+func (s *Session) free() *Session {
+	cp := *s
+	cp.Attribs = slices.Clone(s.Attribs)
+	cp.Attribs[campAttrib] = 0
+	return &cp
+}
+
+// othersFor: players in the other sessions pid's search could have led to: waiting for players, or in a battle after which it
+// will. (The game asks when nobody has joined it, to know whether searching again is worth it.)
+func (a *App) othersFor(pid uint64) int {
+	a.mm.mu.Lock()
+	defer a.mm.mu.Unlock()
+	var mine *Session
+	for _, s := range a.mm.sessions {
+		if s.ordinary() && s.Auto && slices.Contains(s.Participants, pid) {
+			mine = s
+		}
+	}
+	if mine == nil {
+		return 0
+	}
+	n := 0
+	for _, s := range a.mm.sessions {
+		if s == mine || !s.ordinary() || !s.Auto || !s.Open || len(s.Participants) >= int(s.MaxP) || !a.controlsAllow(s, pid) {
+			continue
+		}
+		if (criteria{}).matchesLoose(s.free(), mine.free(), 1) {
+			n += len(s.Participants)
+		}
+	}
+	return n
+}
+
+func (w *Web) matchOthers(rw http.ResponseWriter, r *http.Request) {
+	me := w.gameAccount(rw, r)
+	if me == nil {
+		return
+	}
+	n := 0
+	if w.app != nil {
+		n = w.app.othersFor(me.PID)
+	}
+	log.Printf("[match] pid %d is alone at the end of the countdown: %d other player(s) in this mode", me.PID, n)
+	io.WriteString(rw, strconv.Itoa(n)+"\n")
+}
+
 func (s *Session) openingWait() time.Duration {
 	if s.festVersus() {
 		return teamOpeningWait
@@ -350,14 +413,22 @@ func (a *App) awaitOpeningLocked(src *Session, crit []criteria, count uint16, pi
 		cp.Open = cp.Open || opened
 		return slices.ContainsFunc(crit, func(cr criteria) bool { return cr.matches(&cp, count) || cr.matchesLoose(&cp, src, count) })
 	}
-	for until := time.Now().Add(src.openingWait()); time.Now().Before(until); {
+	start, told := time.Now(), false
+	for {
 		var soon *Session
 		for _, s := range a.mm.sessions {
 			if fits(s, false) {
 				return // an open one is there
 			}
-			if !s.Open && !s.Opened && time.Since(s.Created) < s.openingWait() && fits(s, true) {
+			if !s.Open && !s.Opened && time.Since(s.Created) < s.openingWait() && time.Since(start) < src.openingWait() && fits(s, true) {
 				soon = s
+			}
+			if s.reopening() && fits(s.free(), false) {
+				soon = s
+				if !told {
+					told = true
+					log.Printf("[match] pid %d waits for session %d, back from its battle soon", pids[0], s.ID)
+				}
 			}
 		}
 		if soon == nil {
@@ -701,6 +772,9 @@ func (a *App) registerMatchmaking() {
 			if i := int(idx) - 1; i >= 0 && i < len(s.Attribs) {
 				log.Printf("[match] session %d: attribute %d: %d -> %d", gid, i, s.Attribs[i], v)
 				s.Attribs[i] = v
+				if i == campAttrib {
+					s.Over = time.Time{}
+				}
 			}
 			return ok
 		}
@@ -1095,6 +1169,9 @@ func (u *sessionPart) apply(s *Session) {
 	}
 	if f&partStarted != 0 {
 		s.Started = u.Started
+		if s.inBattle() {
+			s.Over = time.Now()
+		}
 	}
 	if f&partUserPassword != 0 {
 		s.UserPassword = u.UserPassword

@@ -19,9 +19,11 @@ string notes_path() { return state("notes.json"); }
 void save_notes() {
     if (g_shot_page >= 0) return;
     string o = "[";
-    for (auto& n : g_notes)
+    for (auto& n : g_notes) {
+        if (n.type == "online") continue;   // (true for a few minutes only: never kept)
         o += string(o.size() > 1 ? ",\n " : "\n ") + "{\"id\":" + json_quote(n.id) + ",\"type\":" + json_quote(n.type) + ",\"title\":" + json_quote(n.title) + ",\"text\":" + json_quote(n.text) +
              ",\"at\":" + std::to_string(n.at) + ",\"read\":" + (n.read ? "true" : "false") + ",\"page\":" + std::to_string((int)n.page) + ",\"arg\":" + std::to_string(n.arg) + ",\"tab\":" + json_quote(n.tab) + ",\"who\":" + json_quote(n.who) + "}";
+    }
     write_file(notes_path(), o + "\n]\n");
 }
 void load_notes() {
@@ -34,8 +36,13 @@ void load_notes() {
         n.id = x["id"].str(), n.type = x["type"].str(), n.title = x["title"].str(), n.text = x["text"].str(), n.tab = x["tab"].str(), n.who = x["who"].str();
         n.at = x["at"].i(), n.read = x["read"].b(), n.arg = x["arg"].u();
         n.page = (Page)std::clamp<int64_t>(x["page"].i(), 0, PG_COUNT - 1);
-        g_notes.push_back(n);
+        if (n.type != "online" && !(n.read && now_s() - n.at > 14 * 86400)) g_notes.push_back(n);   // (read two weeks ago: gone)
     }
+}
+// "is online": nothing during a game nor after it, one line per friend, gone after a quarter of an hour or when they leave
+void drop_online(uint64_t pid) {   // (0: the old ones)
+    auto old = [&](const Note& n) { return n.type == "online" && (pid ? n.arg == pid : now_s() - n.at > 900); };
+    g_notes.erase(std::remove_if(g_notes.begin(), g_notes.end(), old), g_notes.end());
 }
 string icon_file() {   // (the notification's picture, on Linux)
     static string f;
@@ -87,6 +94,10 @@ void note_add(const string& type, const string& id, const string& title, const s
     for (auto& t : note_types())
         if (type == t.type) def = t.def;
     if (!C.on("note_" + type, def)) return;
+    if (type == "online") {
+        if (G.running || G.starting || plat::runs("inksplash2")) return;
+        drop_online(arg);
+    }
     bool all = type == "update" || type == "build" || type == "news" || type == "fest";
     g_notes.push_front({id, type, title, text, now_s(), false, page, arg, tab, all ? "" : who_now()});
     while (g_notes.size() > 60) g_notes.pop_back();
@@ -182,6 +193,7 @@ void compare(const J& f) {   // what changed since the last time
             auto it = g_s.on.find(pid);
             if (it != g_s.on.end() && !it->second && on)
                 note_add("online", "online-" + std::to_string(pid) + "-" + std::to_string(now_s() / 600), TF("note.online", p["name"].str().c_str()), presence_text(p), PG_PROFILE, pid);
+            if (!on) drop_online(pid);
             g_s.on[pid] = on;
         }
         g_s.in = in;
@@ -247,6 +259,8 @@ void notify_frame() {
         g_during_game = 0;
     }
     was = G.running;
+    static double next_drop = 0;
+    if (anim::now() >= next_drop) next_drop = anim::now() + 30, drop_online(0);
     string who = who_now();
     static bool had = false;
     if (who != g_who || (!had && net::available())) {   // (another account, or the connection's program started again)

@@ -320,6 +320,51 @@ func TestFestivalCamps(t *testing.T) {
 	}
 }
 
+// A search right after a battle waits for the lobby to open again; during a battle, or for other modes, it does not.
+func TestReopening(t *testing.T) {
+	a := &App{rmc: map[uint16]map[uint32]rmcMethod{}}
+	a.online.conns = map[uint64]*prudp.Conn{}
+	a.registerMatchmaking()
+	search := func(pid uint64, attr5 uint32) *Session {
+		src := &Session{GameMode: 0, Attribs: []uint32{0, 0, 0, 0, 7, attr5}, MinP: 1, MaxP: 8, SystemType: 1, Open: true, Flags: 0xa10}
+		cr := criteria{GameMode: "0", MinP: "1", MaxP: "8", SystemType: "1", Attribs: []string{"", "", "", "0", "7", strconv.Itoa(int(attr5))}, VacantOnly: true, ExcludeLocked: true}
+		return a.autoMatchmake(&prudp.Conn{PID: pid}, src, []criteria{cr}, "", 1, nil, 0)
+	}
+	attr3 := func(s *Session, v byte) {
+		var w nex.Writer
+		a.rmc[protoMatchmakeExtension][8].fn(&prudp.Conn{PID: s.Owner}, nex.NewReader([]byte{byte(s.ID), 0, 0, 0, 4, 0, 0, 0, v, 0, 0, 0}), &w)
+	}
+	s := search(1, 20)
+	if search(2, 30) != s {
+		t.Fatal("two players of the same mode must meet")
+	}
+	attr3(s, 1)
+	t0 := time.Now()
+	alone := search(3, 20)
+	if alone == s || time.Since(t0) > 500*time.Millisecond {
+		t.Fatal("a session in battle must not take, nor delay, a search")
+	}
+	if n := a.othersFor(3); n != 2 {
+		t.Fatalf("%d other players, want 2", n)
+	}
+	a.leave(3)
+	(&sessionPart{Flags: partStarted}).apply(s) // the battle has ended
+	go func() { time.Sleep(300 * time.Millisecond); attr3(s, 0) }()
+	t0 = time.Now()
+	if search(3, 20) != s || time.Since(t0) < 250*time.Millisecond {
+		t.Fatal("the search must wait for the lobby to open again")
+	}
+	if n := a.othersFor(3); n != 0 {
+		t.Fatalf("%d other players, want 0", n)
+	}
+	attr3(s, 1)
+	(&sessionPart{Flags: partStarted}).apply(s)
+	s.Over = s.Over.Add(-reopeningWait)
+	if search(4, 20) == s {
+		t.Fatal("a lobby that never opens again must not hold a search")
+	}
+}
+
 func (a *App) sessionOf(pid uint64) *Session {
 	for _, s := range a.mm.sessions {
 		if slices.Contains(s.Participants, pid) {

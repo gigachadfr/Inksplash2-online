@@ -641,48 +641,94 @@ HLE_AS(crypto_DecryptAes128Cbc, "_ZN2nn6crypto16DecryptAes128CbcEPvmPKvmS3_mS3_m
 // Hooked (gen.py --hook 36e150): when that timer is at 0 the host raises "close now", and cTimeout is held off (the timer
 // reads 1 frame during the state's own update) so every client waits for the host's close; nothing starts before the
 // countdown ends (a full session still starts at once, as in the game). INKSPLASH_MATCH_COUNTDOWN=0: the game's behaviour.
+// Only a countdown seen running in this stay in cMatching can end (2026-12-29): the players of a battle come back here with
+// the timer of the previous round, still at 0 until the host's new one arrives (0x37a06c publishes it through the session's
+// clones, a frame or more later). Taken for an ended countdown, the next battle started at once and the session was open to
+// other players for 1-2 s instead of 90. Should no new countdown come within a second, the host starts it.
+// Nobody else at the end: a battle alone, unless the server knows of other players in the same mode (GET /api/match/others,
+// asked shortly before): then the game searches again by itself (state 0x19 cDisconnectReAutoMatch, then 2), up to 4 times.
+// Two groups one battle out of step never met otherwise.
+namespace {
+u64 fes_call(Ctx* c, u32 fn, u64 a = 0, u64 b = 0);
+std::atomic<int> g_others{-1};   // -1: not asked, or the server has not answered
+void ask_others() {
+    g_others = -1;
+    std::thread([] {
+        std::string body, tok = inks_account_token();
+        if (!tok.empty() && inks_api("GET", "/api/match/others", tok, "", &body) == 200) g_others = atoi(body.c_str());
+    }).detach();
+}
+}
 void f_36e150_orig(Ctx* __restrict c) __attribute__((weak));
 void hook_f_36e150(Ctx* __restrict c) {
     if (!f_36e150_orig) return;
+    using clk = std::chrono::steady_clock;
     static const bool on = [] {
         const char* e = getenv("INKSPLASH_MATCH_COUNTDOWN");
         bool v = !(e && *e && atoi(e) == 0);
-        printf("[match] matchmaking countdown: %s\n", v ? "the match starts with the players present (2 or more) when the game's countdown ends"
+        printf("[match] matchmaking countdown: %s\n", v ? "the match starts with the players present when the game's countdown ends"
                                                          : "off (the game's behaviour: full sessions only, timeout at 0)");
         return v;
     }();
-    u64 me = c->x[0];
-    u64 tm = on ? ld64(me + 0x70) : 0;
-    u32 fl = tm ? ld32(tm + 0x24) : 0;
-    bool ended = tm && (fl >> 24) && (fl & 0xff) && ld32(tm + 0x18) == 0;
+    static u64 seq = 0;
+    static clk::time_point t0, last, restarted;
+    static bool ran = false, asked = false;
+    static int again = 0;
+    const u64 me = c->x[0];
+    const auto now = clk::now();
+    if (me != seq || now - last > std::chrono::seconds(1)) {   // (a new stay in cMatching)
+        if (now - last > std::chrono::minutes(2)) again = 0;
+        seq = me; t0 = restarted = now;
+        ran = asked = false;
+    }
+    last = now;
+    const u64 tm = on ? ld64(me + 0x70) : 0;
+    const u32 fl = tm ? ld32(tm + 0x24) : 0, left = tm ? ld32(tm + 0x18) : 0;
+    const bool running = tm && (fl >> 24) && (fl & 0xff);
+    if (running && left) ran = true;
+    const bool ended = running && !left && ran, stale = running && !left && !ran;
+    if (stale && now - restarted > std::chrono::seconds(1)) {
+        if (restarted == t0) printf("[match] no new countdown after %.1f s: starting it\n", std::chrono::duration<double>(now - t0).count());
+        restarted = now;
+        const Ctx keep = *c;
+        st32(tm + 0x10, 5400);
+        fes_call(c, 0x37a06c, tm);   // (the host's clone only)
+        *c = keep;
+    }
     {   // the timer as the game keeps it, every ~10 s in cMatching (the first reports check the offsets above)
         static u64 calls = 0;
         static int nlog = 0;
         if (tm && calls++ % 600 == 0 && nlog < 40) {
             nlog++;
-            printf("[match] game countdown: %u of %u frames left, flags %08x, players %u-%u\n", ld32(tm + 0x18), ld32(tm + 0x10), fl,
+            printf("[match] game countdown: %u of %u frames left, flags %08x, players %u-%u\n", left, ld32(tm + 0x10), fl,
                    ld32(me + 0x7c), ld32(me + 0x80));
         }
     }
+    auto alone = [&] { const Ctx keep = *c; const u32 n = (u32)fes_call(c, 0x19f294c); *c = keep; return n <= 1; };
+    if (ran && !asked && left < 300 && alone()) { asked = true; ask_others(); }
+    if (ended && asked && again < 4 && g_others > 0 && alone()) {
+        again++;
+        printf("[match] nobody came, %d other player(s) in this mode: searching again (%d)\n", g_others.load(), again);
+        ran = asked = false;
+        const Ctx keep = *c;
+        fes_call(c, 0x19f8578, me + 8, 0x19);
+        *c = keep;
+        return;
+    }
     // safety net: the game's own timeout test above is what fires; should it never hold (a countdown the game does not run),
-    // the old rule after 150 s in cMatching (the game's countdowns are 91 s), logged, so matches still start below 8 players
-    static u64 seq = 0;
-    static std::chrono::steady_clock::time_point t0, last;
-    auto now = std::chrono::steady_clock::now();
-    if (me != seq || now - last > std::chrono::seconds(1)) { seq = me; t0 = now; }   // (a new stay in cMatching)
-    last = now;
-    bool late = on && !ended && now - t0 >= std::chrono::seconds(150);
+    // the old rule after 200 s in cMatching (the game's countdowns are 90 s), logged, so matches still start below 8 players
+    const bool late = on && !ended && now - t0 >= std::chrono::seconds(200);
     if (ended || late) {
         u32 f = ld32(me + 0xb8);
         if (!(f & 0x100)) {
             st32(me + 0xb8, f | 0x100);   // (read by FUN_710036d574 on the host only)
             printf(ended ? "[match] countdown over: the match starts with the players present\n"
-                         : "[match] 150 s in matchmaking without the game's countdown ending: the match starts with the players present\n");
+                         : "[match] 200 s in matchmaking without the game's countdown ending: the match starts with the players present\n");
         }
-        if (ended) st32(tm + 0x18, 1);   // (not cTimeout while the close is pending)
     }
+    if (ended || stale) st32(tm + 0x18, 1);   // (not cTimeout while the close, or the new countdown, is pending)
     f_36e150_orig(c);
-    if (ended && ld32(tm + 0x18) == 1) st32(tm + 0x18, 0);   // (the display stays at 0)
+    if ((ended || stale) && ld32(tm + 0x18) == 1) st32(tm + 0x18, 0);   // (the display stays at 0)
 }
 
 // ---- Splatfest with teams of fewer than 4 (2026-12-25). In a Splatfest the same sequence has two steps: a team of one camp
@@ -697,7 +743,7 @@ void hook_f_36e150(Ctx* __restrict c) {
 // These states are only called through the function table, so they are replaced there (no gen.py --hook, main unchanged).
 // 0xe and 0xf are the game's code (0x36b82c, 0x36b964) call for call, with the two sizes above.
 namespace {
-u64 fes_call(Ctx* c, u32 fn, u64 a = 0, u64 b = 0) {
+u64 fes_call(Ctx* c, u32 fn, u64 a, u64 b) {
     const u64 lr = c->x[30];
     c->x[0] = a; c->x[1] = b;
     call_ind(c, FTAB_BASE + fn);
@@ -811,8 +857,54 @@ void fes_match(Ctx* c) {                                                        
 }
 }   // namespace
 
+// ---- the news of the two idols at the start (2026-12-29). The game shows them each time it is started. Here: once per
+// rotation, so not again when the game is started again before the stages change. The plaza's title page (0x1168c44, once A is
+// pressed) asks 0x114cfc4 whether there is news to show; its last answer is yes when the plaza was opened by a start of the game
+// (kind 1 at [0x7102cfcf88] + 0x1428). That kind is hidden from it when the news of this rotation were already seen; news of a
+// Splatfest or of Salmon Run, the first start and a rotation that changes during the game (0x1149794) are answered before and
+// stay as they are. INKSPLASH_NEWS_ONCE=0: the game's behaviour.
+const char* fs_user_dir();   // (hle_fs.cpp)
+namespace {
+GuestFn news_orig_title, news_orig_start;
+long long news_seen = -1;   // the last rotation whose news were shown (stages change every 2 hours, UTC)
+long long news_rotation() { return (long long)time(nullptr) / 7200; }
+std::string news_file() { return std::string(fs_user_dir()) + "/news_seen.txt"; }
+int plaza_state(u64 plaza) { const u64 sm = plaza ? ld64(plaza + 0x340) : 0; return sm ? (int)ld32(sm + 0x10) : -1; }   // (5: cNews)
+void news_shown() {
+    news_seen = news_rotation();
+    if (FILE* f = fopen(news_file().c_str(), "w")) { fprintf(f, "%lld\n", news_seen); fclose(f); }
+}
+void news_title(Ctx* c) {
+    const u64 link = ld64(c->x[0] + 0x10), plaza = link ? ld64(link + 0x20) : 0;
+    const u64 p = ld64(0x7102cfcf88ull), start = p ? ld64(p) : 0;
+    const int before = plaza_state(plaza);
+    const bool skip = start && ld32(start + 0x1428) == 1 && news_seen == news_rotation();
+    if (skip) st32(start + 0x1428, 0);
+    news_orig_title(c);
+    if (skip && ld32(start + 0x1428) == 0) st32(start + 0x1428, 1);
+    const int now = plaza_state(plaza);
+    if (now == before) return;
+    if (now == 5) news_shown();
+    else if (skip) printf("[news] the news of this rotation were already seen: straight to the Square\n");
+}
+void news_start(Ctx* c) {
+    const u64 plaza = c->x[0];
+    news_orig_start(c);
+    if (plaza_state(plaza) == 5) news_shown();
+}
+void news_install() {
+    if (const char* e = getenv("INKSPLASH_NEWS_ONCE"); e && *e == '0') return;
+    GuestFn &title = g_ftab[0x1168c44 >> 2], &start = g_ftab[0x1149794 >> 2];
+    if (!title || !start) { printf("[news] the plaza's title page was not found\n"); return; }
+    if (FILE* f = fopen(news_file().c_str(), "r")) { if (fscanf(f, "%lld", &news_seen) != 1) news_seen = -1; fclose(f); }
+    news_orig_title = title; news_orig_start = start;
+    title = news_title; start = news_start;
+}
+}   // namespace
+
 // rt_main.cpp, once the function table is filled. INKSPLASH_FEST_SMALL_TEAMS=0: the game's behaviour (teams of 4 only).
 void online_install_states() {
+    news_install();
     if (const char* e = getenv("INKSPLASH_FEST_SMALL_TEAMS"); e && *e == '0') return;
     GuestFn &ready = g_ftab[0x36b6b0 >> 2], &move = g_ftab[0x36b82c >> 2], &match = g_ftab[0x36b964 >> 2];
     if (!ready || !move || !match) { printf("[match] Splatfest states not found: teams of 4 only\n"); return; }

@@ -97,6 +97,7 @@ void flush_disk(const string& path);   // what was written near path is really o
 // .inkshaders files: the launcher's icon, opened by it (--open FILE); for this user only (platform.cpp)
 void register_file_type(const string& launcher, const string& icon_png, const string& type_name);
 string exe_name(const string& base);  // base + ".exe" on Windows
+bool runs(const string& base);       // is a program of this name running, started by anyone
 void set_executable(const string& path);
 
 // ---- desktop.cpp

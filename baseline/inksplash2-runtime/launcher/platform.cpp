@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <shobjidl.h>
 #include <objbase.h>
 #else
@@ -61,6 +62,29 @@ bool is_windows() {
 }
 
 string exe_name(const string& base) { return is_windows() ? base + ".exe" : base; }
+bool runs(const string& base) {
+#ifdef _WIN32
+    HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e = {};
+    e.dwSize = sizeof e;
+    const std::wstring want = W(exe_name(base));
+    bool found = false;
+    for (BOOL ok = Process32FirstW(h, &e); ok && !found; ok = Process32NextW(h, &e)) found = _wcsicmp(e.szExeFile, want.c_str()) == 0;
+    CloseHandle(h);
+    return found;
+#else
+    std::error_code ec;
+    for (auto& d : fs::directory_iterator("/proc", ec)) {
+        const string n = d.path().filename().string();
+        if (n.empty() || !isdigit((unsigned char)n[0])) continue;
+        string c = read_file("/proc/" + n + "/comm");
+        while (!c.empty() && c.back() == '\n') c.pop_back();
+        if (c == base.substr(0, 15)) return true;
+    }
+    return false;
+#endif
+}
 
 string exe_path() {
 #ifdef _WIN32
