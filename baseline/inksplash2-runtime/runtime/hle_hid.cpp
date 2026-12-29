@@ -1195,15 +1195,19 @@ static HostInput host_input() {
         pad_read(&in);
         hidpad_read(&in);
         pad_apply_keys(&in);           // (INKSPLASH_PAD_KEYS: the buttons chosen in the launcher)
+        HostInput pad = in;
         g_f2_down = false;
         keyboard_read(&in);
         vpad_poll(); vpad_merge(in);   // host sequencer (INKSPLASH_PAD_FILE)
+        vpad_merge(pad);
+        if (pad.buttons || abs(pad.lx) + abs(pad.ly) > 16000 || abs(pad.rx) + abs(pad.ry) > 16000) key_prompts_used(false);
         input_record(in);              // (INKSPLASH_INPUT_RECORD: the player's own input only)
         mirror_send(in);               // (INKSPLASH_MIRROR_OUT: before the replayed input, so two instances never echo)
         mirror_merge(in);              // (INKSPLASH_MIRROR_IN)
         input_replay(in);              // (INKSPLASH_INPUT_REPLAY)
         g_pad_buttons = in.buttons;
         stick_gyro(osd_menu_is_open() ? 0 : in.ry);   // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
+        if (kbm_on() && !osd_menu_is_open()) kbm_right_stick(&in);
         // the settings menu (hle_menu.cpp): + and - together; while it is open the game sees no input
         if (osd_menu_pad(&in.buttons, in.lx, in.ly)) in = {};
         {   // Shader warm-up screen (INKSPLASH_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background

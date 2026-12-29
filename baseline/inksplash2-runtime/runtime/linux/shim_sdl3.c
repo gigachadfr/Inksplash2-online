@@ -28,6 +28,7 @@ extern void inksplash_mouse_wheel(float y);
 extern bool osd_menu_key(int scancode, bool shift, bool repeat);   // hle_menu.cpp: true = the open menu's, not the game's
 extern bool osd_menu_mouse(int what, float x, float y);
 extern bool osd_menu_cursor(void);
+extern void key_prompts_keymap(void);
 extern void inksplash_input_lost(void);
 
 // ------------------------------------------------------------------ window requests from other threads
@@ -110,6 +111,8 @@ static void apply_requests(void) {
 // API), handles F11 / Alt+Enter (fullscreen) and F3 (fps readout), and returns only a quit event, like shim_win.c.
 bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
     apply_requests();
+    static bool named;
+    if (!named) named = true, key_prompts_keymap();
     Uint64 end = ms < 0 ? 0 : SDL_GetTicks() + (Uint64)ms;
     for (;;) {
         SDL_Event e;
@@ -130,6 +133,7 @@ bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
             if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) apply_fullscreen(!shim_window_fullscreen());
             else if (e.key.key == SDLK_F3) g_live[LV_FPS] = shim_fps_overlay() ? 0 : 1;
             break;
+        case SDL_EVENT_KEYMAP_CHANGED: key_prompts_keymap(); break;
         case SDL_EVENT_KEY_UP: inksplash_key((int)e.key.scancode, false); break;
         case SDL_EVENT_MOUSE_MOTION: if (!to_menu(0, e.motion.x, e.motion.y)) inksplash_mouse_motion(e.motion.xrel, e.motion.yrel); break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -208,10 +212,13 @@ void input_handle_event(const SDL_Event *e) { (void)e; }
 void input_frame(uint64_t frame) { (void)frame; }
 bool input_user_blocked(const SDL_Event *e) { (void)e; return false; }
 void ui_size(int *w, int *h) { int a = 0, b = 0; SDL_GetWindowSizeInPixels(ui_window(), &a, &b); *w = a; *h = b; }
-int texpatch_identify(const NvnTexture *t) { (void)t; return -1; }
+// key_prompts.cpp: the game's button pictures as keys, in keyboard and mouse play
+bool key_prompts_sheet(const void *p);
+int texpatch_identify(const NvnTexture *t) {
+    return t->width == 1024 && t->height == 1024 && !nvn_flags_linear(t->flags) && t->layout.fmt && t->layout.fmt->bpb == 4 && t->layout.fmt->bw == 1
+           && tegra_total_size(&t->layout) >= 4u << 20 && key_prompts_sheet((const void *)(uintptr_t)t->addr) ? 0 : -1;
+}
 int texpatch_bottle_kind(int id) { (void)id; return 0; }
 bool texpatch_is_item_cursor(int id) { (void)id; return false; }
-uint32_t texpatch_generation(void) { return 0; }
-void texpatch_apply(int id, uint32_t lv, uint8_t *b, uint32_t w, uint32_t h, uint32_t row) { (void)id, (void)lv, (void)b, (void)w, (void)h, (void)row; }
 int texpatch_heart_kind(int id) { (void)id; return 0; }  // (was -1: truthy, so any texture with tp > 0 tinted its draw)
 void texpatch_heart_tint(int kind, float tint[8]) { (void)kind; for (int i = 0; i < 8; i++) tint[i] = 1.0f; }

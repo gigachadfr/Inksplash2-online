@@ -9,6 +9,7 @@
 // The mouse is held by the window while playing; the "free" key (F8) makes it the touch screen, for drawing, and takes it back.
 // Keys and mouse buttons per action: kbm_keys.h (the launcher's Keys page, INKSPLASH_KEYS).
 #include "kbm_keys.h"
+extern "C" void key_prompts_used(bool keys);   // key_prompts.cpp: whose buttons the game shows
 static bool kbm_on() {
     const bool on = g_live[LV_KBM] > 0;   // (changes in the game's menu)
     static std::atomic<int> told{-1};
@@ -40,6 +41,7 @@ static const std::vector<int>& kbm_keys(const char* id) {
 static void kbm_code(int code, bool down) {
     g_kbm_key[code].set(down);
     if (!down) return;
+    key_prompts_used(true);
     for (int k : kbm_keys("free"))
         if (k == code) {
             g_kbm_free = !g_kbm_free;
@@ -61,6 +63,10 @@ extern "C" void inksplash_input_lost(void) {   // the window lost the keyboard
     for (auto& k : g_kbm_key) k.down = false, k.at = 0;
 }
 
+// In menus nothing follows the aim: there the mouse is the right stick (turn the character, look around). Known from the game's own
+// camera, which does not turn while the mouse does (kbm_follow).
+static std::atomic<bool> g_aim_idle{false};
+static std::atomic<float> g_rs_x{0}, g_rs_y{0};   // mouse counts not handed out yet
 static std::mutex g_aim_mu;
 static double g_aim_yaw, g_aim_pitch;   // revolutions, where the virtual pad should point (yaw + = left, pitch + = up)
 static void kbm_turn(double yaw, double pitch) {
@@ -72,6 +78,11 @@ extern "C" void inksplash_mouse_motion(float dx, float dy) {
     if (!kbm_on() || g_kbm_free) return;
     const double k = g_live[LV_MOUSE] * 0.02 / 360;   // per mouse count
     kbm_turn(-dx * k, -dy * k);
+    if (g_aim_idle) g_rs_x = g_rs_x + dx, g_rs_y = g_rs_y + dy;
+    static float moved;   // (a table that shakes is not a mouse in use)
+    static u64 since;
+    if (u64 now = kbm_now_ms(); now - since > 300) since = now, moved = 0;
+    if ((moved += fabsf(dx) + fabsf(dy)) > 60) moved = 0, key_prompts_used(true);
     static const bool log = getenv("INKSPLASH_KBM_LOG") != nullptr;
     if (log) printf("[hid] mouse %+.1f %+.1f -> yaw %.2f, pitch %.2f degrees\n", dx, dy, g_aim_yaw * 360, g_aim_pitch * 360);
 }
@@ -98,6 +109,17 @@ static bool kbm_version() {   // (the function that reads "motion controls on": 
 }
 extern "C" u64 g_rt_heap_base;   // (hle_os_mem.cpp)
 extern "C" u64 kernel_heap_size(void);
+static void kbm_follow(const float* look) {   // look: where our camera looks (x, z), null: there is none. g_aim_mu held
+    static double yaw0, head0;
+    static bool had = false;
+    if (!look) { g_aim_idle = true; had = false; return; }
+    const double head = atan2(look[0], look[1]) * 57.29577951, turned = remainder(head - head0, 360);
+    if (!had || fabs(turned) > 0.3) { g_aim_idle = false; }
+    else if (fabs(g_aim_yaw - yaw0) * 360 <= 6) return;
+    else g_aim_idle = true;   // (6 degrees asked, none made)
+    had = true;
+    yaw0 = g_aim_yaw; head0 = head;
+}
 static bool kbm_in_heap(u64 a, u64 n) { return !(a & 7) && a >= g_rt_heap_base && a + n <= g_rt_heap_base + kernel_heap_size(); }
 static void kbm_motion_option(double secs) {   // secs: since the last call. g_aim_mu held
     static constexpr u64 kSize = 0x4c;
@@ -105,7 +127,7 @@ static void kbm_motion_option(double secs) {   // secs: since the last call. g_a
     static u64 theirs[2];
     if (!kbm_version()) return;
     const u64 me = (u64)mine, var = ld64(0x7102cfdcf8ull), mgr = var ? ld64(var) : 0;
-    if (!mgr) return;
+    if (!mgr) { kbm_follow(nullptr); return; }
     const u64 hand = ld64(mgr + 0x678), tv = ld64(mgr + 0x680), cur = ld64(mgr + 0x688);
     if (!hand || tv != hand + kSize) return;   // (being made)
     const bool made = hand != me, handheld = cur == hand;
@@ -127,6 +149,8 @@ static void kbm_motion_option(double secs) {   // secs: since the last call. g_a
         st64(mgr + 0x688, handheld ? me : me + kSize);
         g_aim_pitch = ahead / 360;   // (a new scene looks straight ahead)
     }
+    float look[2];
+    bool cam_ok = false;
     const s32 own = (s32)ld32(mgr + 0x5c8);   // (the player of this console: index, count, list)
     if (own >= 0 && own < (s32)ld32(mgr + 0x624) && own < (s32)ld32(mgr + 0x630)) {
         // (this runs beside the game's thread, which may be making or deleting a scene: only follow what is in its memory)
@@ -135,16 +159,17 @@ static void kbm_motion_option(double secs) {   // secs: since the last call. g_a
         if (kbm_in_heap(cam, 0x2b8) && ld64(cam) == player) {
             st32(cam + 0x2b0, 0);
             st32(cam + 0x2b4, 0);
+            { u32 v = ld32(cam + 0x25c); memcpy(look, &v, 4); v = ld32(cam + 0x264); memcpy(look + 1, &v, 4); cam_ok = true; }
             static const bool trace = getenv("INKSPLASH_KBM_LOG") != nullptr;
             static double t;
             if (trace && (t += secs) >= 0.25) {
-                float look[2]; u32 v = ld32(cam + 0x25c); memcpy(look, &v, 4); v = ld32(cam + 0x264); memcpy(look + 1, &v, 4);
                 printf("[hid] aim: camera looks at %.2f degrees, mouse yaw %.2f\n", atan2(look[0], look[1]) * 57.29577951, g_aim_yaw * 360);
                 fflush(stdout);
                 t = 0;
             }
         }
     }
+    kbm_follow(cam_ok ? look : nullptr);
     const u64 at = ld64(0x7102d2cbf8ull) + 4;   // msaPitchOfstDeg[1]: the player's own camera
     float ofst; { u32 v = ld32(at); memcpy(&ofst, &v, 4); }
     static const bool log = getenv("INKSPLASH_KBM_LOG") != nullptr;
@@ -162,6 +187,17 @@ static void kbm_motion_option(double secs) {   // secs: since the last call. g_a
     g_aim_pitch = g_aim_pitch < lo ? lo : g_aim_pitch > hi ? hi : g_aim_pitch;
 }
 
+static void kbm_right_stick(HostInput* in) {
+    static double x, y;
+    static u64 last;
+    const u64 now = kbm_now_ms();
+    const double keep = exp(-(double)std::min<u64>(now - last, 1000) / 50);   // (soft: a mouse moves in jumps)
+    last = now;
+    x = x * keep + g_rs_x.exchange(0) * 1100; y = y * keep - g_rs_y.exchange(0) * 1100;
+    if (!g_aim_idle) x = y = 0;
+    if (fabs(x) < 1500 && fabs(y) < 1500) return;
+    in->rx = (s32)fmax(-32767, fmin(32767, x)); in->ry = (s32)fmax(-32767, fmin(32767, y));
+}
 static void kbm_read(HostInput* in) {
     const u64 now = kbm_now_ms();
     auto held = [&](const char* id) { for (int k : kbm_keys(id)) if (g_kbm_key[k].get(now)) return true; return false; };

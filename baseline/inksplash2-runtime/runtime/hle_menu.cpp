@@ -385,12 +385,15 @@ static const Glyph& glyph(OsdFont f, float size, uint32_t c) {   // (render thre
     }
     return all[k] = std::move(g);
 }
+static std::recursive_mutex g_font_mu;   // (the menu and key_prompts.cpp: two render threads)
 float osd_text_width(OsdFont f, float size, const std::string& s) {
+    std::lock_guard<std::recursive_mutex> l(g_font_mu);
     float w = 0;
     for (const char *p = s.c_str(), *e = p + s.size(); p < e;) w += glyph(f, size, osd_utf8(p, e)).adv;
     return w;
 }
 float Canvas::text(OsdFont f, float size, float x, float y, Col c, const std::string& str, float most) {
+    std::lock_guard<std::recursive_mutex> l(g_font_mu);
     std::string s = str;
     float width = osd_text_width(f, size, s);
     if (most > 0 && width > most) {
