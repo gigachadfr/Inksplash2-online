@@ -1,6 +1,6 @@
 // The Settings page: categories on the left, their options on the right. The values are the game's environment variables
-// (launcher.ini), the graphics ones the game's own file (recomp_settings.ini, also changed in game: L3 + R3 or F10), and
-// the launcher's own options.
+// (launcher.ini), the graphics ones the game's own file (recomp_settings.ini, also written by the game's menu: + and -
+// together or Shift+Tab; what it changed of the others moves to launcher.ini), and the launcher's own options.
 #include "shell.h"
 
 #include <algorithm>
@@ -26,7 +26,7 @@ struct Setting {           // (label, help and option names: i18n.txt keys, or l
 };
 const vector<Setting>& settings() {
     static const vector<Setting> v = {
-        // graphics: the in-game menu's list (runtime/hle_osd.cpp menu_items), same file and values
+        // graphics: the in-game menu's list (runtime/hle_menu.cpp rows), same file and values
         {"INKSPLASH_RES_SCALE", "s.res", "s.res_h", K_CHOICE, "1",
          {{"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "o.native"}, {"1.5", "150 %"}, {"2", "200 %"}}, 0, 1, "", 1, true},
         {"INKSPLASH_UPSCALE", "s.upscale", "s.upscale_h", K_CHOICE, "", {{"", "o.bilinear"}, {"fsr", "FSR 1"}}, 0, 1, "", 1, true},
@@ -86,15 +86,22 @@ void gfx_load() {
         if (l.empty() || l[0] == '#' || eq == string::npos) continue;
         g_gfx[l.substr(0, eq)] = l.substr(eq + 1);
     }
+    // the others, changed in the game's menu: launcher.ini's. (The file wins when the game starts: out of it once the game has closed.)
+    for (auto& s : settings()) {
+        auto it = s.gfx || !s.env ? g_gfx.end() : g_gfx.find(s.key);
+        if (it == g_gfx.end()) continue;
+        if (C.get(s.key, s.def) != it->second) C.set(s.key, it->second);
+        if (G.running || G.starting) continue;
+        g_gfx.erase(it);
+        g_gfx_dirty = true;
+    }
 }
 void gfx_save() {
     if (!g_gfx_dirty) return;
-    string o = "# Inksplash2 graphics settings (in game: L3 + R3 or F10). Read when the game starts.\n";
+    string o = "# Inksplash2: graphics settings, and what the game's menu changed (+ and - together, or Shift+Tab). Read when the game starts.\n";
     for (auto& s : settings())
-        if (s.gfx) {
-            auto it = g_gfx.find(s.key);
-            o += string(s.key) + "=" + (it == g_gfx.end() ? s.def : it->second) + "\n";
-        }
+        if (s.gfx) g_gfx.emplace(s.key, s.def);
+    for (auto& kv : g_gfx) o += kv.first + "=" + kv.second + "\n";   // (the game's own keys too)
     write_file(gfx_path(), o);
     std::error_code ec;
     g_gfx_time = fs::last_write_time(u8path(gfx_path()), ec);
@@ -108,7 +115,11 @@ string sval(const Setting& s) {
     return C.get(s.key, s.def);
 }
 void sset(const Setting& s, const string& v) {
-    if (!s.gfx) { C.set(s.key, v); return; }
+    if (!s.gfx) {
+        C.set(s.key, v);
+        if (auto it = g_gfx.find(s.key); it != g_gfx.end()) it->second = v, g_gfx_dirty = true;   // (while the game runs)
+        return;
+    }
     if (sval(s) == v) return;
     g_gfx[s.key] = v;
     g_gfx_dirty = true;
@@ -195,6 +206,17 @@ void settings_env(Env& env) {
 }
 void settings_init() { gfx_load(); }
 void settings_save() { gfx_save(); }
+void settings_frame() {   // the game closed, or its menu changed something: read again
+    static bool was = false;
+    static double look = 0;
+    bool busy = G.running || G.starting, ended = was && !busy;
+    was = busy;
+    if (!ended && anim::now() - look < 2) return;
+    look = anim::now();
+    std::error_code ec;
+    auto t = fs::last_write_time(u8path(gfx_path()), ec);
+    if (!g_gfx_dirty && !ec && (ended || t != g_gfx_time)) gfx_load();
+}
 
 // ---------------------------------------------------------------- the graphics card, from the game's last log
 string log_value(const char* mark) {
@@ -568,13 +590,6 @@ void page_settings() {
     ImGui::PopStyleVar();
     ImGui::EndChild();
     ImGui::PopStyleVar();
-    // the game changed its graphics (its own menu): read again
-    static double look = 0;
-    if (anim::now() - look > 2) {
-        look = anim::now();
-        std::error_code ec;
-        if (!g_gfx_dirty && fs::last_write_time(u8path(gfx_path()), ec) != g_gfx_time && !ec) gfx_load();
-    }
 }
 
 bool launcher_event(const SDL_Event& e) { return controls_event(e) || replay_event(e); }

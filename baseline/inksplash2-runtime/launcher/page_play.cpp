@@ -504,7 +504,7 @@ void page_play() {
     if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : !busy && pause ? T("prep.paused_s") : "", ICO_PLAY, can, busy)) {
         G.ended = false;
         if (pause) rebuild_pause_for_game(online);
-        else game_start(online);
+        else play_game(online);
     }
     if (!busy && !can) tip(T("job.busy"));
     if (busy) {

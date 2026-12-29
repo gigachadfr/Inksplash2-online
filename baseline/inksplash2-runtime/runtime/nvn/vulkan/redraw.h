@@ -30,7 +30,7 @@ typedef struct {
 } RdFrame;
 static struct {
     RdFrame f[2], *cur, *old;
-    bool run, open;                 // run: lists run again; open: this frame has notes
+    bool run, open, on;             // run: lists run again; open: this frame has notes; on: rd_on
     float a;                        // the moment, 0 previous step .. 1 this one
     int di, at;                     // the draw being run again (1-based note, 0: none), next note
     bool lights;                    // the shadow maps are drawn for the moment too
@@ -42,9 +42,10 @@ static struct {
     uint64_t lost;                  // draws of a re-run that did not follow the notes
 } rd;
 static bool rd_on(void) {
-    static int on = -1;
-    if (on < 0) { extern bool vi_redraw_on(void); on = vi_redraw_on() && !backend_async_on(); rd.cur = &rd.f[0]; rd.old = &rd.f[1]; }
-    return on;
+    extern bool vi_redraw_on(void);
+    if (!rd.cur) { rd.cur = &rd.f[0]; rd.old = &rd.f[1]; }
+    if (!rd.open && !rd.run) rd.on = vi_redraw_on() && !backend_async_on();   // (changes in the game's menu, not within a frame)
+    return rd.on;
 }
 static bool rd_tex(const NvnTexture *t) {   // screen-shaped, down to the bloom chain's last level, redrawn every frame (an effect that just began too)
     uint32_t h = t->width * 9u / 16;

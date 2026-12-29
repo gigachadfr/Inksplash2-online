@@ -10,14 +10,14 @@
 // Keys and mouse buttons per action: kbm_keys.h (the launcher's Keys page, INKSPLASH_KEYS).
 #include "kbm_keys.h"
 static bool kbm_on() {
-    static const bool on = [] { const char* e = getenv("INKSPLASH_KBM"); bool v = e && *e && *e != '0';
-                                printf("[hid] keyboard / mouse play %s (INKSPLASH_KBM)%s\n", v ? "on" : "off",
-                                       v ? "" : "; the mouse is the touch screen"); return v; }();
+    const bool on = g_live[LV_KBM] > 0;   // (changes in the game's menu)
+    static std::atomic<int> told{-1};
+    if (told.exchange(on) != on) printf("[hid] keyboard / mouse play %s (INKSPLASH_KBM)%s\n", on ? "on" : "off", on ? "" : "; the mouse is the touch screen");
     return on;
 }
 bool inks_kbm_on() { return kbm_on(); }   // (hle_online.cpp: told to the server)
 static std::atomic<bool> g_kbm_free{false};
-extern "C" bool inksplash_mouse_capture(void) { return kbm_on() && !g_kbm_free; }
+extern "C" bool inksplash_mouse_capture(void) { return kbm_on() && !g_kbm_free && !osd_menu_is_open(); }
 
 static u64 kbm_now_ms() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // A key or button counts for at least 40 ms: a quick click between two polls of the game (33 ms in the Square) is not lost.
@@ -70,7 +70,7 @@ static void kbm_turn(double yaw, double pitch) {
 }
 extern "C" void inksplash_mouse_motion(float dx, float dy) {
     if (!kbm_on() || g_kbm_free) return;
-    static const double k = (getenv("INKSPLASH_MOUSE_SENS") ? atof(getenv("INKSPLASH_MOUSE_SENS")) : 2.0) * 0.02 / 360;   // per mouse count
+    const double k = g_live[LV_MOUSE] * 0.02 / 360;   // per mouse count
     kbm_turn(-dx * k, -dy * k);
     static const bool log = getenv("INKSPLASH_KBM_LOG") != nullptr;
     if (log) printf("[hid] mouse %+.1f %+.1f -> yaw %.2f, pitch %.2f degrees\n", dx, dy, g_aim_yaw * 360, g_aim_pitch * 360);

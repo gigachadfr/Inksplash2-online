@@ -160,6 +160,13 @@ static const char *fg_warp_src =
     "  o = vec4(mix(a, b, w), 1.0);\n"
     "}\n";
 
+static double fg_rate(double fps) {   // < 0: the display's
+    if (fps < 0) {
+        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        fps = m && m->refresh_rate >= 30 ? m->refresh_rate : 120;
+    }
+    return fps < 30 ? 30 : fps > 500 ? 500 : fps;
+}
 static bool fg_on(void) {
     if (fg.on >= 0) return fg.on;
     extern double vi_framegen_fps(void);   // (hle_vi.cpp: INKSPLASH_FRAMEGEN; < 0 = the display's rate)
@@ -170,13 +177,25 @@ static bool fg_on(void) {
     fg.queue = g_queue2;
     if (fg.on && !fg.queue) { LOG("[framegen] off: this GPU driver has a single graphics queue\n"); fg.on = 0; }
     if (!fg.on) return false;
-    if (fg.fps < 0) {
-        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-        fg.fps = m && m->refresh_rate >= 30 ? m->refresh_rate : 120;
-    }
-    if (fg.fps < 30) fg.fps = 30;
-    if (fg.fps > 500) fg.fps = 500;
+    fg.fps = fg_rate(fg.fps);
     return true;
+}
+// Render thread, between two frames: the extra pictures were switched on, off or to another rate in the game's menu (hle_menu.cpp).
+// Off keeps the window's thread, which then only shows the game's own pictures; the next start goes without it.
+static void fg_live(void) {
+    extern double vi_redraw_fps(void);
+    static double now = -2;
+    double want = vi_redraw_fps();
+    if (fg.on < 0) { now = want; return; }   // (nothing shown yet)
+    if (now == want || !g_queue2 || (fg.on && !fg.redraw)) return;
+    now = want;
+    if (fg.on) fg.fps = want ? fg_rate(want) : 60;
+    else if (want) {   // the window was drawn into directly: its images are the thread's from now on
+        fg.on = -1;
+        fg.stale = true;
+        fg_on();
+    }
+    LOG("[framegen] %s, the window at %.0f fps\n", want ? "on" : "off", fg.on ? fg.fps : 60);
 }
 
 static VkImageView fg_view(VkImage im, VkFormat f, uint32_t mip) {
@@ -475,7 +494,7 @@ static void *fg_main(void *arg) {
     pthread_setname_np(pthread_self(), "framegen");
 #endif
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    const int64_t period = (int64_t)(1e9 / fg.fps);
+    int64_t period = (int64_t)(1e9 / fg.fps);
     int64_t next = vi_clock_ns(), lat = 0, need[FG_NEEDS] = {0}, last_t = 0, last_p = 0, t_log = next;
     uint32_t nneed = 0;
     int pa = -1, pb = -1, ring = 0;       // (pair the flow images hold: slot numbers and their times)
@@ -488,6 +507,7 @@ static void *fg_main(void *arg) {
     uint64_t geos = 0;
     { const char *e = getenv("INKSPLASH_FRAMEGEN_DUMP"); fgd.at = e ? atol(e) : 0; }
     for (;;) {
+        period = (int64_t)(1e9 / fg.fps);   // (fg_live)
         next += period;
         int64_t now = vi_clock_ns();
         if (next > now) SDL_DelayPrecise((Uint64)(next - now));

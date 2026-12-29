@@ -439,7 +439,8 @@ static void setup_tray() {
     lang = g_lang;
     if (!plat::tray_visible())
         plat::tray_show("Inksplash2", show_window, {{T("tray.open"), show_window}, {T("home.play"), [] {
-                            if (!G.running && !G.starting) game_start(C.on("online", true));
+                            if (!G.running && !G.starting) play_game(C.on("online", true));
+                            if (play_asks()) show_window();
                         }}, {"", nullptr}, {T("tray.updates"), [] { check_updates(); }}, {T("tray.quit"), [] {
                             if (G.running || G.starting) g_quit_after_game = true;
                             else quit_launcher();
@@ -487,6 +488,7 @@ static void hello() {   // the first start of this version: what is new, in one 
         if (account().in && C.on("cloud", true)) note_add("save", "v2-cloud", T("cloud.title"), T("cloud.hello"), PG_SETTINGS, 0, "online");
     }
     telemetry_ask();
+    questions_frame();
 }
 
 void launcher_go(int page, uint64_t id, const string& tab) { go((Page)page, id, tab); }
@@ -497,6 +499,7 @@ void launcher_init() {   // (launcher.ini: loaded by main.cpp)
     if (g_shot_page >= 0) g_route = {order[std::min(g_shot_page, (int)PG_COUNT - 1)], g_shot_id, g_shot_tab};
     accounts_load();
     settings_init();
+    questions_init();
     if (g_shot_page < 0 && !kDevBuild) {   // .inkshaders files: this launcher's icon, opened by it (written again only when it changed)
         string icon = I.dir + "/icon.png";
         if (read_file(icon, 1 << 22) != string((const char*)k_icon_png, k_icon_png_len)) write_file(icon, string((const char*)k_icon_png, k_icon_png_len));
@@ -555,6 +558,7 @@ static void follow_game() {
 }
 static void background_work() {   // (window shown or not)
     follow_game();
+    settings_frame();
     plat::desktop_pump();
     net::pump();
     notify_frame();
@@ -566,12 +570,14 @@ void launcher_frame_hidden(bool& quit) {
     background_work();
     if (g_quit) quit = true;
     C.save();
+    settings_save();
 }
 
 static void shot_menu() {   // (test pictures: --menu NAME)
     const string& m = g_shot_menu;
     if (m == "close") g_asked_close = true;
     if (m == "perf") telemetry_ask();
+    if (m == "cross" || m == "shaders") questions_frame();
     static bool once = true;
     if (!once) return;
     once = false;

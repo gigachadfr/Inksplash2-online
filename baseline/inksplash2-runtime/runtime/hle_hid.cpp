@@ -3,6 +3,7 @@
 // Input = host pads (XInput: Xbox; raw HID: DualSense, DualShock 4, Pro Controller, Joy-Cons) | keyboard (while the game window has focus) |
 // INKSPLASH_PRESS script; see host_input().
 #include "hle.h"
+#include "live.h"
 #include <chrono>
 #include <windows.h>
 #ifndef _WIN32
@@ -472,15 +473,14 @@ static void motion_fuse(HidPad* pad, Fusion* f, const float acc[3], const float 
     }
 }
 static bool ds_haptics_on() { static const bool on = getenv("INKSPLASH_DS_HAPTICS") && atoi(getenv("INKSPLASH_DS_HAPTICS")) != 0; return on; }
-static bool gyro_on() { static const bool on = !getenv("INKSPLASH_GYRO") || strcmp(getenv("INKSPLASH_GYRO"), "0") != 0; return on; }
+static bool gyro_on() { return g_live[LV_GYRO] > 0; }
 // (shared by both platforms: Linux adds the SDL gamepad check in stick_gyro below, Windows calls it directly)
 static bool kbm_on();                              // (hle_kbm.inc)
 static void kbm_turn(double yaw, double pitch);
 static void stick_gyro_pitch(s32 ry) {
-    static const bool on = gyro_on() && (!getenv("INKSPLASH_STICK_GYRO") || strcmp(getenv("INKSPLASH_STICK_GYRO"), "0") != 0);
-    if (!on) return;
-    static const float speed = (getenv("INKSPLASH_STICK_GYRO_SPEED") ? (float)atof(getenv("INKSPLASH_STICK_GYRO_SPEED")) : 0.35f) *
-                               (getenv("INKSPLASH_STICK_GYRO_INVERT") && atoi(getenv("INKSPLASH_STICK_GYRO_INVERT")) ? -1.0f : 1.0f);
+    if (!gyro_on() || !(g_live[LV_STICK_GYRO] > 0)) { g_stick_gyro_live = false; return; }
+    static const float way = getenv("INKSPLASH_STICK_GYRO_INVERT") && atoi(getenv("INKSPLASH_STICK_GYRO_INVERT")) ? -1.0f : 1.0f;
+    const float speed = g_live[LV_STICK_SPEED] * way;
     if (kbm_on()) {   // (a pad beside the mouse: its stick tilts the same virtual pad)
         static auto t0 = std::chrono::steady_clock::now();
         auto t = std::chrono::steady_clock::now();
@@ -659,7 +659,7 @@ static void hidpad_thread(int slot, std::wstring path, PadKind kind, bool bt, HA
                 ds_imu(rep, bt, dscal, pad, &fus, std::chrono::duration<double>(t - imu_t).count());
                 imu_t = t;
             } else if (kind == PadPro || kind == PadJoyL || kind == PadJoyR) nin_imu(rep, pad, &fus);
-        }
+        } else imu_t = std::chrono::steady_clock::now();
         // report rate (input latency, user 2026-10-15): one line per 10 s for the first minute
         rate_n++;
         double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - rate_t0).count();
@@ -884,7 +884,7 @@ static void stick_gyro(s32 ry) {
 // using the sensor's own timestamps. SDL frame (x right, y up, z toward the player; accel m/s^2, gyro rad/s) -> Switch frame as
 // Eden/yuzu do: accel (-x, z, -y) / g, gyro (x, -z, y) / 2pi (rev/s).
 extern "C" void inksplash_hid_sensor(int type, const float* d, Uint64 ts_ns) {
-    if (!gyro_on()) return;
+    if (!gyro_on()) { g_gp_gyro_ts = 0; return; }
     if (type == SDL_SENSOR_ACCEL) {
         const float g = SDL_STANDARD_GRAVITY;
         g_gp_acc[0] = -d[0] / g; g_gp_acc[1] = d[2] / g; g_gp_acc[2] = -d[1] / g;
@@ -1007,7 +1007,7 @@ static void deck_imu_thread() {
 }
 static void deck_imu_start() {
     const char* e = getenv("INKSPLASH_DECK_IMU");
-    if (!gyro_on() || (e && *e == '0')) return;
+    if (e && *e == '0') return;   // (also with the gyro off: the game's menu can switch it on)
     if (access("/sys/class/hidraw", F_OK) != 0) return;
     std::thread(deck_imu_thread).detach();
 }
@@ -1037,8 +1037,8 @@ static void hidpad_read(HostInput* in) {
 extern "C" volatile int g_debug_frame_request;   // nvn/vulkan/inksplash_hooks.c (device.c dumps the next frame)
 extern "C" volatile int g_skip_opening, g_title_phase, g_in_opening;   // hle_fs.cpp (skip-opening overlay; banner in hle_osd.cpp)
 extern "C" { volatile int g_skip_hold_ms = 0; }                          // Minus held in the opening (hle_osd.cpp countdown)
-static bool g_f2_down, g_f10_down;
-extern "C" bool osd_menu_input(uint64_t buttons, bool key);   // hle_osd.cpp Graphics menu
+static bool g_f2_down;
+extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly);   // hle_menu.cpp
 extern "C" int osd_menu_is_open(void);
 extern "C" int vk_precompile_warmup_active(void);   // nvn/vulkan/exec.c (INKSPLASH_WARMUP until "play now")
 extern "C" void vk_precompile_play_now(void);
@@ -1109,27 +1109,26 @@ static void pad_apply_keys(HostInput* in) {
     if (b.swap_sticks) { std::swap(in->lx, in->rx); std::swap(in->ly, in->ry); }
 }
 // The runtime's own keys (only while the game window has focus): F9 = capture the next frame (pass dumps + [draw] log, as
-// LARECOMP_DEBUG_FRAME does), F2 = skip-opening toggle (host_input), F10 = Graphics menu (hle_osd.cpp). Then keyboard / mouse play.
+// LARECOMP_DEBUG_FRAME does), F2 = skip-opening toggle (host_input). Then keyboard / mouse play.
 static void keyboard_read(HostInput* in) {
 #ifdef _WIN32
     DWORD pid = 0;
     HWND fg = GetForegroundWindow();
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;   // game window not in front
     auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    const bool f9 = down(VK_F9), f2 = down(VK_F2), f10 = down(VK_F10);
+    const bool f9 = down(VK_F9), f2 = down(VK_F2);
 #else
     if (!SDL_GetKeyboardFocus()) return;                        // game window not in front (or no window: headless)
     int nk = 0;
     const bool* ks = SDL_GetKeyboardState(&nk);
     if (!ks) return;
     auto down = [&](SDL_Scancode sc) { return (int)sc < nk && ks[sc]; };
-    const bool f9 = down(SDL_SCANCODE_F9), f2 = down(SDL_SCANCODE_F2), f10 = down(SDL_SCANCODE_F10);
+    const bool f9 = down(SDL_SCANCODE_F9), f2 = down(SDL_SCANCODE_F2);
 #endif
     static bool f9_was = false;
     if (f9 && !f9_was) { g_debug_frame_request = 1; printf("[hid] F9: frame capture requested\n"); }
     f9_was = f9;
     g_f2_down = f2;
-    g_f10_down = f10;
     if (kbm_on()) kbm_read(in);
 }
 
@@ -1204,9 +1203,9 @@ static HostInput host_input() {
         mirror_merge(in);              // (INKSPLASH_MIRROR_IN)
         input_replay(in);              // (INKSPLASH_INPUT_REPLAY)
         g_pad_buttons = in.buttons;
-        stick_gyro(in.ry);             // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
-        // Graphics menu (hle_osd.cpp): L3 + R3 or F10; while it is open the game sees no input
-        if (osd_menu_input(in.buttons | scripted_buttons(), g_f10_down)) in = {};
+        stick_gyro(osd_menu_is_open() ? 0 : in.ry);   // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
+        // the settings menu (hle_menu.cpp): + and - together; while it is open the game sees no input
+        if (osd_menu_pad(&in.buttons, in.lx, in.ly)) in = {};
         {   // Shader warm-up screen (INKSPLASH_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background
             // (exec.c vk_precompile_play_now). That press is held back from the game until released, so it doesn't also
             // confirm the title menu.
@@ -1639,8 +1638,7 @@ static XInputSetState_t xinput_set_load() {
 }
 #endif
 static float rumble_gain() {
-    static const float g = [] { const char* e = getenv("INKSPLASH_RUMBLE"); float v = e && *e ? (float)atof(e) : 1.0f; return v < 0 ? 0.0f : v > 4 ? 4.0f : v; }();
-    return g;
+    return g_live[LV_RUMBLE];
 }
 // Eden/yuzu SDL rumble for 2-motor pads: frequency attenuation, then (a + a^0.35) / 2 (w31)
 static float motor_amp(float a, float f, bool high) {
@@ -1997,7 +1995,7 @@ HLE_AS(hid_ShowControllerSupport, "_ZN2nn3hid21ShowControllerSupportEPNS0_27Cont
 // picture in the window (fractions), so letterboxing and window size do not matter.
 extern "C" float g_present_rect[4];
 static bool mouse_touch(float* tx, float* ty) {
-    if (inksplash_mouse_capture()) return false;   // (keyboard / mouse play: it aims, F8 frees it)
+    if (inksplash_mouse_capture() || osd_menu_is_open()) return false;   // (keyboard / mouse play: it aims, F8 frees it)
     float fx, fy;   // mouse position as fractions of the window's client area
 #ifdef _WIN32
     DWORD pid = 0;

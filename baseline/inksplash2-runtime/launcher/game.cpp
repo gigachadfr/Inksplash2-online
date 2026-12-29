@@ -124,6 +124,11 @@ static void rotate_logs(const string& st) {
 }
 
 Env game_env() {
+    auto hex = [](const ImVec4& c) {
+        char b[8];
+        snprintf(b, sizeof b, "%02X%02X%02X", (int)(c.x * 255 + 0.5f) & 255, (int)(c.y * 255 + 0.5f) & 255, (int)(c.z * 255 + 0.5f) & 255);
+        return string(b);
+    };
     string game = ipath(I.game), st = state("");
     Env env = {
         {"INKSPLASH_IMG", game + "/data/img"},
@@ -138,7 +143,8 @@ Env game_env() {
         {"INKSPLASH_SHADOW_SCALE", "1"},
         {"LARECOMP_SYNC_SHADERS", "persistent"},
         {"LARECOMP_OCCLUSION", "real"},
-        {"-INKSPLASH_SETTINGS_FILE", ""},
+        {"INKSPLASH_SETTINGS_FILE", state("recomp_settings.ini")},   // (the same for every account)
+        {"INKSPLASH_MENU_INK", hex(theme().a) + "," + hex(theme().b)},
     };
     settings_env(env);   // (the launcher's settings; the graphics ones are in recomp_settings.ini)
     for (auto& kv : read_env_file(st + "/options.txt")) env_set(env, kv.first, kv.second);   // (advanced, as Play.bat)

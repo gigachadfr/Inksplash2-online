@@ -156,12 +156,12 @@ static void rot_report(const std::string& tok) {
 // Tells the server whether this run is in keyboard / mouse mode: matchmaking follows each account's cross-device setting
 // (server: crossinput.go). Again every 5 s until it is taken; an older server does not know it (404).
 static void input_report(const std::string& tok) {
-    static bool done;
-    static int last = -1;
-    if (done) return;
-    int st = inks_api("POST", "/api/input", tok, inks_kbm_on() ? "kbm 1\n" : "kbm 0\n", nullptr);
-    done = st == 204 || st == 404;
-    if (st != last) printf("[online] controls told to the server (%s): HTTP %d\n", inks_kbm_on() ? "keyboard / mouse" : "pad", st);
+    static int done = -1, last = -1;   // done: what the server knows
+    const bool kbm = inks_kbm_on();    // (can change in the game's menu)
+    if (done == kbm || done == 2) return;
+    int st = inks_api("POST", "/api/input", tok, kbm ? "kbm 1\n" : "kbm 0\n", nullptr);
+    if (st == 204) done = kbm; else if (st == 404) done = 2;
+    if (st != last || st == 204) printf("[online] controls told to the server (%s): HTTP %d\n", kbm ? "keyboard / mouse" : "pad", st);
     last = st;
 }
 

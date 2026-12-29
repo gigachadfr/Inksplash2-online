@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "../nvn/shim/las.h"
+#include "../live.h"
 // compat_posix.h (force-included) renamed these three; the wrappers below call the real ones
 #undef SDL_WaitEventTimeout
 #undef SDL_SetWindowTitle
@@ -24,6 +25,9 @@ extern void inksplash_key(int scancode, bool down);
 extern void inksplash_mouse_button(int button, bool down);
 extern void inksplash_mouse_motion(float dx, float dy);
 extern void inksplash_mouse_wheel(float y);
+extern bool osd_menu_key(int scancode, bool shift, bool repeat);   // hle_menu.cpp: true = the open menu's, not the game's
+extern bool osd_menu_mouse(int what, float x, float y);
+extern bool osd_menu_cursor(void);
 extern void inksplash_input_lost(void);
 
 // ------------------------------------------------------------------ window requests from other threads
@@ -33,7 +37,6 @@ static pthread_mutex_t g_title_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_title[256];
 static atomic_int g_title_dirty;
 static atomic_int g_fs_req = -1;    // -1 none, 0 windowed, 1 fullscreen (SDL_SetWindowFullscreen from another thread)
-static atomic_int g_fps_osd = -2;   // -1 automatic (fullscreen only), 0 off, 1 on (INKSPLASH_FPS_OVERLAY=1 / 0 at start); F3 toggles
 
 bool inksplash_set_window_title(SDL_Window *w, const char *title) {
     if (!w) return false;
@@ -52,8 +55,7 @@ bool shim_window_fullscreen(void) {
 }
 // on-screen fps readout (device.c): shown while fullscreen (no title bar there), F3 toggles it in either mode
 bool shim_fps_overlay(void) {
-    if (atomic_load(&g_fps_osd) == -2) { const char *e = getenv("INKSPLASH_FPS_OVERLAY"); atomic_store(&g_fps_osd, e ? (*e != '0') : -1); }
-    int v = atomic_load(&g_fps_osd);
+    float v = g_live[LV_FPS];   // -1 automatic (fullscreen only), 0 off, 1 on (INKSPLASH_FPS_OVERLAY, the game's menu, F3)
     return v < 0 ? shim_window_fullscreen() : v != 0;
 }
 static void apply_fullscreen(bool fs) {
@@ -63,7 +65,7 @@ static void apply_fullscreen(bool fs) {
     if (fs) SDL_HideCursor(); else SDL_ShowCursor();
     fprintf(stderr, "[win] %s\n", fs ? "fullscreen" : "windowed");
 }
-// the hook device.c does not have: SDL_SetWindowFullscreen from the present thread goes through here (not called today)
+// from another thread (hle_menu.cpp)
 void shim_request_fullscreen(bool fs) { atomic_store(&g_fs_req, fs ? 1 : 0); }
 
 // Keyboard / mouse play: the window holds the mouse (relative motion, no cursor) while it aims.
@@ -76,9 +78,23 @@ static void apply_mouse(void) {
     if (!SDL_SetWindowRelativeMouseMode(w, want)) fprintf(stderr, "[win] relative mouse mode: %s\n", SDL_GetError());
     if (!want) SDL_ShowCursor();   // (also in fullscreen, where it is hidden: the player asked for it)
 }
+// The cursor over the open menu, also in fullscreen, where it is hidden otherwise.
+static void apply_cursor(void) {
+    static bool shown;
+    bool want = osd_menu_cursor();
+    if (want == shown) return;
+    shown = want;
+    if (want) SDL_ShowCursor(); else if (shim_window_fullscreen()) SDL_HideCursor();
+}
+static bool to_menu(int what, float x, float y) {   // (window units -> pixels)
+    SDL_Window *w = ui_window();
+    float d = w ? SDL_GetWindowPixelDensity(w) : 1;
+    return osd_menu_mouse(what, x * d, y * d);
+}
 
 static void apply_requests(void) {
     apply_mouse();
+    apply_cursor();
     int fs = atomic_exchange(&g_fs_req, -1);
     if (fs >= 0) apply_fullscreen(fs != 0);
     if (atomic_exchange(&g_title_dirty, 0)) {
@@ -109,16 +125,18 @@ bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
             inksplash_hid_sensor((int)e.gsensor.sensor, e.gsensor.data, e.gsensor.sensor_timestamp);
             break;
         case SDL_EVENT_KEY_DOWN:
-            if (e.key.repeat) break;
+            if (osd_menu_key((int)e.key.scancode, (e.key.mod & SDL_KMOD_SHIFT) != 0, e.key.repeat) || e.key.repeat) break;
             inksplash_key((int)e.key.scancode, !(e.key.mod & SDL_KMOD_ALT));   // (Alt+Enter, Alt+Tab are not the game's)
             if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) apply_fullscreen(!shim_window_fullscreen());
-            else if (e.key.key == SDLK_F3) atomic_store(&g_fps_osd, shim_fps_overlay() ? 0 : 1);
+            else if (e.key.key == SDLK_F3) g_live[LV_FPS] = shim_fps_overlay() ? 0 : 1;
             break;
         case SDL_EVENT_KEY_UP: inksplash_key((int)e.key.scancode, false); break;
-        case SDL_EVENT_MOUSE_MOTION: inksplash_mouse_motion(e.motion.xrel, e.motion.yrel); break;
+        case SDL_EVENT_MOUSE_MOTION: if (!to_menu(0, e.motion.x, e.motion.y)) inksplash_mouse_motion(e.motion.xrel, e.motion.yrel); break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        case SDL_EVENT_MOUSE_BUTTON_UP: inksplash_mouse_button(e.button.button, e.button.down); break;
-        case SDL_EVENT_MOUSE_WHEEL: inksplash_mouse_wheel(e.wheel.y); break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (e.button.button == SDL_BUTTON_LEFT && to_menu(e.button.down ? 1 : 2, e.button.x, e.button.y)) break;
+            inksplash_mouse_button(e.button.button, e.button.down); break;
+        case SDL_EVENT_MOUSE_WHEEL: if (!osd_menu_mouse(3, e.wheel.y, 0)) inksplash_mouse_wheel(e.wheel.y); break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: inksplash_input_lost(); break;
         default: break;
         }

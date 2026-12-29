@@ -922,14 +922,48 @@ static void recycle_flush(void) {
     for (int i = 0; i < n; i++) free_backend(g_recycle[i].b);
 }
 
+// The render resolution was changed in the game's menu: the texture's image at the new scale, with the picture it held (some targets
+// are drawn once and read for as long as the scene lasts).
+static void rescale_image(NvnTexture *t, TexBackend *b) {
+    extern uint32_t vk_view_gen;
+    VkImage old = b->image;
+    VmaAllocation mem = b->mem;
+    const uint32_t ow = b->width, oh = b->height, ol = b->levels, on = b->layers, os = b->samples;
+    const VkFormat of = b->format;
+    const VkImageAspectFlags oa = b->aspect;
+    views_forget(b);
+    if (b->blk) { destroy_image(b->blk); free(b->blk); b->blk = NULL; }
+    b->image = VK_NULL_HANDLE;
+    b->mem = VK_NULL_HANDLE;
+    create_image(t, b);
+    vk_view_gen++;
+    if (!old) return;
+    VkFormatProperties fp = {0};
+    vkGetPhysicalDeviceFormatProperties(g_vk.phys, of, &fp);
+    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+    if (b->image && os == 1 && b->samples == 1 && b->format == of && b->aspect == oa && b->depth == 1 && (fp.optimalTilingFeatures & need) == need) {
+        const bool soft = (oa & VK_IMAGE_ASPECT_COLOR_BIT) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+        VkCommandBuffer cb = vk_upload_cmd();
+        vk_full_barrier(cb);
+        for (uint32_t l = 0; l < ol && l < b->levels; l++) {
+            const int sw = ow >> l ? (int)(ow >> l) : 1, sh = oh >> l ? (int)(oh >> l) : 1;
+            const int dw = b->width >> l ? (int)(b->width >> l) : 1, dh = b->height >> l ? (int)(b->height >> l) : 1;
+            VkImageBlit bl = {.srcSubresource = {oa, l, 0, on < b->layers ? on : b->layers}, .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
+                              .dstSubresource = {oa, l, 0, on < b->layers ? on : b->layers}, .dstOffsets = {{0, 0, 0}, {dw, dh, 1}}};
+            vkCmdBlitImage(cb, old, VK_IMAGE_LAYOUT_GENERAL, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, soft ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        }
+        vk_full_barrier(cb);
+    }
+    defer(((Dead){.img = old, .mem = mem}), "rescale_image");
+}
+
 bool tex_watched(uint64_t addr);
 static TexBackend *tex_backend(NvnTexture *t) {
     TexBackend *b = t->backend;
     if (b) {
         b->used_frame = renderer_present_count();
         if (b->scalable && (b->sx != kind_sx(b->scale_kind) || b->sy != kind_sy(b->scale_kind))) {  // output resolution changed: reallocate
-            destroy_image(b);
-            create_image(t, b);
+            rescale_image(t, b);
         }
         return b;
     }

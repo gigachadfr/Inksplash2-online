@@ -31,7 +31,7 @@ static const int kKbmSlots = 2;            // keys per action
 static const int kKbmMouse = 512;          // code of mouse button b: kKbmMouse + b
 static const int kKbmMouseMax = 7;
 
-// The window's and the runtime's own keys: F2, F3, F9, F10, F11.
+// The window's and the runtime's own keys: F2, F3, F9, F10 (free since the menu is on Shift+Tab), F11.
 static inline bool kbm_reserved(int code) { return code == 59 || code == 60 || code == 66 || code == 67 || code == 68; }
 static inline bool kbm_valid(int code) { return (code > 3 && code < 256 && !kbm_reserved(code)) || (code > kKbmMouse && code <= kKbmMouse + kKbmMouseMax); }
 

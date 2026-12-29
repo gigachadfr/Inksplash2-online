@@ -8,7 +8,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <math.h>
 #include "../output_scale.h"
+#include "../../live.h"
 
 uint64_t plat_now_ns(void) {    // monotonic ns (was in backend_null.c)
     static LARGE_INTEGER f;
@@ -22,12 +24,8 @@ uint64_t plat_now_ns(void) {    // monotonic ns (was in backend_null.c)
 // (textures.c tex_scalable: 16:9 colour/depth targets; 1.3333 = 1600x900 -> 2133x1200, 1080p output -> 1440p;
 // "auto" = window height / 1080). Shaders see guest sizes through the rscale table (translate.c).
 static double res_scale(double dh) {
-    static double s = -1;
-    if (s < 0) {
-        const char *e = getenv("INKSPLASH_RES_SCALE");
-        s = !e || !*e ? 1.0 : !strcmp(e, "auto") ? 0.0 : atof(e);
-        if (s != 0.0 && (s < 0.5 || s > 4.0)) s = 1.0;
-    }
+    double s = lround(g_live[LV_RES_SCALE] * 1e4) / 1e4;   // (changes in the game's menu)
+    if (s != 0.0 && (s < 0.5 || s > 4.0)) s = 1.0;
     if (s == 0.0) { double a = dh / 1080.0; return a < 1.0 ? 1.0 : a > 4.0 ? 4.0 : a; }
     return s;
 }

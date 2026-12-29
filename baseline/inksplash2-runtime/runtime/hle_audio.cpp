@@ -12,6 +12,7 @@
 // History: run82 OpenAudioRenderer UNIMPL blocked the audio thread forever (event never signalled); run84 a 0-sample
 // looping buffer spun under the lock. Both handled below (event ticks per frame; empty loops produce silence).
 #include "hle.h"
+#include "live.h"
 #define NOMINMAX
 #include <windows.h>
 #ifdef _WIN32
@@ -46,7 +47,6 @@ int g_rate = 48000, g_count = 240;
 std::atomic<u64> g_event{0}, g_frames{0}, g_appends{0}, g_releases{0};
 std::atomic<bool> g_running{false};
 bool g_log = getenv("INKSPLASH_AUDIO_LOG") != nullptr;
-float g_master = getenv("INKSPLASH_VOLUME") ? (float)atof(getenv("INKSPLASH_VOLUME")) : 1.0f;
 int g_aux_mode = [] { const char* e = getenv("INKSPLASH_AUX"); return !e ? 2 : !strcmp(e, "bypass") ? 0 : !strcmp(e, "planar") ? 1 : 2; }();   // default interleaved (run220)
 std::atomic<int> g_logs{0};
 #define ALOG(...) do { if (g_log && g_logs++ < 3000) printf(__VA_ARGS__); } while (0)
@@ -428,7 +428,7 @@ void render_frame(int n, float* out, int out_ch) {
     const Sink* sink = nullptr;
     for (auto& [a, s] : g_sinks) if (s.used) { sink = &s; auto it = g_mixes.find(s.final); if (it != g_mixes.end()) fin = it->second; break; }
     if (!fin) return;
-    float g = fin->volume * g_master;
+    float g = fin->volume * g_live[LV_VOLUME];
     int cnt = sink ? sink->count : std::min(fin->nbuf, 2);
     auto ch = [&](int k) -> const float* { int b = sink ? sink->in[k] : k; return b >= 0 && b < fin->nbuf ? fin->buf[b] : nullptr; };
     if (cnt >= 6 && out_ch == 2) {                  // 5.1 (FL FR FC LFE RL RR) -> stereo

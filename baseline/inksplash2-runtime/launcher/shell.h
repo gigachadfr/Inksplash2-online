@@ -65,6 +65,7 @@ const char* paused_what();
 void prep_start();
 void prep_pause(bool online);        // stops it, starts the game; it goes on afterwards
 void prep_frame();                   // goes on by itself: after a game, an update, a new graphics driver
+bool prep_missing();                 // not ready and not asked for: the game would build them while it is played
 bool prep_offer();                   // to propose on the Play page: never answered
 void prep_card();                    // (tools page)
 
@@ -147,6 +148,11 @@ bool stage_card(int64_t stage, float w, float h, const string& name);
 void pages_free();
 void telemetry_after_game();
 void telemetry_ask();                // the question, once
+// questions.cpp
+void questions_init();
+void questions_frame();              // keyboard and mouse opponents (once), the shaders before a game
+void play_game(bool online);              // the Play button: that question first when it is due
+bool play_asks();                    // the game waits for its answer
 void settings_category(const string& id);
 
 // ---------------------------------------------------------------- settings.cpp, controls.cpp, tools.cpp

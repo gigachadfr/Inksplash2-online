@@ -1,7 +1,7 @@
 // amiibo (nn::nfp): a virtual NFC reader on controller 1 (included by hle_hid.cpp).
 //
 // While the game is looking for an amiibo (StartDetection: the amiibo box in the lobby, the equipment menu...), pressing the
-// RIGHT STICK (R3, without L3: L3 + R3 is the graphics menu) opens a file dialog: an amiibo dump (.bin, 532/540/572 bytes,
+// RIGHT STICK (R3, without L3) opens a file dialog: an amiibo dump (.bin, 532/540/572 bytes,
 // NTAG215 pages) or a Flipper Zero .nfc (text, "Page N: .."). The menus search all the time, so the dialog no longer opens
 // by itself (user 2026-12-05). Cancelled: nothing is put on the reader; R3 again asks again. Not on a pad-less test
 // instance (INKSPLASH_NO_PAD: it replays the player's input). INKSPLASH_AMIIBO=<file>: that file every time, no dialog.

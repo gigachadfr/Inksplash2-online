@@ -76,13 +76,11 @@ static inline std::string pad_changed(const PadBindings& b) {
     if (b.swap_sticks) s += std::string(s.empty() ? "" : " ") + "sticks=swap";
     return s;
 }
-// what the game receives for the buttons held on the pad. Both sticks pressed (the Graphics menu) always get through.
+// what the game receives for the buttons held on the pad
 static inline uint64_t pad_remap(const PadBindings& b, uint64_t held) {
     uint64_t out = 0;
     for (int i = 0; i < kPadActionCount; i++)
         for (int k : b.on[(size_t)i])
             if (held & kPadButtons[k].bit) out |= kPadActions[i].button;
-    const uint64_t both = (1u << 4) | (1u << 5);
-    if ((held & both) == both) out |= both;
     return out;
 }

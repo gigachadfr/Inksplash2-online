@@ -147,6 +147,10 @@ void prep_frame() {
     if (s.stale) toast(TK_INFO, T("prep.stale"));
     prep_start();
 }
+bool prep_missing() {
+    const State& s = look();
+    return s.list && !s.complete() && C.get("prep") != "1";
+}
 bool prep_offer() {
     return C.get("prep").empty() && !g_job.running && !G.running && !G.starting && look().list && !look().complete();
 }

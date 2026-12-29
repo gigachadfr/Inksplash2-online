@@ -1,0 +1,633 @@
+// The settings menu over the game (user 2026-12-29: "un menu sur shift tab ou + et - sur manette qui ouvre un ui par dessus le
+// jeux dans le style du launcher [...] pas qu'il prenne toute la place non plus pour que le joueur voie la diff"): a panel on the
+// left, the game goes on behind it and sees no input. Every choice applies at once (g_live, live.h).
+//
+// Opens and closes with + and - pressed together, or Shift+Tab. Pad: d-pad or left stick, A, L / R for the tabs, B closes.
+// Keyboard: arrows, Enter, Tab, Escape. Mouse: click, drag, wheel.
+//
+// Kept in recomp_settings.ini next to the userdata folder: read here before main, over the environment. The launcher takes over what
+// the menu changed when the game is closed (launcher/settings.cpp). INKSPLASH_SETTINGS=0 ignores the file (test runs).
+#include "live.h"
+#include "osd_paint.h"
+#include "osd_text.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "linux/stb_truetype.h"
+#include "osd_font.inc"
+
+extern "C" {
+bool shim_window_fullscreen(void);          // linux/shim_sdl3.c (both platforms)
+void shim_request_fullscreen(bool fs);
+void inksplash_input_lost(void);            // hle_kbm.inc: every key up
+double vk_display_rate(void);               // nvn/vulkan/device.c
+bool vk_redraw_possible(void);
+}
+
+// ---------------------------------------------------------------- the settings
+volatile float g_live[LV_COUNT] = {1, 0, -1, 0, -1, 0, 2, 1, 1, 0.35f, 1, 1};
+
+enum Kind { K_CHOICE, K_TOGGLE, K_SLIDER };
+struct Opt { const char* val; float v; OsdText text; const char* lit; };   // lit: shown as it is, or `text`
+struct Row {
+    const char* key; int live; Kind kind; OsdText label, help;
+    std::vector<Opt> opts;
+    float mn, mx, step; const char* fmt; float shown;   // K_SLIDER
+};
+static const std::vector<Row>& rows() {
+    static const std::vector<Row> v = {   // the same values as launcher/settings.cpp
+        {"INKSPLASH_RES_SCALE", LV_RES_SCALE, K_CHOICE, OT_RES, OT_RES_H,
+         {{"0.67", 0.67f, OT_COUNT, "67 %"}, {"0.8", 0.8f, OT_COUNT, "80 %"}, {"0.9", 0.9f, OT_COUNT, "90 %"}, {"1", 1, OT_COUNT, "100 %"},
+          {"1.5", 1.5f, OT_COUNT, "150 %"}, {"2", 2, OT_COUNT, "200 %"}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_UPSCALE", LV_UPSCALE, K_CHOICE, OT_UPSCALE, OT_UPSCALE_H, {{"", 0, OT_BILINEAR, nullptr}, {"fsr", 1, OT_COUNT, "FSR 1"}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_SHARPEN", LV_SHARPEN, K_CHOICE, OT_SHARPEN, OT_SHARPEN_H,
+         {{"", -1, OT_OFF, nullptr}, {"1", 1, OT_LOW, nullptr}, {"0.5", 0.5f, OT_MEDIUM, nullptr}, {"0.2", 0.2f, OT_HIGH, nullptr}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_REDRAW", LV_REDRAW, K_CHOICE, OT_REDRAW, OT_REDRAW_H,
+         {{"", 0, OT_NORMAL, nullptr}, {"60", 60, OT_COUNT, "60"}, {"120", 120, OT_COUNT, "120"}, {"auto", -1, OT_SCREEN, nullptr}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_FPS_OVERLAY", LV_FPS, K_TOGGLE, OT_FPS, OT_FPS_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_FULLSCREEN", -1, K_TOGGLE, OT_FULL, OT_FULL_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_KBM", LV_KBM, K_TOGGLE, OT_KBM, OT_KBM_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_MOUSE_SENS", LV_MOUSE, K_SLIDER, OT_MOUSE, OT_MOUSE_H, {}, 0.5f, 6, 0.1f, "%.1f", 1},
+        {"INKSPLASH_GYRO", LV_GYRO, K_TOGGLE, OT_GYRO, OT_GYRO_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_STICK_GYRO", LV_STICK_GYRO, K_TOGGLE, OT_STICK, OT_STICK_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_STICK_GYRO_SPEED", LV_STICK_SPEED, K_SLIDER, OT_SPEED, OT_SPEED_H, {}, 0.1f, 1.5f, 0.05f, "%.2f", 1},
+        {"INKSPLASH_RUMBLE", LV_RUMBLE, K_SLIDER, OT_RUMBLE, OT_RUMBLE_H, {}, 0, 4, 0.1f, "%.0f %%", 100},
+        {"INKSPLASH_VOLUME", LV_VOLUME, K_SLIDER, OT_VOLUME, OT_VOLUME_H, {}, 0, 2, 0.05f, "%.0f %%", 100},
+    };
+    return v;
+}
+enum { TAB_FIRST = 6 };   // rows of the first tab (picture); the others: controls and sound
+static std::map<std::string, std::string> g_file;   // what recomp_settings.ini holds
+
+static std::string settings_path() {
+    if (const char* f = getenv("INKSPLASH_SETTINGS_FILE")) return f;
+    const char* u = getenv("INKSPLASH_USERDATA");
+#ifdef _WIN32
+    std::string d = u && *u ? u : "userdata";
+#else
+    extern std::string inksplash_data_home();   // (hle_fs.cpp: inksplash2, or the old totk-recomp folder)
+    std::string d = u && *u ? u : inksplash_data_home() + "/userdata";
+#endif
+    while (d.size() > 1 && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+    size_t s = d.find_last_of("/\\");
+    return (s == std::string::npos ? std::string(".") : d.substr(0, s)) + "/recomp_settings.ini";
+}
+static void env_put(const char* k, const std::string& v) {
+#ifdef _WIN32
+    _putenv_s(k, v.c_str());   // ("" removes it)
+#else
+    if (v.empty()) unsetenv(k); else setenv(k, v.c_str(), 1);
+#endif
+}
+static bool settings_off() { const char* o = getenv("INKSPLASH_SETTINGS"); return o && o[0] == '0'; }
+static bool value_ok(const Row& r, const std::string& v) {
+    if (r.kind == K_TOGGLE) return v == "0" || v == "1";
+    if (r.kind == K_CHOICE) { for (auto& o : r.opts) if (v == o.val) return true; return false; }
+    char* e = nullptr;
+    const double d = strtod(v.c_str(), &e);
+    return e != v.c_str() && !*e && d >= r.mn - 0.001 && d <= r.mx + 0.001;
+}
+// Before main: the other files' statics read the environment after this one at the earliest when main runs.
+static struct SettingsLoad {
+    SettingsLoad() {
+        int n = 0;
+        if (!settings_off())
+            if (FILE* f = fopen(settings_path().c_str(), "r")) {
+                char line[256];
+                while (fgets(line, sizeof line, f)) {
+                    std::string s(line);
+                    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+                    const size_t eq = s.find('=');
+                    if (eq == std::string::npos) continue;
+                    const std::string k = s.substr(0, eq), v = s.substr(eq + 1);
+                    if (k == "menu_seen") g_file[k] = "1";
+                    for (auto& r : rows())   // (only the menu's own variables, only values it knows)
+                        if (k == r.key && value_ok(r, v)) { env_put(r.key, v); g_file[k] = v; n++; }
+                }
+                fclose(f);
+            }
+        auto num = [](const char* k, float def) { const char* e = getenv(k); return e && *e ? (float)atof(e) : def; };
+        auto on = [](const char* k, bool def) { const char* e = getenv(k); return e && *e ? (strcmp(e, "0") != 0 ? 1.0f : 0.0f) : def ? 1.0f : 0.0f; };
+        auto is = [](const char* k, const char* v) { const char* e = getenv(k); return e && !strcmp(e, v); };
+        g_live[LV_RES_SCALE] = is("INKSPLASH_RES_SCALE", "auto") ? 0 : num("INKSPLASH_RES_SCALE", 1);
+        g_live[LV_UPSCALE] = is("INKSPLASH_UPSCALE", "fsr");
+        g_live[LV_SHARPEN] = num("INKSPLASH_SHARPEN", -1);
+        g_live[LV_REDRAW] = is("INKSPLASH_REDRAW", "auto") ? -1 : std::max(0.0f, num("INKSPLASH_REDRAW", 0));
+        { const char* e = getenv("INKSPLASH_FPS_OVERLAY"); g_live[LV_FPS] = e ? (*e != '0') : -1; }
+        g_live[LV_KBM] = on("INKSPLASH_KBM", false);
+        g_live[LV_MOUSE] = num("INKSPLASH_MOUSE_SENS", 2);
+        g_live[LV_GYRO] = on("INKSPLASH_GYRO", true);
+        g_live[LV_STICK_GYRO] = on("INKSPLASH_STICK_GYRO", true);
+        g_live[LV_STICK_SPEED] = num("INKSPLASH_STICK_GYRO_SPEED", 0.35f);
+        g_live[LV_RUMBLE] = std::min(4.0f, std::max(0.0f, num("INKSPLASH_RUMBLE", 1)));
+        g_live[LV_VOLUME] = num("INKSPLASH_VOLUME", 1);
+        if (n) printf("[settings] %d from %s\n", n, settings_path().c_str());
+    }
+} g_settings_load;
+static void settings_save() {
+    if (settings_off()) { printf("[settings] not saved (INKSPLASH_SETTINGS=0)\n"); return; }   // (test runs leave the player's file alone)
+    const std::string p = settings_path(), t = p + ".new";
+    FILE* f = fopen(t.c_str(), "w");
+    if (!f) { printf("[settings] can't write %s\n", t.c_str()); return; }
+    fprintf(f, "# Inksplash2: settings changed in the game's menu (+ and - together, or Shift+Tab). Read when the game starts.\n");
+    for (auto& kv : g_file) fprintf(f, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
+    const bool ok = fclose(f) == 0;
+#ifdef _WIN32
+    if (ok) remove(p.c_str());
+#endif
+    if (!ok || rename(t.c_str(), p.c_str())) printf("[settings] can't write %s\n", p.c_str());
+    else printf("[settings] saved %s\n", p.c_str());
+}
+
+// ---------------------------------------------------------------- the menu
+static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+struct Hit { float x0, y0, x1, y1; int row, part; };   // part: 0 the row, 1 its control's left, 2 right, 3 a slider's bar, 4 a tab (row = tab)
+static std::mutex g_mu;            // what is below; painted by the render thread, changed by the input threads
+static std::atomic<bool> g_open{false};
+static int g_tab, g_row[2] = {0, 0}, g_drag = -1;
+static uint32_t g_gen = 1;         // rises with each visible change
+static double g_moved = -10;       // when it was last opened or closed
+static double g_dirty_at;          // changes not saved yet, since
+static bool g_keys = false;        // the keyboard or the mouse was used last (the hints at the bottom)
+static std::atomic<bool> g_cursor{false};   // the mouse moved since it opened
+static std::vector<Hit> g_hits;
+static float g_pic_x, g_pic_y;     // where the panel is in the window
+static char g_rate[32];
+
+static int lang() {
+    static const int l = [] {
+        const char* e = getenv("INKSPLASH_LANG");
+        const char* k[8] = {"fr", "en", "de", "it", "es", "nl", "ru", "ja"};
+        for (int i = 0; e && i < 8; i++) if (!strncmp(e, k[i], 2)) return i;
+        return 1;
+    }();
+    return l;
+}
+static const char* tx(OsdText t) { return kOsdText[t][lang()]; }
+static int tab_from(int t) { return t ? TAB_FIRST : 0; }
+static int tab_rows(int t) { return t ? (int)rows().size() - TAB_FIRST : TAB_FIRST; }
+static Row const& cur_row() { return rows()[(size_t)(tab_from(g_tab) + g_row[g_tab])]; }
+static float value(const Row& r) { return r.live < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : r.live == LV_FPS && g_live[LV_FPS] < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : g_live[r.live]; }
+static bool usable(const Row& r) {
+    return r.live == LV_REDRAW ? vk_redraw_possible() : r.live == LV_MOUSE ? g_live[LV_KBM] > 0 : r.live == LV_STICK_GYRO ? g_live[LV_GYRO] > 0 :
+           r.live == LV_STICK_SPEED ? g_live[LV_GYRO] > 0 && g_live[LV_STICK_GYRO] > 0 : true;
+}
+static void apply(const Row& r, float v, const std::string& text) {
+    if (r.live < 0) shim_request_fullscreen(v > 0);
+    else g_live[r.live] = v;
+    g_file[r.key] = text;
+    g_dirty_at = now_s();
+    g_gen++;
+    printf("[settings] %s=%s\n", r.key, text.c_str());
+}
+static void slide(const Row& r, float v) {
+    v = r.mn + r.step * roundf((v - r.mn) / r.step);
+    v = v < r.mn ? r.mn : v > r.mx ? r.mx : v;
+    if (fabsf(v - g_live[r.live]) < r.step / 10) return;
+    char b[32];
+    snprintf(b, sizeof b, "%.2f", v);
+    for (char* c = b; *c; c++) if (*c == ',') *c = '.';
+    apply(r, v, b);
+}
+static void change(const Row& r, int d, bool press) {   // d: -1 / +1; press: A, Enter or a click (a list then starts again at its end)
+    if (!usable(r)) return;
+    if (r.kind == K_TOGGLE) {
+        const float v = press ? 1 - value(r) : d > 0 ? 1.0f : 0.0f;
+        if (v != value(r)) apply(r, v, v > 0 ? "1" : "0");
+    } else if (r.kind == K_SLIDER) {
+        if (!press) slide(r, g_live[r.live] + r.step * d);
+    } else {
+        const int n = (int)r.opts.size();
+        const float v = value(r);
+        int at = -1, near = 0;
+        for (int i = 0; i < n; i++) {
+            if (r.opts[(size_t)i].v == v) at = i;
+            if (fabsf(r.opts[(size_t)i].v - v) < fabsf(r.opts[(size_t)near].v - v)) near = i;
+        }
+        int to = at < 0 ? near : at + d;
+        if (to >= n) to = press ? 0 : n - 1;
+        if (to < 0) to = 0;
+        if (to != at) apply(r, r.opts[(size_t)to].v, r.opts[(size_t)to].val);
+    }
+}
+static void move_row(int d) { const int n = tab_rows(g_tab); g_row[g_tab] = (g_row[g_tab] + d + n) % n; g_gen++; }
+static void set_tab(int t) { if (t == g_tab) return; g_tab = t; g_drag = -1; g_gen++; }
+static void set_open(bool on, bool keys) {
+    if (g_open == on) return;
+    g_open = on;
+    g_moved = now_s();
+    g_keys = keys;
+    g_cursor = false;
+    g_drag = -1;
+    g_gen++;
+    printf("[settings] menu %s\n", on ? "opened" : "closed");
+    if (on && g_file.emplace("menu_seen", "1").second) g_dirty_at = now_s();
+    if (on) inksplash_input_lost();
+    else if (g_dirty_at) { g_dirty_at = 0; settings_save(); }
+}
+static void keys_used(bool k) { if (g_keys != k) { g_keys = k; g_gen++; } }
+
+extern "C" int osd_menu_is_open(void) { return g_open; }
+extern "C" bool osd_menu_cursor(void) { return g_open && (g_cursor || g_live[LV_KBM] > 0); }
+extern "C" void osd_menu_rate(double fps) {   // the pictures shown per second (device.c, each half second)
+    std::lock_guard<std::mutex> l(g_mu);
+    char b[32];
+    snprintf(b, sizeof b, "%.0f fps", fps);
+    if (strcmp(b, g_rate)) { strcpy(g_rate, b); if (g_open) g_gen++; }
+}
+
+// hle_hid.cpp host_input, on each input refresh. True while the menu has the controller: the game then sees nothing.
+// + and - are held back for up to 70 ms when one is pressed alone: the other may follow, and the game would have opened its own menu.
+extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly) {
+    const uint64_t A = 1u << 0, B = 1u << 1, L = 1u << 6, R = 1u << 7, Plus = 1u << 10, Minus = 1u << 11, Left = 1u << 12, Up = 1u << 13,
+                   Right = 1u << 14, Down = 1u << 15, both = Plus | Minus;
+    static uint64_t was, late, pulse, swallow;   // late: held back; pulse: a short press handed over; swallow: not the game's until released
+    static double late_at, pulse_to, held_at, next;
+    static uint64_t dir_was;
+    std::lock_guard<std::mutex> l(g_mu);
+    const double t = now_s();
+    const uint64_t raw = *buttons, pr = raw & ~was;
+    was = raw;
+    if (g_dirty_at && t - g_dirty_at > 1.5) { g_dirty_at = 0; settings_save(); }
+    if ((raw & both) == both && (pr & both)) {
+        set_open(!g_open, false);
+        late = pulse = 0;
+        swallow |= raw;
+        return true;
+    }
+    if (!g_open) {
+        if ((pr & both) && !late) { late = pr & both; late_at = t; }
+        if (late) {
+            if (!(raw & late)) { pulse = late; pulse_to = t + 0.05; late = 0; }
+            else if (t - late_at >= 0.07) late = 0;
+        }
+        swallow &= raw;
+        *buttons = (raw & ~late & ~swallow) | (t < pulse_to ? pulse : 0);
+        return false;
+    }
+    uint64_t dir = raw & (Left | Up | Right | Down);
+    const int dead = 18000;
+    if (abs(lx) > dead || abs(ly) > dead) dir |= abs(lx) > abs(ly) ? (lx > 0 ? Right : Left) : (ly > 0 ? Up : Down);
+    uint64_t go = 0;
+    if (dir != dir_was) { go = dir & ~dir_was; held_at = t; next = t + 0.38; }
+    else if (dir && t >= next) { go = dir; next = t + (t - held_at > 1.5 ? 0.04 : 0.09); }
+    dir_was = dir;
+    if (go || pr) keys_used(false);
+    if (go & Up) move_row(-1);
+    if (go & Down) move_row(1);
+    if (go & Left) change(cur_row(), -1, false);
+    if (go & Right) change(cur_row(), 1, false);
+    if (pr & A) change(cur_row(), 1, true);
+    if (pr & L) set_tab(0);
+    if (pr & R) set_tab(1);
+    if (pr & B) { set_open(false, false); swallow = raw; }
+    return true;
+}
+// shim_sdl3.c, window thread. True: the key is the menu's, not the game's. sc: SDL scancode.
+extern "C" bool osd_menu_key(int sc, bool shift, bool repeat) {
+    enum { Tab = 43, Esc = 41, Enter = 40, Space = 44, KpEnter = 88, RightA = 79, LeftA = 80, DownA = 81, UpA = 82, KW = 26, KA = 4, KS = 22, KD = 7, KQ = 20, KE = 8 };
+    std::lock_guard<std::mutex> l(g_mu);
+    if (sc == Tab && shift) {
+        if (!repeat) set_open(!g_open, true);
+        return true;
+    }
+    if (!g_open || (sc >= 58 && sc <= 69)) return false;   // (F1-F12 keep what they do)
+    keys_used(true);
+    switch (sc) {
+    case UpA: case KW: move_row(-1); break;
+    case DownA: case KS: move_row(1); break;
+    case LeftA: case KA: change(cur_row(), -1, false); break;
+    case RightA: case KD: change(cur_row(), 1, false); break;
+    case Enter: case KpEnter: case Space: if (!repeat) change(cur_row(), 1, true); break;
+    case Tab: if (!repeat) set_tab(1 - g_tab); break;
+    case KQ: set_tab(0); break;
+    case KE: set_tab(1); break;
+    case Esc: if (!repeat) set_open(false, true); break;
+    }
+    return true;
+}
+// what: 0 moved, 1 left button down, 2 up, 3 wheel (x: notches). x, y: pixels of the window. True: not the game's.
+extern "C" bool osd_menu_mouse(int what, float x, float y) {
+    if (!g_open) return false;
+    std::lock_guard<std::mutex> l(g_mu);
+    static float mx, my;
+    if (what == 3) { keys_used(true); if (x) change(cur_row(), x > 0 ? 1 : -1, false); return true; }
+    x -= g_pic_x; y -= g_pic_y;
+    if (what == 0 && !g_cursor) {   // (a pad player's mouse that shakes a little does not show the cursor)
+        static float fx, fy; static double ft;
+        if (now_s() - ft > 1) { fx = x; fy = y; ft = now_s(); }
+        if (fabsf(x - fx) + fabsf(y - fy) < 12) return true;
+    }
+    g_cursor = true;
+    mx = x; my = y;
+    if (what == 2) { g_drag = -1; return true; }
+    const Hit* h = nullptr;
+    for (auto& c : g_hits) if (mx >= c.x0 && mx < c.x1 && my >= c.y0 && my < c.y1 && (!h || c.part)) h = &c;
+    auto to_bar = [&](const Hit& b) { const Row& r = rows()[(size_t)b.row]; if (usable(r)) slide(r, r.mn + (r.mx - r.mn) * (mx - b.x0) / (b.x1 - b.x0)); };
+    if (what == 0 && g_drag >= 0) { for (auto& c : g_hits) if (c.part == 3 && c.row == g_drag) { to_bar(c); break; } return true; }
+    if (!h) return true;
+    if (h->part != 4 && g_row[g_tab] != h->row - tab_from(g_tab)) { g_row[g_tab] = h->row - tab_from(g_tab); g_gen++; }
+    if (what == 1) {
+        keys_used(true);
+        const Row& r = rows()[(size_t)(h->part == 4 ? 0 : h->row)];
+        if (h->part == 4) set_tab(h->row);
+        else if (h->part == 1 || h->part == 2) change(r, h->part == 1 ? -1 : 1, r.kind == K_TOGGLE);
+        else if (h->part == 3) { g_drag = h->row; to_bar(*h); }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- the painter (osd_paint.h)
+struct Face { stbtt_fontinfo fi; bool ok = false; float em = 1; };
+static Face* face(int i) {   // OsdFont, 3: Japanese
+    static Face f[4];
+    static const bool made = [] {
+        const unsigned char* d[4] = {k_osd_font_500, k_osd_font_700, k_osd_font_900, k_osd_font_jp};
+        for (int k = 0; k < 4; k++) {
+            f[k].ok = stbtt_InitFont(&f[k].fi, d[k], 0) != 0;
+            if (f[k].ok) f[k].em = stbtt_ScaleForMappingEmToPixels(&f[k].fi, 1);
+        }
+        return true;
+    }();
+    (void)made;
+    return &f[i];
+}
+uint32_t osd_utf8(const char*& p, const char* e) {
+    uint32_t c = (uint8_t)*p++;
+    int n = c < 0x80 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+    if (n) c &= 0x3f >> n;
+    while (n-- && p < e) c = c << 6 | ((uint8_t)*p++ & 0x3f);
+    return c;
+}
+struct Glyph { int w = 0, h = 0, x = 0, y = 0; float adv = 0; std::vector<uint8_t> px; };
+static const Glyph& glyph(OsdFont f, float size, uint32_t c) {   // (render thread only)
+    static std::map<uint64_t, Glyph> all;
+    if (all.size() > 3000) all.clear();
+    const uint64_t k = (uint64_t)f << 56 | (uint64_t)(uint32_t)lroundf(size * 8) << 24 | c;
+    auto it = all.find(k);
+    if (it != all.end()) return it->second;
+    Glyph g;
+    Face* a = face(f);
+    int i = a->ok ? stbtt_FindGlyphIndex(&a->fi, (int)c) : 0;
+    if (!i) { Face* j = face(3); int q = j->ok ? stbtt_FindGlyphIndex(&j->fi, (int)c) : 0; if (q) a = j, i = q; }
+    if (a->ok) {
+        const float s = a->em * size;
+        int adv = 0, lsb = 0;
+        stbtt_GetGlyphHMetrics(&a->fi, i, &adv, &lsb);
+        g.adv = adv * s;
+        unsigned char* b = stbtt_GetGlyphBitmap(&a->fi, s, s, i, &g.w, &g.h, &g.x, &g.y);
+        if (b) { g.px.assign(b, b + (size_t)g.w * g.h); stbtt_FreeBitmap(b, nullptr); }
+    }
+    return all[k] = std::move(g);
+}
+float osd_text_width(OsdFont f, float size, const std::string& s) {
+    float w = 0;
+    for (const char *p = s.c_str(), *e = p + s.size(); p < e;) w += glyph(f, size, osd_utf8(p, e)).adv;
+    return w;
+}
+float Canvas::text(OsdFont f, float size, float x, float y, Col c, const std::string& str, float most) {
+    std::string s = str;
+    float width = osd_text_width(f, size, s);
+    if (most > 0 && width > most) {
+        size *= std::max(0.78f, most / width);
+        while ((width = osd_text_width(f, size, s)) > most + 0.5f && s.size() > 4) {
+            size_t n = s.size() - (s.size() > 3 && !s.compare(s.size() - 3, 3, "…") ? 3 : 0);
+            do n--; while (n && ((uint8_t)s[n] & 0xc0) == 0x80);
+            s = s.substr(0, n) + "…";
+        }
+    }
+    const float base = roundf(y + size * 0.35f);   // (Rubik's capitals: 0.7 em)
+    float pen = x;
+    for (const char *p = s.c_str(), *e = p + s.size(); p < e;) {
+        const Glyph& g = glyph(f, size, osd_utf8(p, e));
+        const int gx = (int)lroundf(pen) + g.x, gy = (int)base + g.y;
+        for (int j = 0; j < g.h; j++)
+            for (int i = 0; i < g.w; i++)
+                if (g.px[(size_t)j * g.w + i]) put(gx + i, gy + j, c, g.px[(size_t)j * g.w + i] / 255.0f);
+        pen += g.adv;
+    }
+    return width;
+}
+
+// ---------------------------------------------------------------- the panel (render thread)
+static const Col kText{0.965f, 0.949f, 0.988f, 1}, kDim{0.70f, 0.66f, 0.79f, 1}, kWhite{1, 1, 1, 1}, kPink{1, 0.31f, 0.64f, 1}, kPurple{0.56f, 0.42f, 1, 1};
+static Col g_ink{0.776f, 0.957f, 0.196f, 1}, g_ink2{0.27f, 0.93f, 0.55f, 1};   // the launcher's ink colour (INKSPLASH_MENU_INK=RRGGBB,RRGGBB)
+static Col on_ink(Col c) { return c.r * 0.30f + c.g * 0.59f + c.b * 0.11f > 0.52f ? Col{0.07f, 0.05f, 0.11f, 1} : kWhite; }
+
+static std::vector<std::string> wrap(OsdFont f, float size, const std::string& s, float most) {
+    std::vector<std::string> out;
+    std::string line, word;
+    auto flush = [&](bool wide) {
+        if (!line.empty() && osd_text_width(f, size, line + word) > most) {
+            while (!line.empty() && line.back() == ' ') line.pop_back();
+            out.push_back(line);
+            line.clear();
+            if (!wide) while (!word.empty() && word[0] == ' ') word.erase(0, 1);
+        }
+        line += word;
+        word.clear();
+    };
+    for (const char *p = s.c_str(), *e = p + s.size(); p < e;) {
+        const char* a = p;
+        const uint32_t c = osd_utf8(p, e);
+        const bool jp = c >= 0x2e80, end = c == 0x3001 || c == 0x3002 || c == 0xff09 || c == 0x30fc;   // (no line begins with 、 。 ） ー)
+        if (jp && !end) flush(true);
+        word.append(a, p);
+        if (c == ' ') flush(false);
+    }
+    flush(false);
+    if (!line.empty()) out.push_back(line);
+    return out;
+}
+static std::string value_text(const Row& r) {
+    const float v = value(r);
+    if (r.kind == K_SLIDER) {
+        char b[32];
+        snprintf(b, sizeof b, r.fmt, v * r.shown);
+        const int l = lang();
+        for (char* c = b; *c; c++) if (*c == '.' && l != 1 && l != 7) *c = ',';
+        return b;
+    }
+    for (auto& o : r.opts)
+        if (o.v == v) {
+            std::string s = o.lit ? o.lit : tx(o.text);
+            if (r.live == LV_REDRAW && v < 0) { char b[32]; snprintf(b, sizeof b, " · %.0f", vk_display_rate()); s += b; }
+            return s;
+        }
+    char b[32];
+    snprintf(b, sizeof b, "%.0f %%", v * 100);
+    return v > 0 ? b : "auto";
+}
+static float hint(Canvas& c, float k, float x, float y, const char* key, const char* what) {   // a key (null: left / right) and what it does; returns its width
+    const float kw = key ? std::max(26 * k, osd_text_width(OF_BOLD, 13.5f * k, key) + 14 * k) : 40 * k;
+    c.box(x, y - 12 * k, x + kw, y + 12 * k, 8 * k, {1, 1, 1, 0.14f});
+    for (int s = -1; !key && s <= 1; s += 2) {
+        const float tip = x + kw / 2 + s * 12 * k;
+        c.line(tip, y, tip - s * 4 * k, y - 4 * k, 2 * k, kText);
+        c.line(tip, y, tip - s * 4 * k, y + 4 * k, 2 * k, kText);
+    }
+    if (key) c.text(OF_BOLD, 13.5f * k, x + (kw - osd_text_width(OF_BOLD, 13.5f * k, key)) / 2, y, kText, key);
+    return kw + 7 * k + c.text(OF_REG, 14 * k, x + kw + 7 * k, y, kDim, what) + 16 * k;
+}
+static void paint(Canvas& c, float k) {
+    const float M = 20 * k, W = 452 * k, rh = 47 * k, P = 20 * k;
+    const int most = std::max(tab_rows(0), tab_rows(1));
+    const float rows_y = M + 122 * k, help_y = rows_y + rh * most + 8 * k, H = help_y - M + 100 * k;
+    g_hits.clear();
+    const float X0 = M, Y0 = M, X1 = M + W, Y1 = M + H, R = 22 * k;
+    static Canvas back;   // (what never changes, painted once per size)
+    static float back_k;
+    if (back_k != k) {
+        back_k = k;
+        c.reset((int)ceilf(W + 2 * M), (int)ceilf(H + 2 * M));
+        c.shadow(X0, Y0 + 3 * k, X1, Y1 + 3 * k, R, 17 * k, 0.45f);
+        c.box(X0, Y0, X1, Y1, R, {0.150f, 0.115f, 0.235f, 0.93f}, {0.085f, 0.062f, 0.140f, 0.93f});
+        c.glow(X0 + 30 * k, Y0, 230 * k, col_a(g_ink, 0.16f), X0, Y0, X1, Y1, R);
+        c.glow(X1, Y0 + 60 * k, 260 * k, col_a(kPurple, 0.20f), X0, Y0, X1, Y1, R);
+        c.glow(X1 - 40 * k, Y1, 240 * k, col_a(kPink, 0.12f), X0, Y0, X1, Y1, R);
+        c.ring(X0, Y0, X1, Y1, R, {1, 1, 1, 0.13f}, std::max(1.0f, 1.2f * k));
+        back = c;
+    } else c = back;
+    // title, pictures per second
+    c.text(OF_BLACK, 27 * k, X0 + P, Y0 + 36 * k, kText, tx(OT_TITLE), W - 150 * k);
+    if (*g_rate) {
+        const float w = osd_text_width(OF_BOLD, 15 * k, g_rate);
+        c.box(X1 - P - w - 24 * k, Y0 + 22 * k, X1 - P, Y0 + 50 * k, 14 * k, col_a(g_ink, 0.18f));
+        c.text(OF_BOLD, 15 * k, X1 - P - w - 12 * k, Y0 + 36 * k, g_ink, g_rate);
+    }
+    // tabs
+    {
+        const float y0 = Y0 + 64 * k, y1 = Y0 + 104 * k, x0 = X0 + P, x1 = X1 - P, m = 4 * k;
+        float w0 = osd_text_width(OF_BOLD, 16 * k, tx(OT_PICTURE)) + 60 * k, w1 = osd_text_width(OF_BOLD, 16 * k, tx(OT_CONTROLS)) + 36 * k;
+        const float room = x1 - x0 - 2 * m, mid = x0 + m + room * std::max(0.34f, w0 / (w0 + w1));
+        c.box(x0, y0, x1, y1, 20 * k, {0.05f, 0.03f, 0.09f, 0.62f});
+        c.ring(x0, y0, x1, y1, 20 * k, {1, 1, 1, 0.10f}, std::max(1.0f, k));
+        for (int i = 0; i < 2; i++) {
+            const float a = i ? mid : x0 + m, b = i ? x1 - m : mid;
+            if (i == g_tab) c.box(a, y0 + m, b, y1 - m, 16 * k, g_ink, g_ink2, true);
+            const std::string s = tx(i ? OT_CONTROLS : OT_PICTURE);
+            const float w = std::min(osd_text_width(OF_BOLD, 16 * k, s), b - a - 16 * k);
+            c.text(OF_BOLD, 16 * k, (a + b - w) / 2, (y0 + y1) / 2, i == g_tab ? on_ink(g_ink) : kDim, s, b - a - 16 * k);
+            g_hits.push_back({a, y0, b, y1, i, 4});
+        }
+    }
+    // rows
+    for (int i = 0; i < tab_rows(g_tab); i++) {
+        const int ix = tab_from(g_tab) + i;
+        const Row& r = rows()[(size_t)ix];
+        const float y0 = rows_y + rh * i, y1 = y0 + rh, cy = (y0 + y1) / 2, x0 = X0 + 10 * k, x1 = X1 - 10 * k, cx1 = X1 - P;
+        const bool sel = i == g_row[g_tab], ok = usable(r);
+        const float al = ok ? 1.0f : 0.40f;
+        if (sel) {
+            c.box(x0, y0 + 2 * k, x1, y1 - 2 * k, 13 * k, col_a(g_ink, 0.15f));
+            c.box(x0, y0 + rh * 0.28f, x0 + 4 * k, y1 - rh * 0.28f, 2 * k, g_ink);
+        } else if (i && i - 1 != g_row[g_tab]) c.box(X0 + P, y0 - 0.5f * k, X1 - P, y0 + 0.5f * k, 0, {1, 1, 1, 0.07f});
+        g_hits.push_back({x0, y0, x1, y1, ix, 0});
+        float cw = 0;
+        if (r.kind == K_TOGGLE) {
+            cw = 50 * k;
+            const float a = cx1 - cw, h = 14 * k;
+            const bool on = value(r) > 0;
+            c.box(a, cy - h, cx1, cy + h, h, col_a(on ? g_ink : Col{0.27f, 0.23f, 0.37f, 1}, al), col_a(on ? g_ink2 : Col{0.27f, 0.23f, 0.37f, 1}, al), true);
+            const float kx = on ? cx1 - h : a + h, kr = h - 3.5f * k;
+            c.box(kx - kr, cy - kr, kx + kr, cy + kr, kr, col_a(on ? kWhite : Col{0.86f, 0.83f, 0.93f, 1}, al));
+            g_hits.push_back({a - 8 * k, y0, cx1 + 8 * k, y1, ix, 2});
+        } else if (r.kind == K_CHOICE) {
+            cw = 186 * k;
+            const float a = cx1 - cw, h = 16.5f * k;
+            c.box(a, cy - h, cx1, cy + h, 11 * k, {1, 1, 1, 0.08f * al});
+            c.ring(a, cy - h, cx1, cy + h, 11 * k, {1, 1, 1, 0.11f * al}, std::max(1.0f, k));
+            const std::string s = value_text(r);
+            const float w = std::min(osd_text_width(OF_BOLD, 16 * k, s), cw - 58 * k);
+            c.text(OF_BOLD, 16 * k, a + (cw - w) / 2, cy, col_a(kText, al), s, cw - 58 * k);
+            const Col ar = col_a(sel ? g_ink : kDim, al);
+            const float v = value(r);
+            const bool first = v == r.opts.front().v, last = v == r.opts.back().v;
+            for (int q = 0; q < 2; q++) {
+                const float tip = q ? cx1 - 13 * k : a + 13 * k, back = q ? -5 * k : 5 * k;
+                const Col ac = (q ? last : first) ? col_a(ar, 0.3f) : ar;
+                c.line(tip, cy, tip + back, cy - 5 * k, 2.2f * k, ac);
+                c.line(tip, cy, tip + back, cy + 5 * k, 2.2f * k, ac);
+            }
+            g_hits.push_back({a, y0, a + cw / 2, y1, ix, 1});
+            g_hits.push_back({a + cw / 2, y0, cx1, y1, ix, 2});
+        } else {
+            cw = 186 * k;
+            const float vw = 56 * k, a = cx1 - cw, b = cx1 - vw - 4 * k, kr = 8.5f * k, f = (value(r) - r.mn) / (r.mx - r.mn);
+            const float gx = a + kr + (b - a - 2 * kr) * (f < 0 ? 0 : f > 1 ? 1 : f);
+            c.box(a, cy - 3.5f * k, b, cy + 3.5f * k, 3.5f * k, {1, 1, 1, 0.13f * al});
+            c.box(a, cy - 3.5f * k, gx, cy + 3.5f * k, 3.5f * k, col_a(g_ink, al), col_a(g_ink2, al), true);
+            c.box(gx - kr, cy - kr, gx + kr, cy + kr, kr, col_a(kWhite, ok ? 1 : 0.6f));
+            c.box(gx - 3.5f * k, cy - 3.5f * k, gx + 3.5f * k, cy + 3.5f * k, 3.5f * k, col_a(g_ink2, al));
+            const std::string s = value_text(r);
+            c.text(OF_BOLD, 15.5f * k, cx1 - osd_text_width(OF_BOLD, 15.5f * k, s), cy, col_a(kText, al), s);
+            g_hits.push_back({a, y0, b, y1, ix, 3});
+        }
+        c.text(OF_BOLD, 17 * k, X0 + P + 4 * k, cy, col_a(sel ? kText : col_mix(kDim, kText, 0.75f), al), tx(r.label), W - 2 * P - cw - 16 * k);
+    }
+    // what the chosen row does
+    const Row& r = cur_row();
+    float y = help_y + 14 * k;
+    for (auto& l : wrap(OF_REG, 14.5f * k, tx(r.live == LV_REDRAW && !usable(r) ? OT_REDRAW_NO : r.help), W - 2 * P - 8 * k)) {
+        c.text(OF_REG, 14.5f * k, X0 + P + 4 * k, y, kDim, l);
+        y += 19 * k;
+    }
+    // the keys
+    const float fy = Y1 - 26 * k;
+    c.box(X0 + P, fy - 20 * k, X1 - P, fy - 19 * k, 0, {1, 1, 1, 0.08f});
+    float x = X0 + P;
+    if (g_keys) {
+        x += hint(c, k, x, fy, nullptr, tx(OT_CHANGE));
+        x += hint(c, k, x, fy, "Tab", tx(OT_TAB));
+        hint(c, k, x, fy, tx(OT_ESC), tx(OT_CLOSE));
+    } else {
+        x += hint(c, k, x, fy, nullptr, tx(OT_CHANGE));
+        x += hint(c, k, x, fy, "L R", tx(OT_TAB));
+        hint(c, k, x, fy, "B", tx(OT_CLOSE));
+    }
+}
+
+const char* osd_menu_hint() {   // (at the bottom of the screen for the first half minute, until the player has opened it once)
+    static const double from = now_s();
+    static const bool on = !settings_off() && !g_file.count("menu_seen");
+    return on && !g_open && now_s() - from < 30 && !g_file.count("menu_seen") ? tx(OT_HINT) : nullptr;
+}
+// The panel for a window of sw x sh (render thread, device.c vk_frame_end), or null when it is closed. *gen changes with the picture.
+extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float* x, float* y, float* alpha, uint32_t* gen) {
+    static Canvas c;
+    static uint32_t seen;
+    static float was_k;
+    static bool ink = false;
+    std::lock_guard<std::mutex> l(g_mu);
+    const float d = (float)(now_s() - g_moved);
+    if (!g_open && (d > 0.14f || c.px.empty())) return nullptr;
+    if (!ink) {
+        ink = true;
+        unsigned a[3], b[3];
+        const char* e = getenv("INKSPLASH_MENU_INK");
+        if (e && sscanf(e, "%2x%2x%2x,%2x%2x%2x", a, a + 1, a + 2, b, b + 1, b + 2) == 6) {
+            g_ink = {a[0] / 255.f, a[1] / 255.f, a[2] / 255.f, 1};
+            g_ink2 = {b[0] / 255.f, b[1] / 255.f, b[2] / 255.f, 1};
+        }
+    }
+    float k = std::min(sh / 1080.0f, sw / 1920.0f);
+    k = k < 0.62f ? 0.62f : k;
+    static bool full;
+    const bool fs = shim_window_fullscreen();   // (F11 while it is open)
+    if (g_gen != seen || k != was_k || fs != full) {
+        paint(c, k);
+        seen = g_gen; was_k = k; full = fs;
+        ++*gen;
+    }
+    float t = g_open ? std::min(1.0f, d / 0.18f) : 1 - std::min(1.0f, d / 0.14f);
+    t = 1 - (1 - t) * (1 - t) * (1 - t);
+    *w = c.w; *h = c.h;
+    *x = roundf(12 * k - 46 * k * (1 - t)); *y = roundf((sh - c.h) / 2.0f); *alpha = t;
+    g_pic_x = *x; g_pic_y = *y;
+    return c.px.data();
+}

@@ -567,9 +567,8 @@ static void create_device(void) {
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nqf, NULL);
     if (nqf > 16) nqf = 16;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nqf, qfp);
-    extern double vi_framegen_fps(void);
-    extern bool vi_redraw_on(void);
-    uint32_t nq = (vi_framegen_fps() != 0 || vi_redraw_on()) && g_vk.qfam < nqf && qfp[g_vk.qfam].queueCount > 1 ? 2 : 1;   // (framegen_impl.h's own queue)
+    // framegen_impl.h's own queue. (Always asked for: the extra pictures can be switched on in the game's menu.)
+    uint32_t nq = g_vk.qfam < nqf && qfp[g_vk.qfam].queueCount > 1 ? 2 : 1;
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
                                   .queueCount = nq, .pQueuePriorities = prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
@@ -893,6 +892,8 @@ void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
 void renderer_submit(void);
 #include "framegen_impl.h"
 static VkImage cur_img(void) { return fg.on == 1 ? fg.s[cur_frame.image].img : g_vk.sc_images[cur_frame.image]; }
+bool vk_redraw_possible(void) { return g_queue2 != VK_NULL_HANDLE; }   // (hle_menu.cpp)
+double vk_display_rate(void) { static double r; static uint64_t at; if (!r || SDL_GetTicksNS() - at > 2000000000ull) r = fg_rate(-1), at = SDL_GetTicksNS(); return r; }
 static VkImageView cur_view(void) { return fg.on == 1 ? fg.s[cur_frame.image].view : g_vk.sc_views[cur_frame.image]; }
 
 // Acquire the next window image and begin rendering into it (cleared to `clear`). Returns false when there is
@@ -986,20 +987,6 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
     image_barrier(cb, cur_img(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
-// Copies a BGRA text block (hle_osd.cpp) into the window image at (x, y); skipped when it does not fit.
-static void osd_blit(VkCommandBuffer cb, const uint32_t *px, int bw, int bh, int x, int y) {
-    if (x < 0 || y < 0 || x + bw > (int)g_vk.sc_extent.width || y + bh > (int)g_vk.sc_extent.height) return;
-    VkSpan s = vk_transient_copy(px, (uint64_t)bw * bh * 4, 16);
-    if (g_vk.sc_format != VK_FORMAT_B8G8R8A8_UNORM && g_vk.sc_format != VK_FORMAT_B8G8R8A8_SRGB)
-        for (uint32_t *q = (uint32_t *)s.ptr, *e = q + (size_t)bw * bh; q < e; q++)   // RGBA window image
-            *q = (*q & 0xff00ff00u) | (*q >> 16 & 0xffu) | (*q & 0xffu) << 16;
-    VkImage im = cur_img();
-    image_barrier(cb, im, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkBufferImageCopy rg = {.bufferOffset = s.off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                            .imageOffset = {x, y, 0}, .imageExtent = {(uint32_t)bw, (uint32_t)bh, 1}};
-    vkCmdCopyBufferToImage(cb, s.buf, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
-    image_barrier(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-}
 float g_present_rect[4] = {0, 0, 1, 1};   // (backend_present: game picture in the window, fractions)
 static char g_fps_text[96];   // backend_present's 0.5 s fps line (window title + fps readout)
 
@@ -1017,24 +1004,22 @@ void vk_frame_end(const char *shot_path) {
     if (!cur_frame.ok) return;
     VkCommandBuffer cb = vk_cmd();
     vkCmdEndRendering(cb);
-    {   // runtime option banner (hle_osd.cpp: "Skip opening: ON/OFF" while the title screen is up), bottom left
-        extern const uint32_t *osd_banner(int target_h, int *w, int *h);
+    {   // over the game: a banner (bottom left), the fps readout (top right), the settings menu (left)
+        extern void vk_overlay_draw(int slot, const uint32_t *px, uint32_t w, uint32_t h, uint32_t gen, float x, float y, float alpha);
+        extern const uint32_t *osd_banner(int target_h, int *w, int *h, uint32_t *gen), *osd_fps(const char *text, int target_h, int *w, int *h, uint32_t *gen);
+        extern const uint32_t *osd_menu_frame(int sw, int sh, int *w, int *h, float *x, float *y, float *alpha, uint32_t *gen);
+        extern bool shim_fps_overlay(void);   // (while fullscreen, no title bar there, or after F3)
+        const int sw = (int)g_vk.sc_extent.width, sh = (int)g_vk.sc_extent.height;
         int bw = 0, bh = 0;
-        const uint32_t *px = osd_banner((int)g_vk.sc_extent.height, &bw, &bh);
-        if (px) osd_blit(cb, px, bw, bh, bh / 2, (int)g_vk.sc_extent.height - bh - bh / 2);
-    }
-    {   // fps readout, top right (top left covers the hearts): while fullscreen (no title bar) or after F3 (shim_win.c)
-        extern bool shim_fps_overlay(void);
-        extern const uint32_t *osd_fps(const char *text, int target_h, int *w, int *h);
-        int bw = 0, bh = 0;
-        const uint32_t *px = shim_fps_overlay() ? osd_fps(g_fps_text, (int)g_vk.sc_extent.height, &bw, &bh) : NULL;
-        if (px) osd_blit(cb, px, bw, bh, (int)g_vk.sc_extent.width - bw - bh / 3, bh / 3);
-    }
-    {   // Graphics menu (hle_osd.cpp: L3 + R3 / F10), centred
-        extern const uint32_t *osd_menu(int target_h, int *w, int *h);
-        int bw = 0, bh = 0;
-        const uint32_t *px = osd_menu((int)g_vk.sc_extent.height, &bw, &bh);
-        if (px) osd_blit(cb, px, bw, bh, ((int)g_vk.sc_extent.width - bw) / 2, ((int)g_vk.sc_extent.height - bh) / 2);
+        uint32_t gen = 0;
+        const uint32_t *px = osd_banner(sh, &bw, &bh, &gen);
+        if (px) vk_overlay_draw(0, px, bw, bh, gen, (float)(bh / 2), (float)(sh - bh - bh / 2), 1);
+        px = shim_fps_overlay() ? osd_fps(g_fps_text, sh, &bw, &bh, &gen) : NULL;
+        if (px) vk_overlay_draw(1, px, bw, bh, gen, (float)(sw - bw - bh / 3), (float)(bh / 3), 1);
+        static uint32_t menu_gen;
+        float x, y, a;
+        px = osd_menu_frame(sw, sh, &bw, &bh, &x, &y, &a, &menu_gen);
+        if (px) vk_overlay_draw(2, px, bw, bh, menu_gen, x, y, a);
     }
     VkSpan shot = {0};
     if (shot_path) save_window_image(cb, &shot);
@@ -1263,6 +1248,7 @@ static void redraw_present(NvnTexture *t, TexBackend *b, float vx, float vy, flo
 static _Atomic uint64_t g_exit_req_ns;   // quick_exit_handler started (hang_watch ends a stuck exit)
 static _Atomic bool g_player_closed;     // the player closed the window: whatever happens on the way out is not a crash
 void backend_present(NvnTexture *t) {
+    fg_live();
     // Closing: nothing more goes to the GPU. The game used to go on drawing while the exit waited for the GPU to be idle, which
     // never happens on a GPU that is behind (AMD tester 2026-12-26, 4 fps): cut off after 10 s, and reported as a crash.
     while (atomic_load(&g_player_closed)) SDL_Delay(100);
@@ -1784,6 +1770,7 @@ void backend_present(NvnTexture *t) {
             snprintf(title, sizeof title, "Inksplash2  |  %.1f fps  |  worst frame %.0f ms  |  %s%s", game, worst * 1000.0, cap, pre);
             if (fg.on == 1) snprintf(title, sizeof title, "Inksplash2  |  %s  |  worst frame %.0f ms  |  %s%s", rate, worst * 1000.0, cap, pre);
             else snprintf(rate, sizeof rate, "%.0f fps", game);
+            { extern void osd_menu_rate(double fps); osd_menu_rate(fg.on == 1 ? screen : game); }
             SDL_SetWindowTitle(window, title);
             snprintf(g_fps_text, sizeof g_fps_text, "%s  |  worst %.0f ms", rate, worst * 1000.0);
             t_from = tn, shown_n = 0, worst = 0;

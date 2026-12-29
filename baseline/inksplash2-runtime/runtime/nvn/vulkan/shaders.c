@@ -361,6 +361,25 @@ static const char *builtin_src(const char *name, int *stage) {
                "layout(location = 0) out vec4 o;\n"
                "void main() { o = vec4(texture(t, uv).rgb, 1.0); }\n";
     }
+    if (!strcmp(name, "overlay.vert")) {   // exec.c vk_overlay_draw. a.y: opacity
+        *stage = STAGE_VERTEX;
+        return "#version 450\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 crop; } pc;\n"
+               "layout(location = 0) out vec3 uv;\n"
+               "void main() {\n"
+               "  vec2 p = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1 & 1);\n"
+               "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+               "  uv = vec3(p * pc.crop.zw, pc.a.y);\n"
+               "}\n";
+    }
+    if (!strcmp(name, "overlay.frag")) {   // (premultiplied alpha)
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(location = 0) in vec3 uv;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() { o = texture(t, uv.xy) * uv.z; }\n";
+    }
     // ---- post passes before the present (Video tab "Anti-aliasing" / "Upscaler"): exec.c vk_present_draw.
     // Each draws a fullscreen triangle into an image the size of its output; push constants: two vec4.
     if (!strcmp(name, "post.vert")) {

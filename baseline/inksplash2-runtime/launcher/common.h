@@ -258,5 +258,6 @@ extern string g_move_to;                  // (updates.cpp: where the install was
 void start_shader_import_file(const string& from);   // tools.cpp
 void settings_init();                     // settings.cpp
 void settings_save();
+void settings_frame();   // takes over what the game's own menu changed
 string online_dir();                      // accounts.cpp: the account in use: its sign-in files...
 string userdata_dir();                    // ...and its save
