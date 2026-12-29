@@ -239,7 +239,7 @@ static void wsite_add(const char *file, int line, uint64_t ns) {
 // nvnCommandBufferReportCounter writes that running count into guest memory. Splatoon 2 paints by stencil-tested,
 // colour-masked draws over 100x96 tiles of its 1600x1600 paint map and reads the counts back to know where ink is; the
 // old fake ("visible": +4096 per report) left the paint map empty (ink never stuck, no swimming). Here every draw
-// made while counting is wrapped in its own Vulkan occlusion query (one ring of OCCL_N); a report remembers its query
+// made while counting falls into a Vulkan occlusion query (one ring of OCCL_N, see occl_close); a report remembers its query
 // range and the submission, and the sum is written into the guest's report once that submission has finished (after
 // each GPU wait: vk_wait_seq_at / renderer_wait_seq, and at present). Queries are reset on the host when allocated
 // (hostQueryReset): the ring is far larger than the queries in flight.
@@ -255,6 +255,8 @@ static uint64_t occl_ph, occl_pt;   // pending ring head (next write) / tail (ne
 static pthread_mutex_t occl_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t occl_stat_reports, occl_stat_resolved, occl_stat_nonzero;
 static uint64_t occl_stat_lost;   // reports with a query that never became available (occl_resolve)
+static uint64_t occl_stat_over, occl_stat_dropped, occl_stat_again, occl_stat_first;   // reports whose queries were used again before they were read / pushed out unread / made without a reset since the last one / the others
+static bool occl_reported;   // (a report since the last reset)
 #define OCCL_LATE 8         // submissions after a report's own before its unavailable queries count 0
 static bool occl_real(void) {
     if (occl_real_mode < 0) {
@@ -278,6 +280,15 @@ static uint32_t occl_alloc(void) {   // (render thread) one query for the next d
     pthread_mutex_unlock(&occl_mu);
     return slot;
 }
+// One query counts all draws of a stretch: opened by the first draw that counts, closed at the end of its pass, at a counter
+// reset and at a report (2026-12-29: one per draw, extra pictures (redraw.h) included, was 9500 queries per game step in
+// Salmon Run at 240 Hz - the ring was used again after 7 steps, and a report read after that lost its count without a word).
+static int64_t occl_open = -1;
+static void occl_close(VkCommandBuffer cb) {
+    if (occl_open < 0) return;
+    vkCmdEndQuery(cb, occl_pool, (uint32_t)occl_open);
+    occl_open = -1;
+}
 static void occl_resolve(void) {   // write the reports whose submission has finished
     if (occl_real_mode <= 0) return;
     extern uint64_t vk_completed_seq(void);
@@ -293,6 +304,12 @@ static void occl_resolve(void) {   // write the reports whose submission has fin
         // unavailable OCCL_LATE submissions after the report's own, it counts 0 (logged).
         uint64_t sum = 0;
         uint32_t missing = 0;
+        if (r->first < r->last && r->first + OCCL_N <= occl_next) {
+            occl_stat_over++;
+            if ((occl_stat_over & (occl_stat_over - 1)) == 0)
+                LOG("[occl] report read too late: its queries were used again (%llu such reports, this one %llu queries back, submission %llu, done %llu)\n", (unsigned long long)occl_stat_over,
+                    (unsigned long long)(occl_next - r->first), (unsigned long long)r->seq, (unsigned long long)done);
+        }
         for (uint64_t i = r->first; i < r->last && i + OCCL_N > occl_next; i++) {
             uint64_t v[2] = {0, 0};
             VkResult qr = vkGetQueryPoolResults(g_vk.dev, occl_pool, (uint32_t)(i % OCCL_N), 1, sizeof v, v, sizeof v,
@@ -332,14 +349,19 @@ static void occl_report(uint64_t *out, uint64_t ts) {   // (render thread) Repor
     pthread_mutex_lock(&occl_mu);
     if (occl_ph - occl_pt == OCCL_PEND) {   // full (nobody waited for a long time): drop the oldest
         occl_pt++;
+        occl_stat_dropped++;
+        if ((occl_stat_dropped & (occl_stat_dropped - 1)) == 0) LOG("[occl] %llu reports dropped: too many waiting\n", (unsigned long long)occl_stat_dropped);
     }
     occl_pend[occl_ph % OCCL_PEND] = (OcclReport){out, occl_base, occl_next, vk_pending_seq(), ts};
     occl_ph++;
     occl_stat_reports++;
+    if (occl_reported) occl_stat_again++; else occl_stat_first++;
+    occl_reported = true;
     pthread_mutex_unlock(&occl_mu);
     if ((occl_stat_reports & (occl_stat_reports - 1)) == 0 || !(occl_stat_reports % 20000))
-        LOG("[occl] %llu reports, %llu resolved, %llu non-zero, %llu queries\n", (unsigned long long)occl_stat_reports,
-            (unsigned long long)occl_stat_resolved, (unsigned long long)occl_stat_nonzero, (unsigned long long)occl_next);
+        LOG("[occl] %llu reports (%llu without a reset since the one before), %llu resolved, %llu non-zero, %llu read too late, %llu dropped, %llu queries\n", (unsigned long long)occl_stat_reports,
+            (unsigned long long)occl_stat_again, (unsigned long long)occl_stat_resolved, (unsigned long long)occl_stat_nonzero, (unsigned long long)occl_stat_over,
+            (unsigned long long)occl_stat_dropped, (unsigned long long)occl_next);
 }
 void vk_occl_resolve(void) { occl_resolve(); }
 
@@ -1521,6 +1543,27 @@ bool renderer_origin_lower_left(void) { return nvn_window_origin() == 0; }
 // Called once per presented frame: frames over 50 ms are logged with where their time went (always on since 2026-10-18,
 // user: stutters in play "w the new shader precompile ... or other stuff like texture streaming"; was LARECOMP_VK_PROF only).
 // present_ns: time in backend_present's acquire/blit/present. "other" = the game's own threads (game file reads = streaming).
+// The game's dynamic resolution goes by the timestamps it asks for (CMD_REPORT_COUNTER), and here those are the times at which this
+// thread translates the commands: they said nothing about the GPU and changed all the time, so the resolution jumped between 960x540
+// and 1920x1080 from one frame to the next wherever that thread is busy (Salmon Run and its menus, 2026-12-29). Each size needs its own
+// set of targets: gigabytes of them, sent to system memory once the VRAM was full (21 steps/s, 60 now). The clock stands still
+// within a frame unless the GPU is what the game waits for: then it runs as before, until the next loading.
+static bool drs_live;
+static void drs_clock_check(uint64_t dt, uint64_t wait, uint32_t w) {   // (once per frame)
+    static uint64_t t, wt;
+    static uint32_t n;
+    static int slow, nlog;
+    if (w == 8) { t = wt = n = 0; slow = 0; drs_live = false; return; }   // (loading: an 8x8 scene)
+    if (dt > 250000000) return;   // (a stall)
+    t += dt; wt += wait;
+    if (++n < 120) return;
+    slow = t > n * 18500000ull && wt * 100 > t * 35 ? slow + 1 : 0;
+    if (slow >= 2 && !drs_live) {
+        drs_live = true;
+        if (nlog++ < 20) LOG("[drs] the GPU is behind (%.1f ms per frame, %.0f %% of it waiting): the game may lower its resolution\n", t / 1e6 / n, 100.0 * wt / t);
+    }
+    t = wt = n = 0;
+}
 static uint32_t g_drs_w, g_drs_h;   // this frame's G-buffer size (begin_pass: a pass with >= 4 colour targets)
 void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
     static uint64_t last_t, l_exec, l_wait, l_draws, l_subs, l_tex, l_fs, l_img, l_img_ns, l_op[CMD_COUNT], l_opc[CMD_COUNT], l_cpu, l_ivcsw;
@@ -1591,6 +1634,7 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
             LOG("[drs] frame %llu: 3D %ux%u\n", (unsigned long long)frame, g_drs_w, g_drs_h);
             n++; lw = g_drs_w; lh = g_drs_h;
         }
+        if (last_t) drs_clock_check(now - last_t, cum_wait - l_wait, g_drs_w);
         g_drs_w = g_drs_h = 0;
     }
     // LARECOMP_GPUPROF_SLOW=<ms>: GPU-profile the frame after one slower than <ms> (up to 4 times, >= 120 frames apart;
@@ -1982,6 +2026,7 @@ static void vk_end_pass_at(int line) {
     if (line >= 0) { pass_barrier_needed = true; pbn_cause = line < 8192 ? line : 0; }   // (our own work outside a pass follows: the next pass waits for it)
     if (!in_pass) return;
     if (prof && line < 4096) prof_end_line[line]++;
+    occl_close(vk_cmd());
     vkCmdEndRendering(vk_cmd());
     in_pass = false;
     depth_live_in_pass = false;
@@ -8127,11 +8172,11 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     {   // LARECOMP_LOG_PAINT=1: colour-writing draws into big off-screen targets (Splatoon 2 ink paint maps), first 3000
         static int lp = -1;
-        if (lp < 0) lp = getenv("LARECOMP_LOG_PAINT") != NULL;
+        if (lp < 0) lp = getenv("LARECOMP_LOG_PAINT") ? atoi(getenv("LARECOMP_LOG_PAINT")) : 0;   // (2: the small monitor targets too)
         static int nlp;
         NvnTexture *t0 = st.rt.ncolor ? st.rt.color[0] : NULL;
         bool swr = st.ds[3] && ((st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16) != 0x111111) && (st.stencil_mask[0] & 0xFF);   // writes stencil
-        if (lp && t0 && nlp < 20000 && ((st.channel_mask & 0xF) || swr) && ((t0->width >= 1024 && t0->width == t0->height) || (t0->width <= 128 && t0->height >= 2 * t0->width))) {
+        if (lp && t0 && nlp < 20000 && ((st.channel_mask & 0xF) || swr) && ((t0->width >= 512 && t0->width == t0->height) || (lp > 1 && t0->width <= 128 && t0->height >= 2 * t0->width))) {
             nlp++;
             uint32_t z = st.rt.has_cview[0] && (st.rt.cview[0].setmask & 2) ? st.rt.cview[0].min_layer : 0;
             extern uint64_t vk_frame_counter(void);
@@ -8145,10 +8190,9 @@ static void draw_(CmdRec *r, bool indexed) {
     hang_op(cb, HOP_DRAW, g_cur_fs_hash, st.program->stages[0].code_addr, use_index ? icount : count, inst, fb_bits);
     if (g_gpuprof_frame && gp_per_draw())   // (LARECOMP_GPUPROF_DRAWS=1: a timestamp before every draw; see vk_gpuprof_report)
         gp_mark(cb, "draw fs %016llx n %u inst %u", (unsigned long long)g_cur_fs_hash, use_index ? icount : count, inst);
-    int64_t occl_q = -1;   // (LARECOMP_OCCLUSION=real: this draw's samples count towards the guest's SAMPLES_PASSED)
-    if (occl_counting && nruns && occl_real()) {
-        occl_q = occl_alloc();
-        vkCmdBeginQuery(cb, occl_pool, (uint32_t)occl_q, occl_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    if (occl_counting && occl_open < 0 && nruns && !rd.run && occl_real()) {   // (LARECOMP_OCCLUSION=real: this draw's samples count
+        occl_open = occl_alloc();                                              // towards the guest's SAMPLES_PASSED)
+        vkCmdBeginQuery(cb, occl_pool, (uint32_t)occl_open, occl_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
     }
     for (int ri = 0; ri < nruns; ri++) {
         if (nruns > 1 || run_gold[0]) {  // this run's tint: a fragment set of its own
@@ -8163,7 +8207,11 @@ static void draw_(CmdRec *r, bool indexed) {
         if (!use_index) vkCmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
         else vkCmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
     }
-    if (occl_q >= 0) vkCmdEndQuery(cb, occl_pool, (uint32_t)occl_q);
+    {   // LARECOMP_OCCL_EACH=1: a query for each draw again (comparisons)
+        static int each = -1;
+        if (each < 0) { const char *e = getenv("LARECOMP_OCCL_EACH"); each = e && atoi(e); }
+        if (each) occl_close(cb);
+    }
     stat_draws++; g_draws_frame++; gmem_draws++; chunk_draws++;
     {
         static uint64_t cnt_hash = 1;
@@ -8288,7 +8336,7 @@ static void debug_probe(Prog *pr) {
     if (qx < 0 && flame_probe_x >= 0) { qx = flame_probe_x; qy = flame_probe_y; rel = true; }
     if (qx < 0 || !st.rt.ncolor) return;
     ndraw++;
-    if (in_pass) { vkCmdEndRendering(vk_cmd()); in_pass = false; blk_copy_back(vk_cmd()); }
+    if (in_pass) { occl_close(vk_cmd()); vkCmdEndRendering(vk_cmd()); in_pass = false; blk_copy_back(vk_cmd()); }
     RtState rts = st.rt;
     VkSpan s = vk_readback(16 * 9);
     VkCommandBuffer cb = vk_cmd();
@@ -8383,7 +8431,7 @@ static void debug_probe_row(Prog *pr) {
     }
     if (!nrows || !st.rt.ncolor) return;
     ndraw++;
-    if (in_pass) { vkCmdEndRendering(vk_cmd()); in_pass = false; blk_copy_back(vk_cmd()); }
+    if (in_pass) { occl_close(vk_cmd()); vkCmdEndRendering(vk_cmd()); in_pass = false; blk_copy_back(vk_cmd()); }
     RtState rts = st.rt;
     enum { MAXW = 4096, STRIDE = MAXW * 16 };
     VkSpan s = vk_readback((uint64_t)STRIDE * 8 * 4);
@@ -9547,13 +9595,13 @@ static void exec_list(uint64_t handle, int depth) {
         }
         case CMD_RESET_COUNTER:
             if ((uint32_t)r->x[0] == 1) scene_skipped_at_reset = scene_skipped;
-            if ((uint32_t)r->x[0] == 1 && occl_real()) { occl_counting = true; occl_base = occl_next; }
+            if ((uint32_t)r->x[0] == 1 && occl_real()) { occl_close(vk_cmd()); occl_counting = true; occl_base = occl_next; occl_reported = false; }
             if (g_debug_frame) LOG("[counter] reset type %u\n", (uint32_t)r->x[0]);
             break;
         case CMD_REPORT_COUNTER: {
             // The game times its GPU work with these (two per frame) and drops to 30 fps when that looks slow;
             // the value is our translation time, not GPU time. LARECOMP_VK_COUNTER=frozen: the same timestamp for
-            // every counter within a presented frame (experiment).
+            // every counter within a presented frame, whatever the GPU does; =live: never (drs_clock_check decides otherwise).
             uint64_t *out = (uint64_t *)(uintptr_t)r->x[1];
             uint32_t type = (uint32_t)r->x[0];
             static uint32_t seen;
@@ -9567,7 +9615,7 @@ static void exec_list(uint64_t handle, int depth) {
             static double cscale = 1;
             if (frozen < 0) {
                 const char *e = getenv("LARECOMP_VK_COUNTER"), *dr = getenv("INKSPLASH_DYNRES"), *fp = getenv("INKSPLASH_FPS");
-                frozen = e && !strcmp(e, "frozen");
+                frozen = e && !strcmp(e, "frozen") ? 1 : e || (dr && atoi(dr) > 0) ? 0 : 2;
                 if (e && !strncmp(e, "scale:", 6) && atof(e + 6) > 0) cscale = atof(e + 6);
                 else if (dr && atoi(dr) > 0 && fp && atoi(fp) > 30) cscale = atoi(fp) / 30.0;
                 if (cscale != 1) LOG("[vk] counter clock x%.2f (dynamic resolution aims at %.0f fps)\n", cscale, 30 * cscale);
@@ -9576,7 +9624,8 @@ static void exec_list(uint64_t handle, int depth) {
             if (!cbase) cbase = SDL_GetTicksNS();
             static uint64_t frame_seen = ~0ull, frame_ts;
             extern uint64_t vk_frame_counter(void);
-            if (frozen && vk_frame_counter() != frame_seen) { frame_seen = vk_frame_counter(); frame_ts = SDL_GetTicksNS(); }
+            bool still = frozen == 1 || (frozen == 2 && !drs_live);
+            if (still && vk_frame_counter() != frame_seen) { frame_seen = vk_frame_counter(); frame_ts = SDL_GetTicksNS(); }
             // type 1 = SAMPLES_PASSED: TotK resets it (nvnCommandBufferResetCounter(1)) and reads it back as an occlusion
             // query. Reporting 0 made every queried light / flame "occluded": Zelda's torch lit the hall only while the
             // camera was close to it (user 2026-10-14 22:40). Until real Vulkan occlusion queries exist, report "visible":
@@ -9600,10 +9649,10 @@ static void exec_list(uint64_t handle, int depth) {
                 for (const char *p = e; p && *p;) { long t = strtol(p, (char **)&p, 10); if (t >= 0 && t < 31) tmask |= 1u << t; if (*p == ',') p++; else break; }
             }
             double k = type < 31 && (tmask & (1u << type)) ? cscale : 1;
-            uint64_t ts = frozen ? frame_ts : cbase + (uint64_t)((double)(SDL_GetTicksNS() - cbase) * k);
+            uint64_t ts = still ? frame_ts : cbase + (uint64_t)((double)(SDL_GetTicksNS() - cbase) * k);
             if (type == 1 && scene_skipped != scene_skipped_at_reset) break;   // (its draws were left out: the last count stays; the
             // ink-under-the-feet queries draw into the paint map, never left out, and always report)
-            if (type == 1 && occl_counting && occl_real()) occl_report(out, ts);   // (written when the GPU has counted)
+            if (type == 1 && occl_counting && occl_real()) { occl_close(vk_cmd()); occl_report(out, ts); }   // (written when the GPU has counted)
             else if (out) { out[0] = v; out[1] = ts; }
             if (g_debug_frame) LOG("[counter] type %u -> %llx value %llu\n", type, (unsigned long long)r->x[1], (unsigned long long)v);
             break;

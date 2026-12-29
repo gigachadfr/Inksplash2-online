@@ -358,6 +358,26 @@ NVN(nvnCommandBufferSetRenderTargets) {
     }
     rt.depth = s.x[4] ? (uint64_t)(uintptr_t)HOST(NvnTexture, s.x[4]) : 0;
     if (s.x[5]) { rt.has_dview = 1; memcpy(&rt.dview, (void *)(uintptr_t)s.x[5], sizeof(NvnTextureView)); }
+    {   // LARECOMP_TRACE_RT=<width>:<format hex>: the guest call chain of each binding of such a target (first 200)
+        static int tw = -1; static unsigned tf;
+        if (tw < 0) { tw = 0; const char *e = getenv("LARECOMP_TRACE_RT"); if (e) sscanf(e, "%d:%x", &tw, &tf); }
+        const NvnTexture *t0 = n > 0 ? (const NvnTexture *)(uintptr_t)rt.tex[0] : NULL;
+        static int nt;
+        if (tw && t0 && (int)t0->width == tw && t0->format == (int)tf && nt < 200) {
+            nt++;
+            char line[400];
+            int o = snprintf(line, sizeof line, "[tracert] %dx%d addr %llx chain: %llx", (int)t0->width, (int)t0->height, (unsigned long long)t0->addr, (unsigned long long)c->x[30]);
+            uint64_t fp = c->x[29];
+            for (int i = 0; i < 16 && fp && !(fp & 7); i++) {
+                uint64_t next = *(uint64_t *)(uintptr_t)fp, lr = *(uint64_t *)(uintptr_t)(fp + 8);
+                if (!lr) break;
+                o += snprintf(line + o, sizeof line - (size_t)o, " %llx", (unsigned long long)lr);
+                if (next <= fp) break;
+                fp = next;
+            }
+            LOG("%s\n", line);
+        }
+    }
     CmdRec *r = record(c, CMD_SET_RENDER_TARGETS, sizeof rt, &s);
     r->x[0] = (uint64_t)n;
     memcpy(r->extra, &rt, sizeof rt);

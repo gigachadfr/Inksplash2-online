@@ -1469,6 +1469,7 @@ void backend_present(NvnTexture *t) {
     }
     if (g_debug_frame) LOG("===== debug frame %llu =====\n", (unsigned long long)total_frames);
     { extern void vk_paint_dump_present(uint64_t frame); vk_paint_dump_present(total_frames); }
+    { extern void vk_rehome(void); vk_rehome(); }
     { extern void vk_inkmap_present(void); vk_inkmap_present(); }   // (inkmap.h: the match's ink, for the website's replays)
     { extern void vk_occl_resolve(void); vk_occl_resolve(); }   // (real occlusion queries: results of finished work)
     {   // LARECOMP_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
@@ -1858,7 +1859,13 @@ void backend_present(NvnTexture *t) {
             vk_sys_targets_log();
             extern uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped);
             uint32_t zn; uint64_t zr, zb = vk_zombie_images(&zn, &zr);
-            LOG("[vram] images held by finalized textures: %llu MB (%u); %llu released so far\n", (unsigned long long)(zb >> 20), zn, (unsigned long long)zr);
+            extern uint64_t vk_kept_images(uint32_t *count);
+            uint32_t kn; uint64_t kb = vk_kept_images(&kn);
+            LOG("[vram] images held by finalized textures: %llu MB (%u), %llu MB (%u) for their content; %llu released so far\n", (unsigned long long)(zb >> 20), zn,
+                (unsigned long long)(kb >> 20), kn, (unsigned long long)zr);
+            extern uint64_t vk_moved_images(uint64_t *bytes);
+            uint64_t mb, mn = vk_moved_images(&mb);
+            if (mn) LOG("[vram] images moved back to VRAM or out of thin blocks: %llu (%llu MB)\n", (unsigned long long)mn, (unsigned long long)(mb >> 20));
         }
         max_gap = 0;
         g_held_window = 0;

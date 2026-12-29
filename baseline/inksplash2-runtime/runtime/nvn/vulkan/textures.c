@@ -273,6 +273,8 @@ bool renderer_texture_first_write(NvnTexture *t) {
 }
 
 static uint32_t g_level_gen = 1;
+static TexBackend *zombie_take(NvnTexture *t);
+static void alias_note_holder(NvnTexture *t);
 void vk_level_change_check(void) {
     extern const char *game_level_name(void);
     static char last[64];
@@ -706,7 +708,7 @@ NvnTexture *vk_paint_map(void) {
 // A finalized texture's image goes to a pool; a new texture of the same shape takes it with its views. Contents are
 // undefined, as with reused pool memory on hardware. LARECOMP_VK_NO_RECYCLE=1 disables.
 #define RECYCLE_MAX 512
-typedef struct { TexBackend *b; uint32_t format, target, w, h, d, levels, samples; bool scalable; float sx, sy; uint64_t seq, addr; bool gpu_owned; } Recycled;
+typedef struct { TexBackend *b; uint32_t format, target, w, h, d, levels, samples; bool scalable; float sx, sy; uint64_t seq, addr; bool gpu_owned; uint64_t size; } Recycled;   // size: of its storage when its content is still needed (storage_rewritten), else 0
 static Recycled g_recycle[RECYCLE_MAX];
 static int g_nrecycle;
 static uint64_t g_recycle_bytes;   // (device memory held by pooled images: "[vram]" line)
@@ -720,7 +722,38 @@ static int recycle_off(void) {
     return off;
 }
 static void free_backend(TexBackend *b) { destroy_image(b); free(b->pending_rgba); free(b); }
+
+// ---- content that exists only in an image. On the console a finalized texture's texels stay in memory until something is written
+// over them, and Splatoon 2 counts on it: it draws the map of the floor's positions once while a stage loads, finalizes it and reads
+// it for every blob of ink (destroyed after 12-60 frames without a use: ink no longer stuck to the ground, Salmon Run 2026-12-29);
+// it takes a picture of the last moment of a shift, finalizes that texture and makes another over the same memory three frames later
+// (image given to another texture meanwhile: garbage behind the results). So each 4 KB page of the game's heap has the last frame a
+// texture was rendered or uploaded there, and an image's content is needed while no page of its storage was written since its last use.
+#define STAMP_BASE 0x1000000000ull
+#define STAMP_PAGES (1u << 20)
+static uint32_t *g_stamp;
+static void storage_stamp(NvnTexture *t, TexBackend *b) {   // t's storage is written now
+    uint32_t now = (uint32_t)renderer_present_count() + 1;
+    if (b->stamp == now || t->addr < STAMP_BASE) return;
+    b->stamp = now;
+    if (!g_stamp && !(g_stamp = calloc(STAMP_PAGES, sizeof *g_stamp))) return;
+    uint64_t p0 = (t->addr - STAMP_BASE) >> 12, p1 = (t->addr - STAMP_BASE + tegra_total_size(&t->layout) + 4095) >> 12;
+    for (uint64_t p = p0; p < p1 && p < STAMP_PAGES; p++) g_stamp[p] = now;
+}
+static bool storage_rewritten(uint64_t addr, uint64_t size, uint64_t last) {   // last: the frame of the image's last use
+    if (!g_stamp || addr < STAMP_BASE) return true;
+    uint64_t p0 = (addr - STAMP_BASE + 4095) >> 12, p1 = (addr - STAMP_BASE + size) >> 12;   // (whole pages: the first and last may be shared)
+    if (p0 >= p1 || p1 > STAMP_PAGES) return true;
+    uint32_t w = 0, l = (uint32_t)last + 1;
+    for (uint64_t p = p0; p < p1; p++) w |= g_stamp[p] > l;
+    return w;
+}
+static bool only_copy(const NvnTexture *t, const TexBackend *b) { return b->gpu_owned && t->addr; }
 static bool g_mem_pressure;   // (vk_release_for_alloc: a device allocation failed once: a small pool and quick reaping from then on)
+static bool recycle_needed(Recycled *r) {   // (g_recycle_lock held, render thread)
+    if (r->size && storage_rewritten(r->addr, r->size, r->b->used_frame)) r->size = 0;
+    return r->size != 0;
+}
 static bool recycle_put(NvnTexture *t, TexBackend *b) {
     if (recycle_off() || !b->image || b->pending_rgba) return false;
     extern uint32_t vk_view_gen;
@@ -741,13 +774,28 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
     pthread_mutex_lock(&g_recycle_lock);
     g_recycle_bytes += vma_shim_size(b->mem);
     while (g_nrecycle && nev < 8 && (g_nrecycle == RECYCLE_MAX || (lim && g_recycle_bytes > lim))) {
-        evict[nev] = g_recycle[0].b;
-        memmove(g_recycle, g_recycle + 1, (size_t)(g_nrecycle - 1) * sizeof *g_recycle);
+        // The oldest that nobody can need: its storage was written since, and it is not one the game makes again each frame (in use
+        // during the last ones: a 37 MB depth target allocated again 60 times a second in a shift). None: more room, then the
+        // oldest without a content to keep, then the oldest.
+        uint64_t now = renderer_present_count();
+        int e = 0, dead = -1;
+        for (; e < g_nrecycle; e++) {
+            if (recycle_needed(&g_recycle[e])) continue;
+            if (dead < 0) dead = e;
+            if (g_recycle[e].b->used_frame + 3 < now) break;
+        }
+        if (e == g_nrecycle) {
+            if (g_nrecycle < RECYCLE_MAX && g_recycle_bytes <= lim + (g_mem_pressure ? 0 : 256u << 20)) break;
+            e = dead < 0 ? 0 : dead;
+        }
+        evict[nev] = g_recycle[e].b;
+        memmove(&g_recycle[e], &g_recycle[e + 1], (size_t)(g_nrecycle - 1 - e) * sizeof *g_recycle);
         g_nrecycle--;
         g_recycle_bytes -= vma_shim_size(evict[nev++]->mem);
     }
     g_recycle[g_nrecycle++] = (Recycled){b, t->format, t->target, t->width, t->height, t->depth, t->levels, t->samples, b->scalable, b->sx, b->sy,
-                                         vk_pending_seq(), t->addr, b->gpu_owned};
+                                         vk_pending_seq(), t->addr, b->gpu_owned,
+                                         only_copy(t, b) ? tegra_total_size(&t->layout) : 0};
     pthread_mutex_unlock(&g_recycle_lock);
     for (int i = 0; i < nev; i++) free_backend(evict[i]);
     return true;
@@ -829,7 +877,8 @@ static TexBackend *recycle_get(NvnTexture *t) {
             Recycled *r = &g_recycle[i];
             if (vma_shim_in_sys(r->b->mem) && vma_shim_room(g_vk.vma, vma_shim_size(r->b->mem))) continue;   // (a new one goes to VRAM)
             if (!recycle_shape(r, t, sc) ||
-                r->seq >= cur)   // finalized in the open submission: its last uses may still be recorded after our uploads run
+                r->seq >= cur ||   // finalized in the open submission: its last uses may still be recorded after our uploads run
+                recycle_needed(r))
                 continue;
             pick = i;
             break;
@@ -885,7 +934,9 @@ static TexBackend *tex_backend(NvnTexture *t) {
         return b;
     }
     g_recycle_same = false;
-    b = recycle_get(t);
+    b = zombie_take(t);
+    if (!b) b = recycle_get(t);
+    if (g_recycle_same && b->gpu_owned) alias_note_holder(t);
     bool reused = b != NULL;
     if (!b) {
         vk_collect_dead();
@@ -893,6 +944,11 @@ static TexBackend *tex_backend(NvnTexture *t) {
         b->scale_kind = (uint8_t)tex_scale_kind(t);
         b->scalable = b->scale_kind != 0;
         create_image(t, b);
+        static int li = -1, nli;   // LARECOMP_LOG_REAP=1: large images made again and again
+        if (li < 0) { const char *e = getenv("LARECOMP_LOG_REAP"); li = e && atoi(e); }
+        if (li && vma_shim_size(b->mem) >= 4u << 20 && nli++ < 20000)
+            LOG("[img] frame %llu: new %ux%u f%#x flags %#x addr %llx, %llu KB%s\n", (unsigned long long)renderer_present_count(), t->width, t->height, t->format, t->flags,
+                (unsigned long long)t->addr, (unsigned long long)(vma_shim_size(b->mem) >> 10), vma_shim_in_sys(b->mem) ? " (system memory)" : "");
     }
     t->backend = b;
     b->used_frame = renderer_present_count();
@@ -911,13 +967,21 @@ static TexBackend *tex_backend(NvnTexture *t) {
 // LARECOMP_VK_NO_ALIAS=1 disables.
 #define ALIAS_TAB 4096
 static struct { uint64_t addr; NvnTexture *t; } g_alias[ALIAS_TAB];
+static void wb_forget(NvnTexture *t);
+void backend_texture_destroyed(NvnTexture *t);
 static uint32_t alias_slot(uint64_t addr) { return (uint32_t)((addr >> 8) * 0x9E3779B97F4A7C15ull >> 52) & (ALIAS_TAB - 1); }
 static void alias_note_writer(NvnTexture *t) {
     if (!t->addr) return;
     uint32_t s = alias_slot(t->addr);
     int freeslot = -1;
     for (int p = 0; p < 32; p++, s = (s + 1) & (ALIAS_TAB - 1)) {
-        if (g_alias[s].addr == t->addr) { g_alias[s].t = t; return; }
+        if (g_alias[s].addr == t->addr) {
+            NvnTexture *old = g_alias[s].t;
+            g_alias[s].t = t;
+            // (a finalized texture whose storage another one now renders to: its content is gone, its image goes back to the pool now)
+            if (old && old != t && old->zombie && old->backend && !((TexBackend *)old->backend)->presented) backend_texture_destroyed(old);
+            return;
+        }
         if (!g_alias[s].t && freeslot < 0) freeslot = (int)s;   // empty or forgotten
         if (!g_alias[s].addr) break;
     }
@@ -928,6 +992,43 @@ static void alias_forget(NvnTexture *t) {
     uint32_t s = alias_slot(t->addr);
     for (int p = 0; p < 32; p++, s = (s + 1) & (ALIAS_TAB - 1))
         if (g_alias[s].t == t) { g_alias[s].t = NULL; return; }   // (slot kept: probe chains stay intact; reused by the next writer)
+}
+// t took over the image of its storage: it answers for that content now, unless another object rendered there since
+static void alias_note_holder(NvnTexture *t) {
+    uint32_t s = alias_slot(t->addr);
+    for (int p = 0; t->addr && p < 32; p++, s = (s + 1) & (ALIAS_TAB - 1)) {
+        if (g_alias[s].addr == t->addr && g_alias[s].t && g_alias[s].t->backend) return;
+        if (g_alias[s].addr == t->addr || !g_alias[s].addr) break;
+    }
+    alias_note_writer(t);
+}
+// A new object over the storage and with the shape of a finalized one that still holds its image (a pool slot names it): the same
+// memory, so the image goes over with its content, as from the pool (recycle_get). Splatoon 2's result screens make their 1920x1080
+// target again each frame; each old one kept its image for 12-60 frames and each new one got a fresh 18 MB allocation, 65 ms once the
+// VRAM is full (15 fps after a Salmon Run shift, 2026-12-29).
+static TexBackend *zombie_take(NvnTexture *t) {
+    if (recycle_off() || !t->addr) return NULL;
+    uint32_t s = alias_slot(t->addr);
+    for (int p = 0; p < 32; p++, s = (s + 1) & (ALIAS_TAB - 1)) {
+        if (g_alias[s].addr != t->addr) { if (!g_alias[s].addr) return NULL; continue; }
+        NvnTexture *z = g_alias[s].t;
+        TexBackend *b = z ? (TexBackend *)z->backend : NULL;
+        if (!b || z == t || !z->zombie || !b->gpu_owned || !b->image || b->presented || b->pending_rgba) return NULL;
+        Recycled r = {b, z->format, z->target, z->width, z->height, z->depth, z->levels, z->samples, b->scalable, b->sx, b->sy, 0, z->addr, true, 0};
+        if (!recycle_shape(&r, t, tex_scalable(t))) return NULL;
+        extern uint32_t vk_view_gen;
+        vk_view_gen++;   // (as in recycle_put)
+        alias_forget(z);
+        wb_forget(z);
+        live_remove(b);
+        z->backend = NULL;
+        z->zombie_gpu = true;   // (sampled again: through t, the writer at its storage)
+        b->reg = 0;
+        g_recycle_same = true;
+        prof_img_same_addr++;
+        return b;
+    }
+    return NULL;
 }
 static NvnTexture *alias_writer(NvnTexture *t) {
     static int off = -1;
@@ -995,7 +1096,9 @@ void backend_texture_destroyed(NvnTexture *t) {
 // At the VRAM limit: 12 frames for targets of 1 MB and more (a target finalized while named each frame, 8 MB x 60 frames = 620 MB
 // held in the session of 2026-12-23, while the targets in use went to system memory).
 #define ZOMBIE_IDLE 60
-static uint64_t g_reaped;
+static uint64_t g_reaped, g_kept;
+static uint32_t g_nkept;
+uint64_t vk_kept_images(uint32_t *count) { *count = g_nkept; return g_kept; }   // (device.c "[vram]" line)
 uint64_t vk_zombie_images(uint32_t *count, uint64_t *reaped) {   // (device.c "[vram]" line) device memory of kept objects' images
     uint64_t bytes = 0;
     uint32_t n = 0;
@@ -1027,17 +1130,110 @@ void vk_zombies_reap(void) {   // (render thread, exec lock held, once per prese
     extern bool vma_shim_tight(VmaAllocator a);
     bool tight = vma_shim_tight(g_vk.vma);
     if (!tight && now % 15) return;
+    uint64_t kept = 0, room = (g_mem_pressure ? 128ull : tight ? 256ull : 512ull) << 20;   // (images kept for their content)
+    uint32_t nkept = 0;
     for (int i = g_nlive - 1; i >= 0; i--) {   // (backwards: live_remove moves the last entry into the freed place)
         NvnTexture *t = g_live[i];
         TexBackend *b = t->backend;
         if (!t->zombie || !b || b->presented || b->pending_rgba || b->used_frame + (g_mem_pressure ? 10 : tight && vma_shim_size(b->mem) >= 1u << 20 ? 12 : ZOMBIE_IDLE) > now) continue;
+        if (only_copy(t, b) && kept + vma_shim_size(b->mem) <= room && !storage_rewritten(t->addr, tegra_total_size(&t->layout), b->used_frame)) {
+            kept += vma_shim_size(b->mem);
+            nkept++;
+            continue;
+        }
         if (b->gpu_owned) t->zombie_gpu = true;   // (rendered after the finalize: its texels are nowhere else)
+        {   // LARECOMP_LOG_REAP=1: which drawn images go
+            static int lr = -1;
+            if (lr < 0) { const char *e = getenv("LARECOMP_LOG_REAP"); lr = e && atoi(e); }
+            if (lr && b->gpu_owned && (b->width >= 1024 || b->layers > 1))
+                LOG("[reap] frame %llu: %ux%u f%#x layers %u addr %llx, last used %llu\n", (unsigned long long)now, t->width, t->height, t->format, b->layers,
+                    (unsigned long long)t->addr, (unsigned long long)b->used_frame);
+        }
         alias_forget(t);
         wb_forget(t);
         live_remove(b);
         t->backend = NULL;
         free_backend(b);
         g_reaped++;
+    }
+    g_kept = kept; g_nkept = nkept;
+}
+
+// Moves an image: a new one of the same kind, a copy of every level and layer, and the old one goes once the GPU is done with it.
+// Drawable images that had to go to system memory while the VRAM was full come back when there is room (they are kept for as long
+// as the game makes the same target again each frame, so they never did by themselves), and the images of a block being emptied
+// (shim_vma.c vma_shim_drain) join the others.
+static uint64_t g_moved, g_moved_bytes;
+static bool tex_move(NvnTexture *t, TexBackend *b, bool to_vram) {
+    TexBackend n = *b;
+    n.image = VK_NULL_HANDLE; n.mem = VK_NULL_HANDLE;
+    vk_end_pass();
+    create_image(t, &n);
+    if (n.format != b->format || n.width != b->width || n.height != b->height || n.levels != b->levels || n.layers != b->layers ||
+        (to_vram && vma_shim_in_sys(n.mem))) {
+        defer(((Dead){.img = n.image, .mem = n.mem}), "tex_move");
+        return false;
+    }
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    VkImageCopy c[16];
+    uint32_t k = 0;
+    for (; k < b->levels && k < 16; k++) {
+        uint32_t w = b->width >> k, h = b->height >> k, d = b->depth >> k;
+        c[k] = (VkImageCopy){.srcSubresource = {b->aspect, k, 0, b->layers}, .dstSubresource = {b->aspect, k, 0, b->layers}, .extent = {w ? w : 1, h ? h : 1, d ? d : 1}};
+    }
+    vkCmdCopyImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, n.image, VK_IMAGE_LAYOUT_GENERAL, k, c);
+    vk_full_barrier(cb);
+    views_forget(b);
+    defer(((Dead){.img = b->image, .mem = b->mem}), "tex_move");
+    b->image = n.image; b->mem = n.mem;
+    g_moved++; g_moved_bytes += vma_shim_size(b->mem);
+    return true;
+}
+uint64_t vk_moved_images(uint64_t *bytes) { *bytes = g_moved_bytes; return g_moved; }   // (device.c "[vram]" line)
+void vk_rehome(void) {   // (render thread, exec lock held, once per presented frame, outside a pass)
+    extern bool vma_shim_tight(VmaAllocator a), vma_shim_drain(VmaAllocator a), vma_shim_draining(VmaAllocation al);
+    extern void vma_shim_drain_stop(void);
+    extern uint64_t vma_shim_att_sys(void);
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_REHOME"); on = !(e && *e == '0'); }
+    static uint64_t next, drain_t0, drain_next;
+    uint64_t now = renderer_present_count(), left = 24u << 20;   // (a frame's share of copies)
+    if (!on || g_mem_pressure || now < next) return;
+    if (vma_shim_att_sys() && !(now & 3))
+        for (int i = 0; i < g_nlive; i++) {
+            TexBackend *b = g_live[i]->backend;
+            if (!b || !vma_shim_in_sys(b->mem) || b->used_frame + 3 < now || b->blk || b->pending_rgba || b->samples > 1 || b->levels > 16) continue;
+            uint64_t n = vma_shim_size(b->mem);
+            if (!vma_shim_room(g_vk.vma, n)) continue;
+            if (!tex_move(g_live[i], b, true)) { next = now + 60; return; }
+            if (n >= left) return;
+            left -= n;
+        }
+    if (drain_t0 ? now > drain_t0 + 240 : now < drain_next) {   // (not done after 240 frames: something in it does not move; later again)
+        if (drain_t0) { vma_shim_drain_stop(); drain_t0 = 0; drain_next = now + 600; }
+        return;
+    }
+    if (!drain_t0 && (now % 15 || !vma_shim_tight(g_vk.vma))) return;
+    if (!vma_shim_drain(g_vk.vma)) { drain_next = now + (drain_t0 ? 5 : 120); drain_t0 = 0; return; }   // (nothing to empty, or just done)
+    if (!drain_t0) drain_t0 = now;
+    TexBackend *evict[RECYCLE_MAX];
+    int ne = 0, kept = 0;
+    pthread_mutex_lock(&g_recycle_lock);
+    for (int i = 0; i < g_nrecycle; i++) {
+        if (vma_shim_draining(g_recycle[i].b->mem) && !g_recycle[i].size) { evict[ne++] = g_recycle[i].b; g_recycle_bytes -= vma_shim_size(g_recycle[i].b->mem); }
+        else g_recycle[kept++] = g_recycle[i];
+    }
+    g_nrecycle = kept;
+    pthread_mutex_unlock(&g_recycle_lock);
+    for (int i = 0; i < ne; i++) free_backend(evict[i]);
+    for (int i = 0; i < g_nlive; i++) {
+        TexBackend *b = g_live[i]->backend;
+        if (!b || !vma_shim_draining(b->mem) || b->blk || b->pending_rgba || b->samples > 1 || b->levels > 16) continue;
+        uint64_t n = vma_shim_size(b->mem);
+        if (!tex_move(g_live[i], b, false)) { next = now + 60; return; }
+        if (n >= left) return;
+        left -= n;
     }
 }
 
@@ -1183,6 +1379,7 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     if (b->tp > 0) b->tp_gen = texpatch_generation();
     b->data_hash = h;
     b->uploaded = true;
+    storage_stamp(t, b);
     if (tex_watched(t->addr)) {
         uint64_t nz = 0;
         for (uint64_t i = 0; i < total; i++) nz += mem[i] != 0;
@@ -1349,6 +1546,10 @@ static int wb_on(void) {
 static bool wb_candidate(NvnTexture *t, TexBackend *b) {
     const FormatInfo *fi = t->layout.fmt;
     if (!t->addr || (t->flags & (0x1 | 0x8)) || t->target != 1 || t->samples > 1) return false;
+    // Splatoon 2: the scene's R16F depth, at the size the game's dynamic resolution has just picked and through a new texture object each
+    // time, so the "once per object" rule below never settled: 1-4 MB copied to memory nobody reads, and a full wait for the GPU, on each
+    // frame of Grizzco, Salmon Run and other scenes (2026-12-29: 88 s of waiting in one evening's log)
+    if (t->format == 0x5 && t->width >= 240 && t->width * 9 <= t->height * 16 + 32 && t->width * 9 + 32 >= t->height * 16) return false;
     if (!b->image || b->samples > 1 || b->astc_bw || b->blk || b->pending_rgba || b->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return false;
     if (b->layers > 1 || b->depth > 1 || (b->scalable && (b->sx != 1 || b->sy != 1))) return false;
     if (!fi || !fi->bpb || fi->bpb == 3 || fi->bw != 1 || fi->bh != 1 || b->format != fmt_of(t->format).vf) return false;
@@ -1470,7 +1671,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
     }
     TexBackend *b = tex_backend(t);
     if (b->pending_rgba) upload_pending(b);
-    if (for_render) { b->gpu_owned = true; alias_note_writer(t); wb_note_render(t, b); }
+    if (for_render) { b->gpu_owned = true; storage_stamp(t, b); alias_note_writer(t); wb_note_render(t, b); }
     else if (!b->gpu_owned) {
         extern uint64_t prof_up_ns;
         uint64_t t0 = prof_up_ns != ~0ull ? SDL_GetTicksNS() : 0;
@@ -1480,7 +1681,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
     return b;
 }
 
-void renderer_mark_gpu_owned(NvnTexture *t) { tex_backend(t)->gpu_owned = true; }
+void renderer_mark_gpu_owned(NvnTexture *t) { TexBackend *b = tex_backend(t); b->gpu_owned = true; storage_stamp(t, b); }
 bool renderer_is_gpu_owned(NvnTexture *t) { return tex_backend(t)->gpu_owned; }
 void backend_pool_written(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 // nvnTextureWriteTexels (objects.c): the next use re-hashes the whole texture (a small region can miss the sampled

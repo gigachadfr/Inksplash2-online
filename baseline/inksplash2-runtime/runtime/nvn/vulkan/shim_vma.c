@@ -267,7 +267,7 @@ VkResult vmaCreateBuffer(VmaAllocator a, const VkBufferCreateInfo *bi, const Vma
 // fit). Only optimal-tiling images live there, so bufferImageGranularity does not matter.
 // LARECOMP_VMA_BLOCK_MB=<n>: block size, 0 = one allocation per image (the old way).
 typedef struct Region { struct Region *next; VkDeviceSize off, size; } Region;   // free ranges, by offset, never touching
-typedef struct Block { bool att; struct Block *next; VmaAllocation al; Region *free; VkDeviceSize size, avail, high; } Block;   // high: end of the part ever used
+typedef struct Block { bool att, drain; struct Block *next; VmaAllocation al; Region *free; VkDeviceSize size, avail, high; } Block;   // high: end of the part ever used
 static Block *blocks;
 static pthread_mutex_t blocks_mu = PTHREAD_MUTEX_INITIALIZER;
 static VkDeviceSize block_size(void) {
@@ -320,6 +320,7 @@ static void block_give(VmaAllocator a, VmaAllocation al) {
     if (b->avail == b->size) {   // empty: one per memory type is kept for the next images, the others go back
         for (Block *o = blocks; o; o = o->next)
             if (o != b && o->att == b->att && o->avail == o->size && o->al->type == b->al->type) { drop = b->al; break; }
+        if (b->drain) drop = b->al;
         if (drop) {
             for (Block **q = &blocks; *q; q = &(*q)->next) if (*q == b) { *q = b->next; break; }
             free(b->free);
@@ -330,6 +331,30 @@ static void block_give(VmaAllocator a, VmaAllocation al) {
     free(al);
     if (drop) free_alloc(a, drop);
 }
+// Blocks thinned out by a change of scene keep their 64 MB for a few images (Salmon Run's results, 2026-12-29: 426 of 1152 MB free
+// while targets sat in system memory). At the VRAM limit the emptiest one is emptied: no new image goes there, textures.c
+// (vk_rehome) moves those it holds into the others, and it goes back to the driver.
+bool vma_shim_drain(VmaAllocator a) {   // true: a block is being emptied
+    pthread_mutex_lock(&blocks_mu);
+    Block *best = NULL, *cur = NULL;
+    for (Block *b = blocks; b; b = b->next) {
+        if (b->drain) cur = b;
+        if (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap && b->avail != b->size && b->avail >= b->size / 2 && (!best || b->avail > best->avail)) best = b;
+    }
+    if (!cur && best) {
+        VkDeviceSize room = 0;
+        for (Block *b = blocks; b; b = b->next) if (b != best && b->att == best->att && b->al->type == best->al->type) room += b->avail;
+        if (room >= (best->size - best->avail) * 2) (cur = best)->drain = true;
+    }
+    pthread_mutex_unlock(&blocks_mu);
+    return cur != NULL;
+}
+void vma_shim_drain_stop(void) {
+    pthread_mutex_lock(&blocks_mu);
+    for (Block *b = blocks; b; b = b->next) b->drain = false;
+    pthread_mutex_unlock(&blocks_mu);
+}
+bool vma_shim_draining(VmaAllocation al) { return al && al->blk && al->blk->drain; }
 void vma_shim_trim(VmaAllocator a) {   // (out of memory) the kept empty blocks go too
     for (;;) {
         VmaAllocation drop = NULL;
@@ -350,11 +375,11 @@ static VmaAllocation block_find(VmaAllocator a, const VkMemoryRequirements *req,
     for (;;) {
         VkDeviceSize best = ~0ull;
         for (Block *b = blocks; b; b = b->next)
-            if ((cls < 0 || b->att == cls) && b->avail >= req->size && b->avail > floor && b->avail < best && (req->memoryTypeBits & (1u << b->al->type)) &&
+            if (!b->drain && (cls < 0 || b->att == cls) && b->avail >= req->size && b->avail > floor && b->avail < best && (req->memoryTypeBits & (1u << b->al->type)) &&
                 (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) == vram) best = b->avail;
         if (best == ~0ull) return NULL;
         for (Block *b = blocks; b; b = b->next) {
-            if ((cls >= 0 && b->att != cls) || b->avail != best || !(req->memoryTypeBits & (1u << b->al->type)) ||
+            if (b->drain || (cls >= 0 && b->att != cls) || b->avail != best || !(req->memoryTypeBits & (1u << b->al->type)) ||
                 (a->mp.memoryTypes[b->al->type].heapIndex == a->vram_heap) != vram) continue;
             VmaAllocation al = block_take(b, req->size, req->alignment);
             if (al) return al;

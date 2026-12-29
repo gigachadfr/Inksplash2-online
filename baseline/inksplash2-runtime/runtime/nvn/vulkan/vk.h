@@ -98,6 +98,7 @@ typedef struct TexBackend {
                              // the passes draw into (one texel per block), copied into this image after each pass
     uint64_t wb_frame;       // textures.c write-back: frame + 1 of the render that queued it
     uint8_t wb_state;        // 0 none, 1 queued in this execute, 2 written back, 3 excluded (not a candidate / per-frame)
+    uint32_t stamp;          // textures.c storage_stamp: frame + 1 in which its storage was last marked as written
     uint32_t wr_epoch;       // exec.c LARECOMP_BARRIERS=tracked: barrier epoch in which a pass last wrote it
 } TexBackend;
 void vk_writeback_flush(void);  // textures.c: rendered CPU-movable textures' texels -> their guest storage (end of execute)

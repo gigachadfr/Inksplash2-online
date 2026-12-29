@@ -686,6 +686,15 @@ void hook_f_36e150(Ctx* __restrict c) {
     const u32 fl = tm ? ld32(tm + 0x24) : 0, left = tm ? ld32(tm + 0x18) : 0;
     const bool running = tm && (fl >> 24) && (fl & 0xff);
     if (running && left) ran = true;
+    static const char* const tcd = getenv("INKSPLASH_TEST_COUNTDOWN");   // (tests: at most this many frames before the battle)
+    static clk::time_point tcd_at;
+    if (tcd && tm && left > (u32)atoi(tcd) + 60 && now - tcd_at > std::chrono::seconds(2)) {
+        tcd_at = now;
+        const Ctx keep = *c;
+        st32(tm + 0x10, (u32)atoi(tcd));
+        fes_call(c, 0x37a06c, tm);
+        *c = keep;
+    }
     const bool ended = running && !left && ran, stale = running && !left && !ran;
     if (stale && now - restarted > std::chrono::seconds(1)) {
         if (restarted == t0) printf("[match] no new countdown after %.1f s: starting it\n", std::chrono::duration<double>(now - t0).count());

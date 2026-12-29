@@ -92,7 +92,26 @@ Resv* ww_find(uintptr_t a) {   // lock-free (signal handler)
 }
 
 // ---- kernel write tracking (see the top)
-#if defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC) && defined(UFFD_USER_MODE_ONLY)
+// The players' compile kit has kernel headers of Linux 5.16, without these (6.7): with the "#if defined" that used to be here the
+// whole tracker was left out of every build made with it, and nothing said so (found 2026-12-29: "heap write watch off" on all
+// Linux machines, textures hashed over and over = 37 % of the drawing thread in Salmon Run's menu, no sparse heap either). The
+// interface is fixed, so it is written out; a kernel that does not have it refuses UFFDIO_API and the old ways are used.
+#ifndef UFFD_FEATURE_WP_ASYNC
+#define UFFD_FEATURE_WP_ASYNC (1 << 15)
+#endif
+#ifndef UFFD_USER_MODE_ONLY
+#define UFFD_USER_MODE_ONLY 1
+#endif
+#ifndef PAGEMAP_SCAN
+#define PAGE_IS_WRITTEN (1 << 1)
+#define PM_SCAN_WP_MATCHING (1 << 0)
+#define PM_SCAN_CHECK_WPASYNC (1 << 1)
+struct page_region { __u64 start, end, categories; };
+struct pm_scan_arg {
+    __u64 size, flags, start, end, walk_end, vec, vec_len, max_pages, category_inverted, category_mask, category_anyof_mask, return_mask;
+};
+#define PAGEMAP_SCAN _IOWR('f', 16, struct pm_scan_arg)
+#endif
 int g_uffd = -1, g_pagemap = -1;
 bool uffd_open() {
     static std::once_flag once;
@@ -131,11 +150,6 @@ bool uffd_scan(uintptr_t lo, uintptr_t hi, bool reset, PVOID* addrs, size_t cap,
     }
     return true;
 }
-#else
-bool uffd_open() { return false; }
-bool uffd_track(uintptr_t, size_t) { return false; }
-bool uffd_scan(uintptr_t, uintptr_t, bool, PVOID*, size_t, size_t*) { return false; }
-#endif
 
 // Tracking failed (mprotect ENOMEM): make every tracked region writable and stop answering.
 void ww_panic() {
