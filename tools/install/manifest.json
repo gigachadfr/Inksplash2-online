@@ -38,7 +38,7 @@
       },
       "launcher": {
         "release": "Inksplash2-Setup.exe",
-        "sha256": "c9092351a515279c6ccf17db107291e2ead69424f03da4bc9b92a65dcc2454cb"
+        "sha256": "75a5a93197044fd81eb8fc0fa10aa7f7ad30cc2e2ec3e11529d46541684cfdf2"
       }
     }
   },
@@ -70,7 +70,7 @@
       },
       "launcher": {
         "release": "Inksplash2-Setup-linux",
-        "sha256": "982ac43e5e3bbed8e8442b009a62fe9d06865cdf7b170c506e17963b5cc6e352"
+        "sha256": "acfecc46d4f240417572661f8451a31e40cb104ce6217f9c77b89bdbd18850d7"
       }
     }
   }
