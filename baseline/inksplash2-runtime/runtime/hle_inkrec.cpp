@@ -8,6 +8,9 @@
 //
 // Before them, to <replay>/colours: the two teams' ink colours, "RRGGBB RRGGBB" (team 0, team 1), as this console showed them.
 //
+// A Salmon Run shift (hle_cooprec.cpp) goes in one piece at its end, to /api/coop/replay: "COS1", u32 bytes of the recording,
+// "RRGGBB RRGGBB" and three zeros, the recording, the pictures as above (none: nothing).
+//
 // INKSPLASH_NO_INK_REPORT=1: off. INKSPLASH_INK_DUMP=<folder>: keeps what is sent, and the last whole picture (offline tests).
 #include "hle.h"
 #include <atomic>
@@ -22,6 +25,8 @@
 
 int inks_api(const char* method, const char* path, const std::string& token, const std::string& body, std::string* resp);
 std::string inks_account_token();
+int cooprec_frame();                  // (hle_cooprec.cpp)
+bool cooprec_take(std::string& out);
 extern "C" u64 g_rt_heap_base;
 extern "C" u64 kernel_heap_size(void);
 
@@ -39,6 +44,7 @@ bool g_fresh;                  // the next picture is a new match's first
 bool g_full;                   // no room for more (each picture needs the one before)
 std::string g_send;            // the replay's address on the server, once it is sent
 std::string g_colours;         // this match's
+std::string g_shift;           // a Salmon Run shift's recording, to be sent with its pictures
 
 bool ptr_ok(u64 p, u64 len) {
     const u64 img = 0x7100000000ull, hb = g_rt_heap_base;
@@ -117,11 +123,29 @@ void worker() {
     const std::string tok = inks_account_token();
     std::unique_lock<std::mutex> l(g_m);
     for (;;) {
-        g_cv.wait(l, [] { return g_has || !g_send.empty(); });
+        g_cv.wait(l, [] { return g_has || !g_send.empty() || !g_shift.empty(); });
         if (g_has) {
             encode(g_job, g_fresh);
             g_fresh = g_has = false;
             *g_job.busy = 0;
+            continue;
+        }
+        if (!g_shift.empty()) {
+            g_cv.wait_for(l, std::chrono::seconds(2), [] { return g_has; });   // (its last picture comes a few frames later)
+            if (g_has) { encode(g_job, g_fresh); g_fresh = g_has = false; *g_job.busy = 0; }
+            std::string rec = std::move(g_shift), body = "COS1";
+            g_shift.clear();
+            put(body, (u32)rec.size(), 4);
+            g_colours.resize(16);
+            body += g_colours + rec;
+            const u32 n = g_count;
+            if (n) { body += "INK1"; put(body, g_side, 2); put(body, n, 2); body += g_out; }
+            g_colours.clear(); g_out.clear(); g_count = 0;
+            l.unlock();
+            if (dump_dir()) keep("sent.shift", body.data(), body.size());
+            const int st = inks_api("POST", "/api/coop/replay", tok, body, nullptr);
+            printf("[coop] the shift's replay: %zu bytes with %u pictures of its ink: HTTP %d\n", body.size(), n, st);
+            l.lock();
             continue;
         }
         const std::string path = g_send + "/ink", colour_path = g_send + "/colours", colours = g_colours;
@@ -161,8 +185,16 @@ bool on() {
 // Render thread, every present: is it time for a picture? The last one is taken when the recording has just ended.
 extern "C" int inkrec_due(u32* frame) {
     static int last = -1, next;
+    static bool coop;
     if (!on()) return 0;
-    const int f = match_frame();
+    int f = match_frame();
+    if (f >= 0) coop = false;
+    else if (last < 0 || coop) {
+        f = cooprec_frame();
+        coop = f >= 0;
+        std::string rec;
+        if (cooprec_take(rec)) { std::lock_guard<std::mutex> l(g_m); g_shift = std::move(rec); g_cv.notify_one(); }
+    }
     if (f < 0) {
         if (last < 0) return 0;
         *frame = (u32)last;
