@@ -15,7 +15,23 @@ const ImVec4 kTeam[2] = {ImVec4(1.f, 0.31f, 0.64f, 1), ImVec4(0.776f, 0.957f, 0.
 const ImVec4 kGrey(0.66f, 0.62f, 0.74f, 1);
 const uint8_t kFlat[3] = {0x5d, 0x56, 0x6d};
 ImVec4 white(float a = 1) { return ImVec4(1, 1, 1, a); }
-ImVec4 team_col(int t) { return t == 0 || t == 1 ? kTeam[t] : kGrey; }
+// the teams' colours: this battle's own, as the game showed them (battles recorded before 2026-12-29: kTeam)
+ImVec4 g_team[2] = {kTeam[0], kTeam[1]}, g_team_text[2] = {kTeam[0], kTeam[1]};   // (text: lighter when a dark one could not be read)
+ImVec4 team_col(int t) { return t == 0 || t == 1 ? g_team[t] : kGrey; }
+ImVec4 team_text(int t) { return t == 0 || t == 1 ? g_team_text[t] : kGrey; }
+void team_colours(const J& c) {
+    for (size_t i = 0; i < 2; i++) {
+        unsigned v = 0;
+        bool ok = c.size() == 2 && sscanf(c.at(0).str().c_str(), "#%6x", &v) == 1 && sscanf(c.at(1).str().c_str(), "#%6x", &v) == 1;
+        g_team[i] = kTeam[i];
+        if (ok && sscanf(c.at(i).str().c_str(), "#%6x", &v) == 1) g_team[i] = ImVec4((float)(v >> 16 & 255) / 255, (float)(v >> 8 & 255) / 255, (float)(v & 255) / 255, 1);
+        ImVec4 t = g_team[i];
+        for (int k = 0; k < 12 && t.x * 0.3f + t.y * 0.59f + t.z * 0.11f < 0.42f; k++) t = mix(t, ImVec4(1, 1, 1, 1), 0.12f);
+        g_team_text[i] = t;
+    }
+}
+// always the same "random" number for n: the same drops when a moment is seen again
+float rnd(float n) { float x = std::sin(n * 127.1f + 11.7f) * 43758.5453f; return x - std::floor(x); }
 
 // ---------------------------------------------------------------- the picture of the ground
 struct Wanted {
@@ -32,6 +48,8 @@ public:
     int side = 0;                                  // the ink's cells per side
     struct Pic { int f; size_t a, b; };
     vector<Pic> pics;
+    float tint[2][3] = {};                         // the teams' ink, 0..255
+    struct Cover { float f, c[2]; };               // at frame f, the cells each team covers
 
     void read_ink() {   // "INK1", u16 side, u16 count, then per picture u16 frame, u32 size, data
         const uint8_t* d = (const uint8_t*)ink_data.data();
@@ -71,6 +89,13 @@ public:
         shares[0] = shares_[0], shares[1] = shares_[1];
         return true;
     }
+    bool take_curve(vector<Cover>& c) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (curve_.empty()) return false;
+        c = std::move(curve_);
+        curve_.clear();
+        return true;
+    }
 private:
     std::thread thread_;
     std::mutex mu_;
@@ -79,10 +104,12 @@ private:
     Wanted want_;
     Bitmap out_;
     float shares_[2] = {};
+    vector<Cover> curve_;
     // (the thread's own)
     Bitmap map0_, relief0_, map_, relief_;
     vector<uint8_t> now_, next_;
     int at_ = -2, next_at_ = -1, made_ = 0;
+    bool measured_ = false;
 
     void apply(vector<uint8_t>& cells, int i) {
         const uint8_t* b = (const uint8_t*)ink_data.data();
@@ -97,6 +124,20 @@ private:
             if ((v & 3) < 3) memset(cells.data() + c, (int)(v & 3), run);
             c += run;
         }
+    }
+    void measure() {   // the whole battle, for the curve under the time line
+        vector<uint8_t> cells((size_t)side * (size_t)side, 0);
+        vector<Cover> c;
+        for (size_t i = 0; i < pics.size(); i++) {
+            apply(cells, (int)i);
+            size_t n[3] = {};
+            for (uint8_t v : cells) n[v < 3 ? v : 0]++;
+            c.push_back({(float)pics[i].f, {(float)n[1], (float)n[2]}});
+            std::lock_guard<std::mutex> l(mu_);
+            if (stop_) return;
+        }
+        std::lock_guard<std::mutex> l(mu_);
+        curve_ = std::move(c);
     }
     void ink_to(int i) {   // now_: picture i; next_: the one after
         if (i == at_) return;
@@ -138,7 +179,7 @@ private:
             for (int t = 0; t < 2; t++) shares[t] = (float)n0[t + 1] + ((float)n1[t + 1] - (float)n0[t + 1]) * w.more;
         }
         const bool flat = w.simple && relief_.w == W && relief_.h == H, over = relief_.w == W && relief_.h == H && (w.simple || inked);
-        const float tc[2][3] = {{255, 79, 163}, {198, 244, 50}};
+        const auto& tc = tint;
         for (int y = 0; y < H; y++) {
             uint8_t* p = &out.px[(size_t)y * (size_t)W * 4];
             const uint8_t* rl = over ? &relief_.px[(size_t)y * (size_t)W * 4] : nullptr;
@@ -168,10 +209,15 @@ private:
                     }
                     float sum = cov[0] + cov[1];
                     if (sum > 0.01f) {   // (a clear edge, a little darker: ink rather than a blurred tint)
-                        float e = std::clamp((sum - 0.30f) / 0.30f, 0.f, 1.f), rim = 0.80f + 0.20f * std::clamp((sum - 0.55f) / 0.35f, 0.f, 1.f), m = cov[0] / sum;
+                        float e = std::clamp((sum - 0.30f) / 0.30f, 0.f, 1.f), rim = 0.80f + 0.20f * std::clamp((sum - 0.55f) / 0.35f, 0.f, 1.f), m = cov[0] / sum, light = 0;
+                        if (sum < 0.98f) {   // (thick ink: light on its upper left edge, dark on the other)
+                            auto in = [&](int j) { return w.more < 0.5f ? c[j] == 1 || c[j] == 2 : c[j + 4] == 1 || c[j + 4] == 2; };
+                            light = (float)(in(1) + in(3) - in(0) - in(2) + in(2) + in(3) - in(0) - in(1)) * 0.25f;
+                        }
+                        rim += light > 0 ? light * 0.45f : light * 0.12f;
                         m = std::clamp((m - 0.35f) / 0.30f, 0.f, 1.f);
                         e = e * e * (3 - 2 * e);
-                        for (int j = 0; j < 3; j++) p[j] = (uint8_t)((float)p[j] + ((tc[1][j] + (tc[0][j] - tc[1][j]) * m) * rim - (float)p[j]) * e);
+                        for (int j = 0; j < 3; j++) p[j] = (uint8_t)((float)p[j] + (std::min(255.f, (tc[1][j] + (tc[0][j] - tc[1][j]) * m) * rim) - (float)p[j]) * e);
                     }
                 }
                 if (rl) {
@@ -208,6 +254,7 @@ private:
             SDL_Event e{};
             e.type = SDL_EVENT_USER;
             SDL_PushEvent(&e);
+            if (!measured_ && !pics.empty()) measured_ = true, measure(), SDL_PushEvent(&e);
         }
     }
 };
@@ -243,6 +290,7 @@ struct Battle {
     std::unique_ptr<Ground> ground;
     SDL_Texture* tex = nullptr;
     float shares[2] = {-1, -1};
+    vector<Ground::Cover> curve;
     ~Battle() { if (tex) SDL_DestroyTexture(tex); }
     const Player* by(int slot) const {
         for (auto& p : all)
@@ -254,7 +302,7 @@ std::unique_ptr<Battle> g_b;
 float g_frame = 0;
 bool g_playing = false, g_paths = false, g_ink = true;
 int g_speed = 0, g_style = 0;
-double g_flash = -10;
+double g_flash = -10, g_ended = -10;
 const char* g_flash_icon = ICO_PLAY;
 
 template <class L> int at_or_before(const L& l, float f) {   // index of the last entry at or before frame f, -1: none
@@ -280,9 +328,28 @@ ImVec2 position(const Player& p, float f) {
     const Pos& a = p.pos[(size_t)i];
     if ((size_t)i + 1 >= p.pos.size() || p.pos[(size_t)i + 1].f == a.f) return ImVec2(a.x, a.z);
     const Pos& b = p.pos[(size_t)i + 1];
-    float k = (f - a.f) / (b.f - a.f);
+    float d = b.f - a.f, k = (f - a.f) / d;
+    // a curve through the recorded positions (a straight line over long gaps and jumps back to the base)
+    if (i > 0 && (size_t)i + 2 < p.pos.size() && d <= 90) {
+        const Pos &q = p.pos[(size_t)i - 1], &n = p.pos[(size_t)i + 2];
+        auto near = [](const Pos& u, const Pos& v) { return v.f > u.f && v.f - u.f <= 90 && std::fabs(v.x - u.x) <= 250 && std::fabs(v.z - u.z) <= 250; };
+        if (near(q, a) && near(a, b) && near(b, n)) {
+            float k2 = k * k, k3 = k2 * k, h0 = 2 * k3 - 3 * k2 + 1, h1 = k3 - 2 * k2 + k, h2 = 3 * k2 - 2 * k3, h3 = k3 - k2, u = d / (b.f - q.f), w = d / (n.f - a.f);
+            return ImVec2(h0 * a.x + h1 * (b.x - q.x) * u + h2 * b.x + h3 * (n.x - a.x) * w, h0 * a.z + h1 * (b.z - q.z) * u + h2 * b.z + h3 * (n.z - a.z) * w);
+        }
+    }
     return ImVec2(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k);
 }
+// where p goes around frame f (on the screen, a unit vector): the last clear movement, else the middle of the stage
+ImVec2 heading(const Player& p, float f, const int* t) {
+    for (int b = 0; b < 300; b += 15) {
+        ImVec2 u = position(p, f - (float)b - 8), v = position(p, f - (float)b + 8);
+        float dx = v.x - u.x, dz = v.y - u.y, d = std::sqrt(dx * dx + dz * dz);
+        if (d > 3 && d < 300) return ImVec2(((float)t[0] * dx + (float)t[1] * dz) / d, ((float)t[2] * dx + (float)t[3] * dz) / d);
+    }
+    return ImVec2(p.team ? -1.f : 1.f, 0);
+}
+bool firing(const Player& p, float f) { return !p.ink.empty() && value(p.ink, f + 12) - value(p.ink, f - 12) < -0.012f; }   // (the tank goes down)
 bool is_down(const Player& p, float f) {
     for (auto& d : p.down)
         if (f >= d.first && f < d.second) return true;
@@ -343,6 +410,7 @@ void open_battle(uint64_t id, const J& d) {
     b.rule = d["rule"].str();
     b.start = iso_time(d["start"].str());
     b.frames = (float)d["frames"].num();
+    team_colours(d["colours"]);
     auto series = [](const J& l) {
         vector<FV> v;
         for (auto& x : l.a) v.push_back({(float)x.at(0).num(), (float)x.at(1).num()});
@@ -391,6 +459,7 @@ void open_battle(uint64_t id, const J& d) {
         bool relief = !m["relief"].str().empty();
         if (relief) b.ground->relief_file = state("cache/web/" + key + "-relief.png");
         std::copy(b.area, b.area + 4, b.ground->area);
+        for (int i = 0; i < 2; i++) b.ground->tint[i][0] = g_team[i].x * 255, b.ground->tint[i][1] = g_team[i].y * 255, b.ground->tint[i][2] = g_team[i].z * 255;
         std::copy(b.ink_area, b.ink_area + 4, b.ground->ink_area);
         b.waiting = 1;   // (until every request is made)
         fetch(id, "map", key + ".png");
@@ -399,7 +468,12 @@ void open_battle(uint64_t id, const J& d) {
         files_ready(id);
     }
 }
-void seek(float f) { g_frame = std::clamp(f, 0.f, g_b ? g_b->frames : 0.f); anim::wake(0.3f); }
+void seek(float f) {
+    float was = g_frame, end = g_b ? g_b->frames : 0.f;
+    g_frame = std::clamp(f, 0.f, end);
+    if (g_frame >= end && was < end) g_ended = anim::now(), anim::wake(1.2f);
+    anim::wake(0.3f);
+}
 void play(bool on) {
     if (g_b && on && g_frame >= g_b->frames) g_frame = 0;
     g_playing = on;
@@ -433,6 +507,124 @@ void trail(ImDrawList* dl, const View& v, const Player& p, float from, float to,
         if (p.pos[i].f > from) add(p.pos[i].f, ImVec2(p.pos[i].x, p.pos[i].z));
     add(to, position(p, to));
     flush();
+}
+bool covered(const Battle& b, float s[2]) {   // the part of the ground under each team's ink, 0..1
+    if (b.shares[0] < 0 || b.land <= 0 || !b.ground || !b.ground->side) return false;
+    float cell = (b.ink_area[2] - b.ink_area[0]) * (b.ink_area[3] - b.ink_area[1]) / (float)(b.ground->side * b.ground->side);
+    for (int i = 0; i < 2; i++) s[i] = b.shares[i] * cell / b.land;
+    if (float all = s[0] + s[1]; all > 1) s[0] /= all, s[1] /= all;   // (the ink is a little wider than the ground under it)
+    return true;
+}
+void lined_text(ImDrawList* dl, ImVec2 o, const ImVec4& c, const string& t, float a = 1, float w = 1.8f) {   // with a dark line around
+    for (int i = 0; i < 8; i++) {
+        float an = (float)i * 0.785f;
+        text_at(dl, ImVec2(o.x + std::cos(an) * px(w), o.y + std::sin(an) * px(w)), U(ImVec4(0.06f, 0.047f, 0.086f, 0.85f * a)), t);
+    }
+    text_at(dl, o, U(c, a), t);
+}
+// shots that hit: drops from one player to the other. t: 0..1
+void jet(ImDrawList* dl, ImVec2 a, ImVec2 b, const ImVec4& c, float t, float seed, float R) {
+    for (int i = 0; i < 9; i++) {
+        float n = (float)i, k = t * 1.5f - n * 0.06f;
+        if (k < 0 || k > 1) continue;
+        dl->AddCircleFilled(ImVec2(a.x + (b.x - a.x) * k + (rnd(seed + n) - 0.5f) * R * 0.5f, a.y + (b.y - a.y) * k + (rnd(seed + n + 40) - 0.5f) * R * 0.5f), R * (0.16f + 0.16f * rnd(seed + n + 80)), U(c));
+    }
+    if (t > 0.45f) dl->AddCircle(b, R * (0.9f + t * 0.8f), U(c, 1 - t), 40, px(3));
+}
+// the ink a player shoots: drops that leave the weapon, one every 3 frames
+void spray(ImDrawList* dl, const View& v, const Player& p, float R) {
+    float b = std::floor(g_frame / 3) * 3;
+    for (int i = 0; i < 9; i++) {
+        float f = b - (float)i * 3, age = (g_frame - f) / 27;
+        if (f < 0 || age > 1) continue;
+        ImVec2 h = heading(p, f, v.t), s = v.at(position(p, f));
+        float side = (rnd(f + (float)p.slot * 50) - 0.5f) * 0.7f, r = R * (1.1f + age * 2.3f);
+        dl->AddCircleFilled(ImVec2(s.x + (h.x - h.y * side) * r, s.y + (h.y + h.x * side) * r), R * (0.30f - 0.14f * age) * (0.7f + 0.6f * rnd(f + 9)), U(team_col(p.team), 1 - age * age));
+    }
+}
+// a splat: a splash of the other team's ink, drops around it. d: frames since
+void burst(ImDrawList* dl, ImVec2 s, const ImVec4& c, float d, float seed, float R) {
+    float grow = 1 - std::pow(1 - std::min(1.f, d / 14), 3.f), fade = std::min(1.f, (260 - d) / 110);
+    if (fade <= 0) return;
+    const int n = 11;
+    ImVec2 pt[n * 2];
+    for (int k = 0; k < n * 2; k++) {
+        float a = (float)k / (n * 2) * 6.2832f, r = R * grow * (k % 2 ? 1.05f + 0.25f * rnd(seed + (float)k) : 1.6f + 1.1f * rnd(seed + (float)k));
+        pt[k] = ImVec2(s.x + std::cos(a) * r, s.y + std::sin(a) * r);
+    }
+    dl->PathClear();
+    dl->PathLineTo(pt[0]);
+    for (int k = 1; k <= n * 2; k++) {   // (sides that bend towards the middle)
+        ImVec2 u = pt[k - 1], w = pt[k % (n * 2)], m((u.x + w.x) / 2, (u.y + w.y) / 2);
+        dl->PathBezierQuadraticCurveTo(ImVec2(m.x + (s.x - m.x) * 0.16f, m.y + (s.y - m.y) * 0.16f), w, 5);
+    }
+    dl->PathFillConcave(U(c, fade * 0.95f));
+    for (int i = 0; i < 8; i++) {
+        float j = (float)i, a = rnd(seed + j * 3) * 6.28f, r = R * (1.6f + 2.6f * rnd(seed + j * 5)) * grow;
+        dl->AddCircleFilled(ImVec2(s.x + std::cos(a) * r, s.y + std::sin(a) * r), R * (0.14f + 0.2f * rnd(seed + j * 7)), U(c, fade * 0.95f));
+    }
+    for (int l = 0; l < 2; l++) {
+        float w = l ? px(3.5f) : px(7), z = px(l ? 6 : 7);
+        ImU32 col = U(l ? white() : ImVec4(0.06f, 0.047f, 0.086f, 0.85f), fade);
+        dl->AddLine(ImVec2(s.x - z, s.y - z), ImVec2(s.x + z, s.y + z), col, w);
+        dl->AddLine(ImVec2(s.x + z, s.y - z), ImVec2(s.x - z, s.y + z), col, w);
+    }
+}
+// the last splats and specials, top right
+void feed(ImDrawList* dl, ImVec2 a, ImVec2 e) {
+    const Battle& b = *g_b;
+    static const float speeds[] = {1, 2, 4, 8};
+    float slow = std::max(1.f, speeds[g_speed] / 2), y = a.y + px(6), h = px(28);
+    int shown = 0, most = e.x - a.x < px(560) ? 2 : 4;
+    Font f(F_bold, 14);
+    for (size_t i = b.list.size(); i-- > 0 && shown < most;) {
+        const Event& x = b.list[i];
+        float d = (g_frame - x.f) / slow;
+        if (d < 0) continue;
+        if (d >= 260) break;
+        const Player *p = b.by(x.s), *q = b.by(x.o);
+        if (!p) continue;
+        shown++;
+        bool by = x.t == 'd' && q;
+        float k = std::min(1.f, d / 10), o = std::min(1.f, (260 - d) / 40) * k, ic = px(22);
+        float w1 = by ? ImGui::CalcTextSize(q->name.c_str()).x + px(6) : 0, w = px(24) + w1 + ic + ImGui::CalcTextSize(p->name.c_str()).x, x0 = e.x - px(6) - w + (1 - k) * (1 - k) * px(60);
+        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + w, y + h), U(ImVec4(0.08f, 0.063f, 0.114f, 0.88f), o), h / 2);
+        float cx = x0 + px(12), ty = y + (h - ImGui::GetFontSize()) / 2;
+        if (by) text_at(dl, ImVec2(cx, ty), U(team_text(q->team), o), q->name), cx += w1;
+        icon_at(dl, ImVec2(cx + px(7), y + h / 2), 15, U(by ? COL_TEXT : x.t == 's' ? COL_WARN : x.t == 'd' ? COL_BAD : COL_CYAN, o), by ? ICO_CROSSHAIR : x.t == 's' ? ICO_SPARKLE : x.t == 'd' ? ICO_SKULL : ICO_DROP);
+        text_at(dl, ImVec2(cx + ic, ty), U(team_text(p->team), o), p->name);
+        y += px(33) * k;
+    }
+}
+// the start, the last minute, and at the end how much each team covers
+void banner(ImDrawList* dl, ImVec2 a, ImVec2 e) {
+    const Battle& b = *g_b;
+    float left = b.frames - g_frame, W = e.x - a.x, k = 0;
+    const char* big = nullptr;
+    if (g_frame > 0 && g_frame < 70) big = T("replay.go"), k = g_frame / 70;
+    else if (left < 3600 && left > 3480 && b.frames > 5400) big = T("replay.minute"), k = (3600 - left) / 120;
+    if (big) {
+        float t = std::min(1.f, k * 6);
+        Font f(F_black, std::min(54.f, W / px(1) / 11) * (1.6f - 0.6f * t));
+        ImVec2 s = ImGui::CalcTextSize(big);
+        lined_text(dl, ImVec2((a.x + e.x - s.x) / 2, (a.y + e.y - s.y) / 2), white(), big, std::min(1.f, (1 - k) * 5) * t, 3);
+    }
+    float s[2];
+    if (left > 0 || !g_ink || !covered(b, s)) return;
+    float t = std::clamp((float)(anim::now() - g_ended) / 0.9f, 0.f, 1.f), z = std::clamp(W / px(700), 0.5f, 1.f), y = e.y - px(58) * z, w = std::min(W * 0.84f, px(620)), x = (a.x + e.x - w) / 2, all = std::max(0.01f, s[0] + s[1]);
+    if (t < 1) anim::wake(0.1f);
+    k = 1 - (1 - t) * (1 - t) * (1 - t);
+    int win = s[0] > s[1] ? 0 : 1;
+    dl->AddRectFilled(ImVec2(a.x, y - px(54) * z), ImVec2(e.x, y + px(50) * z), U(ImVec4(0.063f, 0.047f, 0.086f, 0.82f)), px(16));
+    for (int i = 0; i < 2; i++) {
+        float l = w * s[i] / all * k, x0 = i ? x + w - l : x;
+        if (l > 1) dl->AddRectFilled(ImVec2(x0, y + px(16) * z), ImVec2(x0 + l, y + px(36) * z), U(team_col(i)), px(5));
+        char n[32];
+        snprintf(n, sizeof n, "≈ %.1f %%", s[i] * k * 100);
+        Font f(F_black, (i == win ? 42.f : 32.f) * z);
+        ImVec2 q = ImGui::CalcTextSize(n);
+        text_at(dl, ImVec2(i ? x + w - q.x : x, y + px(10) * z - q.y), U(team_text(i)), n);
+    }
 }
 void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
     Battle& b = *g_b;
@@ -501,62 +693,82 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         float d = f - x.f;
         if (d < 0) break;
         const Player *p = b.by(x.s), *q = b.by(x.o);
-        if (x.t == 'h' && d < 14 && p && q && !p->pos.empty() && !q->pos.empty()) dl->AddLine(v.at(position(*p, x.f)), v.at(position(*q, x.f)), U(team_col(p->team), 1 - d / 14), px(3));
-        if ((x.t == 'd' || x.t == 'w' || x.t == 'o') && d < 150 && p && !p->pos.empty()) {
-            ImVec2 c = v.at(position(*p, x.f - 1));
-            float al = std::min(1.f, (150 - d) / 60), s = px(6);
-            dl->AddCircle(c, R * (0.6f + std::min(d, 30.f) / 22), U(q ? team_col(q->team) : ImVec4(0.56f, 0.72f, 1, 1), al), 40, px(3));
-            dl->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), U(team_col(p->team), al), px(3));
-            dl->AddLine(ImVec2(c.x + s, c.y - s), ImVec2(c.x - s, c.y + s), U(team_col(p->team), al), px(3));
-        }
+        if (x.t == 'h' && d < 16 && p && q && !p->pos.empty() && !q->pos.empty()) jet(dl, v.at(position(*p, x.f)), v.at(position(*q, x.f)), team_col(p->team), d / 16, x.f, R);
+        if ((x.t == 'd' || x.t == 'w' || x.t == 'o') && d < 260 && p && !p->pos.empty()) burst(dl, v.at(position(*p, x.f - 1)), q ? team_col(q->team) : ImVec4(0.435f, 0.66f, 1, 1), d, x.f + (float)x.s, R);
     }
-    Font ft(F_bold, W < px(560) ? 13 : 15);
+    auto alive = [&](const Player& p) { return !p.pos.empty() && p.team >= 0 && !is_down(p, f); };
+    for (auto& p : b.all)
+        if (alive(p) && firing(p, f)) spray(dl, v, p, R);
     for (auto& p : b.all) {
-        if (p.pos.empty() || p.team < 0 || is_down(p, f)) continue;
-        ImVec2 s = v.at(position(p, f));
+        if (!alive(p)) continue;
+        ImVec2 s = v.at(position(p, f)), h = heading(p, f, v.t);
         ImVec4 c = team_col(p.team);
+        float since = -1, g = std::clamp(value(p.special, f), 0.f, 1.f);
         for (auto& u : p.supers)
-            if (f >= u.first && f < u.second) {
-                fx_glow(dl, s, R * 3.2f, c, 0.7f);
-                dl->AddCircleFilled(s, R * 1.55f + std::sin(f / 8) * px(2), U(c, 0.35f), 40);
+            if (f >= u.first && f < u.second) since = f - u.first;
+        if (since >= 0) {   // the special: rays that turn, in a light
+            fx_glow(dl, s, R * 3.2f, c, 0.7f);
+            for (int i = 0; i < 9; i++) {
+                float an = f / 45 + (float)i * 0.698f, cx = std::cos(an), cy = std::sin(an), l = R * 2.7f, w = R * 0.42f;
+                dl->AddTriangleFilled(s, ImVec2(s.x + cx * l - cy * w, s.y + cy * l + cx * w), ImVec2(s.x + cx * l + cy * w, s.y + cy * l - cx * w), U(c, 0.36f));
             }
+            dl->AddCircleFilled(s, R * 1.55f + std::sin(f / 8) * px(2), U(c, 0.4f), 40);
+        }
+        for (auto& d : p.down)
+            if (f >= d.second && f - d.second < 45) {   // back from the base
+                float k = (f - d.second) / 45;
+                dl->AddCircle(s, R * (3.6f - 2.4f * k), U(c, 1 - k * 0.5f), 48, px(1 + 4 * k));
+            }
+        {   // the way the player goes
+            ImVec2 tip_(s.x + h.x * R * 1.62f, s.y + h.y * R * 1.62f), l(s.x + (h.x * 0.86f + h.y * 0.62f) * R, s.y + (h.y * 0.86f - h.x * 0.62f) * R), r(s.x + (h.x * 0.86f - h.y * 0.62f) * R, s.y + (h.y * 0.86f + h.x * 0.62f) * R);
+            dl->AddTriangle(tip_, r, l, U(ImVec4(0.063f, 0.047f, 0.086f, 0.8f)), px(3));
+            dl->AddTriangleFilled(tip_, r, l, U(c));
+        }
         dl->AddCircleFilled(s, R, U(ImVec4(0.114f, 0.09f, 0.16f, 1)), 40);
         if (SDL_Texture* t = game_weapon(p.weapon)) picture_fit(dl, t, ImVec2(s.x - R * 0.82f, s.y - R * 0.82f), ImVec2(s.x + R * 0.82f, s.y + R * 0.82f), U(white()));
         dl->AddCircle(s, R, U(c), 40, px(3));
+        if (g > 0.02f && since < 0) {   // the special gauge around it
+            dl->PathClear();
+            dl->PathArcTo(s, R + px(3.5f), -1.5708f, -1.5708f + 6.2832f * g, 40);
+            dl->PathStroke(U(COL_WARN), g >= 1 ? px(3.5f + std::sin(f / 6)) : px(2.5f), 0);
+        }
         if (W > px(460) || b.all.size() < 5) {
+            Font ft(F_bold, W < px(560) ? 13 : 15);
             ImVec2 ts = ImGui::CalcTextSize(p.name.c_str());
-            ImVec2 o(s.x - ts.x / 2, s.y + R + px(3));
-            for (int i = 0; i < 8; i++) {
-                float an = (float)i * 0.785f;
-                text_at(dl, ImVec2(o.x + std::cos(an) * px(1.8f), o.y + std::sin(an) * px(1.8f)), U(ImVec4(0.06f, 0.047f, 0.086f, 0.85f)), p.name);
-            }
-            text_at(dl, o, U(white()), p.name);
+            lined_text(dl, ImVec2(s.x - ts.x / 2, s.y + R + px(4)), white(), p.name);
+        }
+        if (since >= 0 && since < 100) {
+            float k = std::min(1.f, since / 10);
+            Font ft(F_bold, 13 + 2 * k);
+            string t = T("replay.special");
+            ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+            lined_text(dl, ImVec2(s.x - ts.x / 2, s.y - R * 2 - px(18) * k), COL_WARN, t, std::min(1.f, (100 - since) / 25));
         }
     }
+    feed(dl, a, e);
+    banner(dl, a, e);
     dl->PopClipRect();
 }
 void share_bar(ImDrawList* dl, ImVec2 a, float w) {   // how much of the ground each team covers
     Battle& b = *g_b;
-    if (b.shares[0] < 0 || b.land <= 0 || !b.ground || !b.ground->side) return;
-    float cell = (b.ink_area[2] - b.ink_area[0]) * (b.ink_area[3] - b.ink_area[1]) / (float)(b.ground->side * b.ground->side);
     float s[2];
-    for (int i = 0; i < 2; i++) s[i] = anim::to(ImGui::GetID(i ? "share1" : "share0"), b.shares[i] * cell / b.land, 8);
-    if (float all = s[0] + s[1]; all > 1) s[0] /= all, s[1] /= all;   // (the ink is a little wider than the ground under it)
+    if (!covered(b, s)) return;
+    for (int i = 0; i < 2; i++) s[i] = anim::to(ImGui::GetID(i ? "share1" : "share0"), s[i], 8);
     int pc[2] = {(int)std::lround(s[0] * 100), 0};
     pc[1] = std::min(100 - pc[0], (int)std::lround(s[1] * 100));
     float h = px(34);
     ImVec2 e(a.x + w, a.y + h);
     dl->AddRectFilled(a, e, U(ImVec4(0.06f, 0.04f, 0.10f, 0.86f)), h / 2);
     float in = px(4), bw = w - 2 * in, x0 = a.x + in, x1 = e.x - in, y0 = a.y + in, y1 = e.y - in;
-    if (s[0] > 0.01f) dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + std::max(y1 - y0, bw * std::min(1.f, s[0])), y1), U(kTeam[0]), h / 2);
-    if (s[1] > 0.01f) dl->AddRectFilled(ImVec2(x1 - std::max(y1 - y0, bw * std::min(1.f, s[1])), y0), ImVec2(x1, y1), U(kTeam[1]), h / 2);
+    if (s[0] > 0.01f) dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + std::max(y1 - y0, bw * std::min(1.f, s[0])), y1), U(team_col(0)), h / 2);
+    if (s[1] > 0.01f) dl->AddRectFilled(ImVec2(x1 - std::max(y1 - y0, bw * std::min(1.f, s[1])), y0), ImVec2(x1, y1), U(team_col(1)), h / 2);
     Font f(F_black, 17);
     for (int i = 0; i < 2; i++) {
         string t = "≈ " + std::to_string(pc[i]) + " %";
         float tw = ImGui::CalcTextSize(t.c_str()).x;
-        bool inside = bw * s[i] > tw + px(24);
-        float x = i == 0 ? (inside ? x0 + px(12) : x0 + bw * s[0] + px(12)) : (inside ? x1 - px(12) - tw : x1 - bw * s[1] - px(12) - tw);
-        text_at(dl, ImVec2(x, a.y + (h - ImGui::GetFontSize()) / 2), U(inside ? over(kTeam[i]) : kTeam[i]), t);
+        bool inside = bw * s[i] > tw + px(6);
+        float in2 = std::min(px(12), (bw * s[i] - tw) / 2), bl = s[i] > 0.01f ? std::max(y1 - y0, bw * s[i]) : 0, x = i == 0 ? (inside ? x0 + in2 : x0 + bl + px(9)) : (inside ? x1 - in2 - tw : x1 - bl - px(9) - tw);
+        text_at(dl, ImVec2(x, a.y + (h - ImGui::GetFontSize()) / 2), U(inside ? over(team_col(i)) : bw * (1 - s[0] - s[1]) < tw + px(20) ? over(team_col(1 - i)) : team_text(i)), t);
     }
     ImGui::SetCursorScreenPos(a);
     ImGui::Dummy(ImVec2(w, h));
@@ -634,7 +846,7 @@ void events_list(float w) {
         float cx = p.x + px(46), right = p.x + w - px(8), y = p.y + px(7);
         auto name = [&](const Player* q, float room) {
             string n = elide(q ? q->name : "?", room);
-            text_at(dl, ImVec2(cx, y), U(q ? team_col(q->team) : kGrey, o), n);
+            text_at(dl, ImVec2(cx, y), U(q ? team_text(q->team) : kGrey, o), n);
             cx += ImGui::CalcTextSize(n.c_str()).x + px(6);
         };
         if (x.t == 'd' && k) {
@@ -656,13 +868,30 @@ void events_list(float w) {
 bool timeline(float w) {
     Battle& b = *g_b;
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = px(34), cy = p.y + h / 2;
+    if (b.ground) b.ground->take_curve(b.curve);
+    bool graph = !b.curve.empty() && b.land > 0;
+    float h = px(graph ? 46 : 34), cy = p.y + (graph ? px(39) : h / 2);
     ImGui::InvisibleButton("##time", ImVec2(w, h));
     bool act = ImGui::IsItemActive(), hv = ImGui::IsItemHovered() || act;
     float mx = std::clamp((ImGui::GetIO().MousePos.x - p.x) / w, 0.f, 1.f);
     if (act) seek(mx * b.frames);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float t = px(hv ? 5 : 4), k = b.frames > 0 ? g_frame / b.frames : 0;
+    if (graph) {   // the whole battle: the ground of team 0 from below, of team 1 from above
+        float y0 = p.y + px(10), y1 = p.y + px(32), cell = (b.ink_area[2] - b.ink_area[0]) * (b.ink_area[3] - b.ink_area[1]) / (float)(b.ground->side * b.ground->side) / b.land;
+        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y1), U(white(0.05f)), px(5));
+        float step = std::max(1.f, std::floor(px(2))), left = std::floor(p.x), bottom = std::floor(y1);
+        size_t n = 0;
+        for (float x = left; x < p.x + w; x += step) {   // (columns on whole pixels: no seams)
+            float f = (x - p.x) / w * b.frames;
+            while (n < b.curve.size() && b.curve[n].f <= f) n++;
+            const Ground::Cover zero{0, {0, 0}}, &u = n ? b.curve[n - 1] : zero, &v = n < b.curve.size() ? b.curve[n] : u;
+            float m = v.f > u.f ? std::clamp((f - u.f) / (v.f - u.f), 0.f, 1.f) : 0, a = f > g_frame ? 0.42f : 0.85f, x1 = std::min(x + step, p.x + w);
+            float h0 = std::round((y1 - y0) * std::min(1.f, (u.c[0] + (v.c[0] - u.c[0]) * m) * cell)), h1 = std::round((y1 - y0) * std::min(1.f, (u.c[1] + (v.c[1] - u.c[1]) * m) * cell));
+            if (h0 > 0) dl->AddRectFilled(ImVec2(x, bottom - h0), ImVec2(x1, bottom), U(team_col(0), a));
+            if (h1 > 0) dl->AddRectFilled(ImVec2(x, std::floor(y0)), ImVec2(x1, std::floor(y0) + h1), U(team_col(1), a));
+        }
+    }
     dl->AddRectFilled(ImVec2(p.x, cy - t), ImVec2(p.x + w, cy + t), U(white(0.14f)), t);
     if (k > 0.002f) grad_rect(dl, ImVec2(p.x, cy - t), ImVec2(p.x + std::max(2 * t, w * k), cy + t), theme().a, theme().b, t);
     for (auto& x : b.list) {
@@ -727,7 +956,7 @@ void page_replay() {
     static const float speeds[] = {1, 2, 4, 8};
     if (g_playing) {
         g_frame = std::min(b.frames, g_frame + std::min(anim::dt(), 0.25f) * 60 * speeds[g_speed]);
-        if (g_frame >= b.frames) g_playing = false;
+        if (g_frame >= b.frames) g_playing = false, g_ended = anim::now(), anim::wake(1.2f);
         anim::wake(0.1f);
     }
     ImVec2 o = ImGui::GetCursorScreenPos();
@@ -796,7 +1025,7 @@ void page_replay() {
         return cx - x0 - px(8);
     };
     float cw = choices(0, 0, false), tw = qe.x - px(16) - x - (two ? 0 : cw + px(16));
-    ImGui::SetCursorScreenPos(ImVec2(x, y + px(5)));
+    ImGui::SetCursorScreenPos(ImVec2(x, y + (b.curve.empty() ? px(5) : -px(1))));
     timeline(tw);
     if (two) choices(q.x + px(10), y + px(52), true);
     else choices(qe.x - px(12) - cw, y + px(3), true);

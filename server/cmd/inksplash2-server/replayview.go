@@ -53,6 +53,7 @@ type replayView struct {
 	Map     *replayMap         `json:"map,omitempty"`
 	Ink     string             `json:"ink,omitempty"` // (address of its ink: replayink.go)
 	InkArea *[4]float64        `json:"ink_area,omitempty"`
+	Colours []string           `json:"colours,omitempty"` // (team 0, 1)
 }
 
 // replayMap: the operator's top view of a stage, <data>/stage-maps/<map code>.jpg (.png, .webp), never in git. The picture covers
@@ -224,6 +225,7 @@ func (w *Web) replayOf(id uint64, lang string) *replayView {
 		v.Ink = fmt.Sprintf("/replay/%d/ink", u.ID)
 		v.InkArea = &inkArea
 	}
+	v.Colours = coloursOf(ups)
 	weapons := map[int]uint32{}
 	for _, f := range files {
 		if f != nil {

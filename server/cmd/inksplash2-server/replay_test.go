@@ -255,6 +255,7 @@ func TestReplayUploads(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ds/log/{id}/{token}", s.upload)
 	mux.HandleFunc("POST /ds/log/{id}/{token}/ink", s.uploadInk)
+	mux.HandleFunc("POST /ds/log/{id}/{token}/colours", s.uploadColours)
 	send := func(path string, body []byte) int {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("POST", path, bytes.NewReader(body)))
@@ -319,6 +320,26 @@ func TestReplayUploads(t *testing.T) {
 	}
 	if again := openReplayStore(s.dir); len(again.all) != 3 || again.all[b.ID].Ink != 2 || again.next != s.next {
 		t.Error("not read back")
+	}
+
+	// the teams' colours, as each console showed them
+	for body, want := range map[string]int{"FF4FA3 C6F432": 204, "ff4fa3 C6F432": 400, "FF4FA3": 400, "": 400, "FF4FA3 C6F432 000000": 400} {
+		if c := send(at(other)+"/colours", []byte(body)); c != want {
+			t.Errorf("colours %q: %d", body, c)
+		}
+	}
+	if c := send(fmt.Sprintf("/ds/log/%d/wrong/colours", a.ID), []byte("FF4FA3 C6F432")); c != 404 {
+		t.Error("colours, wrong token:", c)
+	}
+	send(at(a)+"/colours", []byte("112233 445566"))
+	if c := coloursOf(s.battle(b.ID)); !reflect.DeepEqual(c, []string{"#112233", "#445566"}) {
+		t.Error("colours:", c)
+	}
+	if c := coloursOf([]replayUpload{{Colours: "000000 111111"}, {}, {Colours: "AABBCC 445566"}, {Colours: "AABBCC 445566"}}); !reflect.DeepEqual(c, []string{"#aabbcc", "#445566"}) {
+		t.Error("most common colours:", c)
+	}
+	if c := coloursOf([]replayUpload{{}}); c != nil {
+		t.Error("no colours:", c)
 	}
 
 	// ink without its play log does not stand in the way of another console's

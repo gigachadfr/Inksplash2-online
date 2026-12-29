@@ -2,7 +2,7 @@
 <section class="card replay" id="replay" data-src="/replay/{{.ID}}/data"
   data-play="{{t "replay.play"}}" data-pause="{{t "replay.pause"}}" data-water="{{t "replay.water"}}" data-out="{{t "replay.out"}}"
   data-special="{{t "replay.special"}}" data-missing="{{t "replay.missing"}}" data-error="{{t "replay.error"}}"
-  data-inked="{{t "vs.inked"}}" data-kills="{{t "replay.kills"}}" data-deaths="{{t "vs.deaths"}}" data-ink="{{t "replay.ink"}}" data-gauge="{{t "replay.gauge"}}">
+  data-inked="{{t "vs.inked"}}" data-kills="{{t "replay.kills"}}" data-deaths="{{t "vs.deaths"}}" data-ink="{{t "replay.ink"}}" data-gauge="{{t "replay.gauge"}}" data-go="{{t "replay.go"}}" data-minute="{{t "replay.minute"}}">
   <div class="rp-head">
     <h1 class="tilt">{{.Stage}}</h1>
     <p class="muted">{{with .Rule}}{{.}} · {{end}}<time datetime="{{iso .Start}}">{{when .Start}}</time></p>
@@ -16,7 +16,7 @@
   <div class="rp-bar">
     <button class="btn small rp-play" type="button" disabled>{{t "replay.play"}}</button>
     <span class="rp-time" aria-live="off">0:00</span>
-    <div class="rp-line"><div class="rp-marks"></div><input type="range" min="0" max="1" value="0" step="1" aria-label="{{t "replay.position"}}" disabled></div>
+    <div class="rp-line"><canvas class="rp-graph" aria-hidden="true" hidden></canvas><div class="rp-marks"></div><input type="range" min="0" max="1" value="0" step="1" aria-label="{{t "replay.position"}}" disabled></div>
     <div class="rp-speed" role="group" aria-label="{{t "replay.speed"}}"><button type="button" data-x="1" aria-pressed="true">×1</button><button type="button" data-x="2" aria-pressed="false">×2</button><button type="button" data-x="4" aria-pressed="false">×4</button><button type="button" data-x="8" aria-pressed="false">×8</button></div>
     <div class="rp-speed rp-style" role="group" aria-label="{{t "replay.map"}}" hidden><button type="button" data-style="simple" aria-pressed="true">{{t "replay.simple"}}</button><button type="button" data-style="full" aria-pressed="false">{{t "replay.full"}}</button></div>
     <label class="rp-check" hidden><input type="checkbox" class="rp-ink" checked> {{t "replay.ground"}}</label>

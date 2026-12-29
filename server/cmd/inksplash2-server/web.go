@@ -113,6 +113,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 		}
 		w.replays.uploadInk(rw, r)
 	})
+	mux.HandleFunc("POST /ds/log/{id}/{token}/colours", func(rw http.ResponseWriter, r *http.Request) {
+		if w.replays == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.replays.uploadColours(rw, r)
+	})
 	mux.HandleFunc("GET /ds/obj/{id}", func(rw http.ResponseWriter, r *http.Request) { // (posts.go: other players' posts)
 		if w.posts == nil {
 			http.NotFound(rw, r)

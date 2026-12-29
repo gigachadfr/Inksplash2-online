@@ -6,9 +6,12 @@
 // (left to right, top to bottom) as variable-length numbers, 7 bits at a time, lowest first: length << 2 | what: 0 no ink,
 // 1 / 2 ink of one team, 3 as in the picture before (the first one: no ink).
 //
+// Before them, to <replay>/colours: the two teams' ink colours, "RRGGBB RRGGBB" (team 0, team 1), as this console showed them.
+//
 // INKSPLASH_NO_INK_REPORT=1: off. INKSPLASH_INK_DUMP=<folder>: keeps what is sent, and the last whole picture (offline tests).
 #include "hle.h"
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +38,7 @@ u32 g_side, g_count;
 bool g_fresh;                  // the next picture is a new match's first
 bool g_full;                   // no room for more (each picture needs the one before)
 std::string g_send;            // the replay's address on the server, once it is sent
+std::string g_colours;         // this match's
 
 bool ptr_ok(u64 p, u64 len) {
     const u64 img = 0x7100000000ull, hb = g_rt_heap_base;
@@ -49,6 +53,27 @@ int match_frame() {
     if (!ptr_ok(rec, 0x390) || !ptr_ok(match, 0x458) || !ld8(rec + 0x368) || !ld64(rec + 0x370)) return -1;
     const u32 f = ld32(match + 0x454);
     return f < 0x10000 ? (int)f : -1;
+}
+// The colours of the two teams' ink (1 and 2 in the pictures). Main 5.5.2: *0x7102d5e4d0 -> +0x30 -> the colours in use, four floats
+// each: +0x190 team 0, +0x1a0 team 1, +0x1b0 neutral. The game's light makes the ink about a fifth brighter on screen.
+std::string team_colours() {
+    const u64 p = ld64(0x7102d5e4d0ull), q = ptr_ok(p, 0x38) ? ld64(p + 0x30) : 0;
+    if (!ptr_ok(q, 0x1c0)) return "";
+    std::string s;
+    for (int t = 0; t < 2; t++) {
+        int c[3];
+        for (int i = 0; i < 3; i++) {
+            const u32 v = ld32(q + 0x190 + 16 * t + 4 * i);
+            float f;
+            memcpy(&f, &v, 4);
+            if (!(f >= 0 && f <= 1)) return "";
+            c[i] = (int)(fminf(1, f * 1.2f) * 255 + 0.5f);
+        }
+        char b[16];
+        snprintf(b, sizeof b, "%s%02X%02X%02X", t ? " " : "", c[0], c[1], c[2]);
+        s += b;
+    }
+    return s;
 }
 void put(std::string& s, u32 v, int n) { for (int i = 0; i < n; i++) s += (char)(v >> (8 * i)); }
 void run(std::string& s, u32 len, u32 what) {
@@ -99,8 +124,15 @@ void worker() {
             *g_job.busy = 0;
             continue;
         }
-        const std::string path = g_send + "/ink";
+        const std::string path = g_send + "/ink", colour_path = g_send + "/colours", colours = g_colours;
         g_send.clear();
+        g_colours.clear();
+        if (!colours.empty()) {
+            l.unlock();
+            const int st = inks_api("POST", colour_path.c_str(), tok, colours, nullptr);
+            printf("[ink] the teams' colours for the replay, %s: HTTP %d\n", colours.c_str(), st);
+            l.lock();
+        }
         if (!g_count) continue;
         std::string body = "INK1";
         put(body, g_side, 2);
@@ -140,6 +172,7 @@ extern "C" int inkrec_due(u32* frame) {
     if (last < 0 || f < last) { next = 0; std::lock_guard<std::mutex> l(g_m); g_fresh = true; }
     last = f;
     if (f < next) return 0;
+    if (f >= (int)kEvery) { std::string c = team_colours(); std::lock_guard<std::mutex> l(g_m); if (!c.empty()) g_colours = c; }
     next = f + (int)kEvery;
     *frame = (u32)f;
     return 1;

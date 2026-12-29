@@ -16,10 +16,53 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 const inkMaxFile = 1 << 20
+
+var teamColours = regexp.MustCompile(`^[0-9A-F]{6} [0-9A-F]{6}$`)
+
+// uploadColours: POST /ds/log/<id>/<token>/colours, "RRGGBB RRGGBB"
+func (s *replayStore) uploadColours(rw http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	body, err := readUpload(r, 64)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.all[id]
+	if u == nil || r.PathValue("token") != u.Token {
+		http.Error(rw, "no such object", http.StatusNotFound)
+		return
+	}
+	if err != nil || !teamColours.Match(body) {
+		http.Error(rw, "bad upload", http.StatusBadRequest)
+		return
+	}
+	u.Colours = string(body)
+	s.save(u)
+	rw.WriteHeader(http.StatusNoContent)
+}
+
+// coloursOf: a battle's two ink colours, "#rrggbb" for team 0 and 1 (nil: not known). A console with the game's colour lock shows its
+// own ones: what most of them saw.
+func coloursOf(ups []replayUpload) []string {
+	n, best := map[string]int{}, ""
+	for _, u := range ups {
+		if u.Colours == "" {
+			continue
+		}
+		if n[u.Colours]++; n[u.Colours] > n[best] {
+			best = u.Colours
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	a, b, _ := strings.Cut(strings.ToLower(best), " ")
+	return []string{"#" + a, "#" + b}
+}
 
 // inkArea: what the pictures cover of the stage, in the game's units (x to the right, z down)
 var inkArea = [4]float64{-1000, -1000, 1000, 1000}

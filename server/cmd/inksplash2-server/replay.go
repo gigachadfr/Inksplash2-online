@@ -79,7 +79,8 @@ type replayUpload struct {
 	Stage    string       `json:"stage"`
 	Slots    []replaySlot `json:"slots"`
 	Uploaded bool         `json:"uploaded"`
-	Ink      int          `json:"ink,omitempty"` // (pictures of its ink: replayink.go)
+	Ink      int          `json:"ink,omitempty"`     // (pictures of its ink: replayink.go)
+	Colours  string       `json:"colours,omitempty"` // ("RRGGBB RRGGBB", the ink of team 0 and 1 as this console showed it)
 }
 
 // variants reads a Map<String, Variant>.

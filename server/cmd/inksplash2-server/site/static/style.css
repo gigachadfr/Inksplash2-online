@@ -456,8 +456,8 @@ main.wide { width: min(2400px, 100%); }
 .rp-share .t1 { border-radius: 0 13px 13px 0; justify-content: flex-end; }
 .rp-share b { position: relative; z-index: 1; padding: 0 .8rem; font-size: .9rem; font-variant-numeric: tabular-nums; color: #fff; text-shadow: 0 0 4px #14110f, 0 0 2px #14110f; }
 .rp-share i { position: absolute; top: 0; bottom: 0; }
-.rp-share .t0 i { left: 0; background: var(--pink); }
-.rp-share .t1 i { right: 0; background: var(--lime); }
+.rp-share .t0 i { left: 0; background: var(--t0, var(--pink)); }
+.rp-share .t1 i { right: 0; background: var(--t1, var(--lime)); }
 .rp-view { position: relative; border-radius: 14px; overflow: hidden; background: #17121f; min-height: 200px; }
 .rp-view canvas { display: block; width: 100%; cursor: pointer; }
 .rp-msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
@@ -470,8 +470,10 @@ main.wide { width: min(2400px, 100%); }
 .rp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; margin: .9rem 0 1.1rem; }
 .rp-play { min-width: 6.2rem; justify-content: center; }
 .rp-time { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 6.4rem; text-align: center; }
-.rp-line { position: relative; flex: 1 1 260px; height: 34px; }
-.rp-line input { position: absolute; inset: 14px 0 0; width: 100%; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--lime); }
+.rp-line { position: relative; flex: 1 1 260px; height: 62px; }
+.rp-graph { position: absolute; left: 8px; width: calc(100% - 16px); top: 13px; height: 32px; border-radius: 6px; background: rgba(255, 255, 255, .06); opacity: .75; }
+.rp-graph[hidden] { display: none; }
+.rp-line input { position: absolute; inset: 44px 0 0; width: 100%; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--lime); }
 .rp-marks { position: absolute; left: 8px; right: 8px; top: 0; height: 12px; }
 .rp-mark { position: absolute; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; }
 .rp-mark.sp { height: 5px; top: 7px; opacity: .7; }
@@ -483,15 +485,15 @@ main.wide { width: min(2400px, 100%); }
 .rp-check input { accent-color: var(--lime); width: 17px; height: 17px; }
 .rp-team { display: grid; gap: .4rem; align-content: start; }
 .rp-team h2 { font-size: 1rem; margin: 0 0 .1rem; }
-.rp-team.t0 h2, .rp-events .t0 { color: var(--pink); }
-.rp-team.t1 h2, .rp-events .t1 { color: var(--lime); }
+.rp-team.t0 h2, .rp-events .t0 { color: var(--n0, var(--pink)); }
+.rp-team.t1 h2, .rp-events .t1 { color: var(--n1, var(--lime)); }
 .rp-team .pcard { transition: opacity .2s; }
 .rp-team .pcard.dead { opacity: .45; }
 .rp-team .pinfo { gap: 4px; }
 .rp-gauge { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .rp-gauge i { display: block; height: 100%; border-radius: 3px; transform-origin: left; background: var(--orange); }
-.t0 .rp-gauge.ink i { background: var(--pink); }
-.t1 .rp-gauge.ink i { background: var(--lime); }
+.t0 .rp-gauge.ink i { background: var(--t0, var(--pink)); }
+.t1 .rp-gauge.ink i { background: var(--t1, var(--lime)); }
 .rp-missing { margin-top: .8rem; color: var(--muted); font-size: .9rem; }
 .rp-events { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: .35rem .6rem; }
 .rp-events button {
