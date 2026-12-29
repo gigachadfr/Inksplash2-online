@@ -1887,6 +1887,9 @@ static s32 kbm_six_axis(SixAxisState* s, s32 n) {
 }
 HLE_AS(hid_GetSixAxisSensorStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE") {
     SixAxisState* s = (SixAxisState*)c->x[0]; s32 n = (s32)c->x[1];
+#ifdef __ANDROID__
+    { std::lock_guard<std::mutex> a(g_aim_mu); gyro_game_option(); }
+#endif
     if (n > 0 && aim_on()) { c->x[0] = (u64)kbm_six_axis(s, n); return; }
     HidPad* p = imu_pad(*(u32*)c->x[2]);
     if (n > 0 && g_stick_gyro_live) {

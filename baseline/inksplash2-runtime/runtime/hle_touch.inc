@@ -55,6 +55,23 @@ JNIEXPORT jboolean JNICALL Java_eu_gigachad_inksplash2_TouchPad_menuTouch(JNIEnv
     return true;
 }
 }
+// The game has its own switch, "Motion controls", which the finger needs on (kbm_motion_option): the phone's gyroscope then follows it
+// here. That switch and the one of our menu are one: the last one changed counts, and our menu shows it.
+extern "C" void osd_gyro_follow(int on, int changed);   // hle_menu.cpp
+static void gyro_game_option() {   // on each sensor read. g_aim_mu held
+    static int was = -1;
+    static u64 page;
+    const u64 mgr = kbm_options_mgr();
+    if (!mgr) return;
+    u64 at = ld64(mgr + 0x678);
+    if (at == (u64)g_kbm_pages) at = g_kbm_theirs[0];
+    const int hand = ld8(at + 8) != 0, tv = ld8(at + kKbmPage + 8) != 0, now = hand | tv << 1;
+    if (now == was && at == page) return;
+    const bool changed = was >= 0 && now != was && at == page;
+    printf("[hid] the game's motion controls: handheld %s, TV %s%s\n", hand ? "on" : "off", tv ? "on" : "off", changed ? ", changed" : "");
+    osd_gyro_follow(changed ? ((now ^ was) & 1 ? hand : tv) : hand && tv, changed);
+    was = now; page = at;
+}
 #else
 static constexpr bool touch_on() { return false; }
 static void touch_read(HostInput*) {}

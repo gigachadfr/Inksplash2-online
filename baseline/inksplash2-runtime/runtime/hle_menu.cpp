@@ -252,6 +252,16 @@ extern "C" void osd_menu_toggle(void) {   // (hle_touch.inc: the phone's back ge
     set_open(!g_open, false);
 }
 #ifdef __ANDROID__
+// The game's own "Motion controls" (hle_touch.inc): changed by the player, it is this menu's switch that moves; as it was found, it
+// only counts while the player never chose here.
+extern "C" void osd_gyro_follow(int on, int changed) {
+    std::lock_guard<std::mutex> l(g_mu);
+    for (auto& r : rows())
+        if (r.live == LV_GYRO) {
+            if (changed) apply(r, on, on ? "1" : "0");
+            else if (!g_file.count(r.key)) { g_live[LV_GYRO] = on; g_gen++; }
+        }
+}
 extern "C" bool osd_menu_cursor(void) { return false; }   // (a finger)
 #else
 extern "C" bool osd_menu_cursor(void) { return g_open && (g_cursor || g_live[LV_KBM] > 0); }

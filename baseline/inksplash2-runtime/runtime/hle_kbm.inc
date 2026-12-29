@@ -121,17 +121,26 @@ static void kbm_follow(const float* look) {   // look: where our camera looks (x
     yaw0 = g_aim_yaw; head0 = head;
 }
 static bool kbm_in_heap(u64 a, u64 n) { return !(a & 7) && a >= g_rt_heap_base && a + n <= g_rt_heap_base + kernel_heap_size(); }
+// The game's camera options, a page for the handheld and one for the TV: +0 right stick speed, +4 motion speed (-1 to 1), +8 motion
+// controls on, +9, +10 inverted axes. The game's manager points to them; while the mouse aims, to our copies (mine).
+static constexpr u64 kKbmPage = 0x4c;
+alignas(16) static u8 g_kbm_pages[2 * kKbmPage];
+static u64 g_kbm_theirs[2];   // the game's own
+static u64 kbm_options_mgr() {   // 0: none, or being made
+    const u64 var = kbm_version() ? ld64(0x7102cfdcf8ull) : 0, mgr = var ? ld64(var) : 0;
+    return mgr && ld64(mgr + 0x678) && ld64(mgr + 0x680) == ld64(mgr + 0x678) + kKbmPage ? mgr : 0;
+}
 static void kbm_motion_option(double secs) {   // secs: since the last call. g_aim_mu held
-    static constexpr u64 kSize = 0x4c;
-    alignas(16) static u8 mine[2 * kSize];
-    static u64 theirs[2];
+    static constexpr u64 kSize = kKbmPage;
+    u8* const mine = g_kbm_pages;
+    u64* const theirs = g_kbm_theirs;
     if (!kbm_version()) return;
     const u64 me = (u64)mine, var = ld64(0x7102cfdcf8ull), mgr = var ? ld64(var) : 0;
     if (!mgr) { kbm_follow(nullptr); return; }
-    const u64 hand = ld64(mgr + 0x678), tv = ld64(mgr + 0x680), cur = ld64(mgr + 0x688);
-    if (!hand || tv != hand + kSize) return;   // (being made)
+    if (!kbm_options_mgr()) return;
+    const u64 hand = ld64(mgr + 0x678), cur = ld64(mgr + 0x688);
     const bool made = hand != me, handheld = cur == hand;
-    if (made) { theirs[0] = hand; theirs[1] = tv; }
+    if (made) { theirs[0] = hand; theirs[1] = hand + kSize; }
     for (int i = 0; i < 2; i++) {
         u8 o[kSize];
         memcpy(o, (const void*)theirs[i], kSize);
