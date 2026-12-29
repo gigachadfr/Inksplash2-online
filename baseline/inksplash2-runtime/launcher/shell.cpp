@@ -235,7 +235,7 @@ string page_title() {
     switch (g_route.page) {
     case PG_PLAY: return "";
     case PG_STATUS: return T("nav.status");
-    case PG_REPLAY: return T("replay.title");
+    case PG_REPLAY: return T(replay_is_shift() ? "replay.shift" : "replay.title");
     default:
         for (auto& n : kNav)
             if (n.page == g_route.page) return T(n.label);

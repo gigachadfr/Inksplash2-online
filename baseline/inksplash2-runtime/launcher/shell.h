@@ -29,6 +29,7 @@ void page_status();
 void page_replay();
 bool replay_event(const SDL_Event& e);   // (the replay's keys)
 void replay_leave();
+bool replay_is_shift();
 
 enum ToastKind { TK_INFO, TK_OK, TK_BAD };
 void toast(ToastKind k, const string& text, const char* icon = nullptr, ImVec4 colour = ImVec4(0, 0, 0, 0));

@@ -351,6 +351,13 @@ void shift_row(const J& s, const string& key) {
       Tilt r(dl, q, 180 * o);
       icon_at(dl, q, 17, U(mix(COL_DIM, COL_TEXT, hv)), ICO_CARET_DOWN, false); }
     float rx = e.x - px(46), x = t1.x + px(16);
+    if (const uint64_t replay = s["replay"].u()) {
+        const bool wide = w > px(760);
+        const float bw = wide ? btn_width(T("replay.link"), true, true) : px(36);
+        ImGui::SetCursorScreenPos(ImVec2(rx - bw, p.y + (h - px(wide ? 34 : 36)) / 2));
+        if (wide ? btn(T("replay.link"), ICO_PLAY, B_SECOND, ImVec2(bw, 0), true) : icon_btn("replay", ICO_PLAY, T("replay.link"), 36, true)) go(PG_REPLAY, replay);
+        rx -= bw + px(14);
+    }
     // the grade
     int64_t ch = s["change"].i();
     if (w > px(560)) {

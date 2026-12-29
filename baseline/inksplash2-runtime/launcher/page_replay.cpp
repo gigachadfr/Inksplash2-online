@@ -1,6 +1,7 @@
 // A battle seen from above: the players' paths, the ink on the ground, splats, falls and specials, 60 frames per second.
 // The same data and rules as the website's viewer (server/.../static/replay.js). The stage and its ink are put together
 // on another thread, only when they change, in one picture that the page draws turned towards the first team's base.
+// Also a Salmon Run shift (server/.../coopreplay.go): its waves, the Salmonids and the eggs on top of the same things.
 #include "shell.h"
 
 #include <algorithm>
@@ -19,15 +20,17 @@ ImVec4 white(float a = 1) { return ImVec4(1, 1, 1, a); }
 ImVec4 g_team[2] = {kTeam[0], kTeam[1]}, g_team_text[2] = {kTeam[0], kTeam[1]};   // (text: lighter when a dark one could not be read)
 ImVec4 team_col(int t) { return t == 0 || t == 1 ? g_team[t] : kGrey; }
 ImVec4 team_text(int t) { return t == 0 || t == 1 ? g_team_text[t] : kGrey; }
+ImVec4 readable(ImVec4 t, float least) {   // (never too dark to be seen)
+    for (int k = 0; k < 12 && t.x * 0.3f + t.y * 0.59f + t.z * 0.11f < least; k++) t = mix(t, ImVec4(1, 1, 1, 1), 0.12f);
+    return t;
+}
 void team_colours(const J& c) {
     for (size_t i = 0; i < 2; i++) {
         unsigned v = 0;
         bool ok = c.size() == 2 && sscanf(c.at(0).str().c_str(), "#%6x", &v) == 1 && sscanf(c.at(1).str().c_str(), "#%6x", &v) == 1;
         g_team[i] = kTeam[i];
         if (ok && sscanf(c.at(i).str().c_str(), "#%6x", &v) == 1) g_team[i] = ImVec4((float)(v >> 16 & 255) / 255, (float)(v >> 8 & 255) / 255, (float)(v & 255) / 255, 1);
-        ImVec4 t = g_team[i];
-        for (int k = 0; k < 12 && t.x * 0.3f + t.y * 0.59f + t.z * 0.11f < 0.42f; k++) t = mix(t, ImVec4(1, 1, 1, 1), 0.12f);
-        g_team_text[i] = t;
+        g_team_text[i] = readable(g_team[i], 0.42f);
     }
 }
 // always the same "random" number for n: the same drops when a moment is seen again
@@ -271,8 +274,12 @@ struct Player {
     vector<FV> painted, ink, special;
     vector<std::pair<float, float>> down, supers;
     vector<float> scored;
+    vector<FV> golden, power, carry, weapons;   // (a shift's)
+    int64_t special_id = 0;
 };
-struct Event { float f; char t; int s, o; string w; };   // t: h hit, d death, w water, o out, s special
+struct Event { float f; char t; int s, o; string w; int v = 0; };   // t: h hit, d death, w water, o out, s special; a shift: e eggs (v), b boss (v its number), W wave (v), C wave cleared
+struct Wave { int n; float start, end; int quota, tide, event; vector<FV> got; };
+struct Actor { string kind; int boss; float from, to; vector<Pos> pos; };   // a Salmonid, a golden egg, the basket
 struct Battle {
     uint64_t id = 0;
     int stage = -1;
@@ -283,6 +290,10 @@ struct Battle {
     vector<Event> events, list;    // list: those told on the right
     int turn[4] = {1, 0, 0, 1};    // across = a x + b z, down = c x + d z
     float bw = 1, bh = 1;
+    ImVec2 mid;                    // the place shown in the middle
+    bool coop = false;             // a Salmon Run shift
+    vector<Wave> waves;
+    vector<Actor> actors;
     string missing;
     bool has_map = false, has_ink = false, has_relief = false;
     float area[4] = {}, ink_area[4] = {}, land = 0;
@@ -322,6 +333,10 @@ float value(const vector<FV>& l, float f) {
     const FV &a = l[(size_t)i], &b = l[(size_t)i + 1];
     return a.v + (b.v - a.v) * (f - a.f) / (b.f - a.f);
 }
+float step(const vector<FV>& l, float f) {   // (a number that jumps)
+    int i = at_or_before(l, f);
+    return i < 0 ? 0 : l[(size_t)i].v;
+}
 ImVec2 position(const Player& p, float f) {
     int i = at_or_before(p.pos, f);
     if (i < 0) return ImVec2(p.pos[0].x, p.pos[0].z);
@@ -355,14 +370,35 @@ bool is_down(const Player& p, float f) {
         if (f >= d.first && f < d.second) return true;
     return false;
 }
+int64_t weapon_at(const Player& p, float f) {   // (a shift: another one each wave)
+    return p.weapons.empty() ? p.weapon : (int64_t)p.weapons[(size_t)std::max(0, at_or_before(p.weapons, f))].v;
+}
 string clock_text(float f) {
     int s = (int)(f / 60);
     char b[16];
     snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
     return b;
 }
+const int kTurns[4][4] = {{1, 0, 0, 1}, {0, -1, 1, 0}, {-1, 0, 0, -1}, {0, 1, -1, 0}};
+void layout_shift(Battle& b) {   // (no bases that face each other: all that was walked, the longer side across)
+    float x0 = 1e9f, z0 = 1e9f, x1 = -1e9f, z1 = -1e9f, first = b.waves.empty() ? 0 : b.waves[0].start;
+    auto see = [&](const Pos& k) { x0 = std::min(x0, k.x), x1 = std::max(x1, k.x), z0 = std::min(z0, k.z), z1 = std::max(z1, k.z); };
+    for (auto& p : b.all)
+        for (auto& k : p.pos)
+            if (k.f >= first) see(k);
+    for (auto& a : b.actors)
+        for (auto& k : a.pos) see(k);
+    if (x1 < x0) x0 = z0 = -1000, x1 = z1 = 1000;
+    x0 -= 90, z0 -= 90, x1 += 90, z1 += 90;
+    if (b.area[2] > b.area[0]) x0 = std::max(x0, b.area[0]), z0 = std::max(z0, b.area[1]), x1 = std::min(x1, b.area[2]), z1 = std::min(z1, b.area[3]);
+    float w = std::max(150.f, x1 - x0) / 2, h = std::max(150.f, z1 - z0) / 2;
+    bool turned = h > w * 1.1f;
+    std::copy(kTurns[turned], kTurns[turned] + 4, b.turn);
+    if (turned) std::swap(w, h);
+    b.bw = w, b.bh = std::max(h, w * 0.42f);
+    b.mid = ImVec2((x0 + x1) / 2, (z0 + z1) / 2);
+}
 void layout(Battle& b) {   // a quarter turn that puts the first team's base on the left, like the game's own map
-    static const int turns[4][4] = {{1, 0, 0, 1}, {0, -1, 1, 0}, {-1, 0, 0, -1}, {0, 1, -1, 0}};
     float base[2][3] = {}, x0 = 1e9f, z0 = 1e9f, x1 = -1e9f, z1 = -1e9f;
     for (auto& p : b.all) {
         if (p.pos.empty() || p.team < 0) continue;
@@ -373,8 +409,8 @@ void layout(Battle& b) {   // a quarter turn that puts the first team's base on 
     if (base[0][2] > 0 && base[1][2] > 0) dx = base[1][0] / base[1][2] - base[0][0] / base[0][2], dz = base[1][1] / base[1][2] - base[0][1] / base[0][2];
     else if (base[0][2] > 0) dx = -base[0][0] / base[0][2], dz = -base[0][1] / base[0][2];
     else dx = base[1][0] / std::max(1.f, base[1][2]), dz = base[1][1] / std::max(1.f, base[1][2]);
-    const int* best = turns[0];
-    for (auto& t : turns)
+    const int* best = kTurns[0];
+    for (auto& t : kTurns)
         if ((float)t[0] * dx + (float)t[1] * dz > (float)best[0] * dx + (float)best[1] * dz) best = t;
     std::copy(best, best + 4, b.turn);
     float rx = std::max(std::fabs(x0), std::fabs(x1)) + 90, rz = std::max(std::fabs(z0), std::fabs(z1)) + 90;
@@ -421,6 +457,7 @@ void open_battle(uint64_t id, const J& d) {
         p.slot = (int)x["slot"].i(), p.team = (int)x["team"].i(-1), p.pid = x["pid"].u(), p.weapon = x["weapon_id"].i(-1), p.name = x["name"].str();
         for (auto& k : x["pos"].a) p.pos.push_back({(float)k.at(0).num(), (float)k.at(1).num(), (float)k.at(3).num()});
         p.painted = series(x["painted"]), p.ink = series(x["ink"]), p.special = series(x["special"]);
+        if (const J& c = x["coop"]) p.golden = series(c["golden"]), p.power = series(c["power"]), p.carry = series(c["carry"]), p.weapons = series(c["weapons"]), p.special_id = c["special_id"].i();
         if (p.pos.empty()) b.missing += (b.missing.empty() ? "" : ", ") + p.name;
         b.all.push_back(std::move(p));
     }
@@ -434,6 +471,10 @@ void open_battle(uint64_t id, const J& d) {
             if (x.slot == s) p = &x;
             if (x.slot == o) q = &x;
         }
+        if (char c = t == "egg" ? 'e' : t == "boss" ? 'b' : t == "wave" ? 'W' : t == "clear" ? 'C' : 0) {
+            b.list.push_back({f, c, s, o, "", (int)e["v"].num()});
+            continue;
+        }
         char k = t == "hit" ? 'h' : t == "death" ? 'd' : t == "water" ? 'w' : t == "out" ? 'o' : t == "special" ? 's' : 0;
         if (k) b.events.push_back({f, k, s, o, e["w"].str()});
         if (k && k != 'h') b.list.push_back(b.events.back());
@@ -445,12 +486,22 @@ void open_battle(uint64_t id, const J& d) {
         else if (k == 's') p->supers.push_back({f, b.frames});
         else if (t == "special_end" && !p->supers.empty()) p->supers.back().second = f;
     }
-    layout(b);
     const J& m = d["map"];
     b.has_map = (bool)m;
     b.has_ink = b.has_map && !d["ink"].str().empty();
     b.land = (float)m["ground"].num();
     for (size_t i = 0; i < 4; i++) b.area[i] = (float)m["area"].at(i).num(), b.ink_area[i] = (float)d["ink_area"].at(i).num();
+    if (const J& c = d["coop"]) {
+        b.coop = true;
+        for (auto& x : c["waves"].a) b.waves.push_back({(int)x["n"].i(), (float)x["start"].num(), (float)x["end"].num(), (int)x["quota"].i(), (int)x["tide"].i(-1), (int)x["event"].i(), series(x["got"])});
+        for (auto& x : c["actors"].a) {
+            Actor a{x["k"].str(), (int)x["b"].i(), (float)x["from"].num(), (float)x["to"].num(), {}};
+            const J& l = x["pos"];
+            for (size_t i = 0; i + 2 < l.size(); i += 3) a.pos.push_back({(float)l.at(i).num(), (float)l.at(i + 1).num(), (float)l.at(i + 2).num()});
+            if (!a.pos.empty()) b.actors.push_back(std::move(a));
+        }
+        layout_shift(b);
+    } else layout(b);
     if (b.has_map) {
         b.ground = std::make_unique<Ground>();
         string key = "map-", raw = m["code"].str() + "-" + m["ver"].str();
@@ -487,7 +538,8 @@ struct View {
     ImVec2 c;
     float k;
     const int* t;
-    ImVec2 at(ImVec2 p) const { return ImVec2(c.x + ((float)t[0] * p.x + (float)t[1] * p.y) * k, c.y + ((float)t[2] * p.x + (float)t[3] * p.y) * k); }
+    ImVec2 m;   // (the place in the middle)
+    ImVec2 at(ImVec2 p) const { p.x -= m.x, p.y -= m.y; return ImVec2(c.x + ((float)t[0] * p.x + (float)t[1] * p.y) * k, c.y + ((float)t[2] * p.x + (float)t[3] * p.y) * k); }
 };
 void trail(ImDrawList* dl, const View& v, const Player& p, float from, float to, float a, float w) {
     static vector<ImVec2> pts;
@@ -563,11 +615,247 @@ void burst(ImDrawList* dl, ImVec2 s, const ImVec4& c, float d, float seed, float
         float j = (float)i, a = rnd(seed + j * 3) * 6.28f, r = R * (1.6f + 2.6f * rnd(seed + j * 5)) * grow;
         dl->AddCircleFilled(ImVec2(s.x + std::cos(a) * r, s.y + std::sin(a) * r), R * (0.14f + 0.2f * rnd(seed + j * 7)), U(c, fade * 0.95f));
     }
-    for (int l = 0; l < 2; l++) {
+    for (int l = g_b->coop ? 2 : 0; l < 2; l++) {   // (a cross; a shift: the lifebuoy is there)
         float w = l ? px(3.5f) : px(7), z = px(l ? 6 : 7);
         ImU32 col = U(l ? white() : ImVec4(0.06f, 0.047f, 0.086f, 0.85f), fade);
         dl->AddLine(ImVec2(s.x - z, s.y - z), ImVec2(s.x + z, s.y + z), col, w);
         dl->AddLine(ImVec2(s.x + z, s.y - z), ImVec2(s.x - z, s.y + z), col, w);
+    }
+}
+// ---------------------------------------------------------------- Salmon Run: the Salmonids, the eggs, the waves
+const ImVec4 kEgg(1.f, 0.784f, 0.24f, 1), kSteel(0.604f, 0.64f, 0.71f, 1), kSteel2(0.43f, 0.463f, 0.537f, 1), kDark(0.063f, 0.047f, 0.086f, 0.85f), kHurt(1.f, 0.70f, 0.65f, 1);
+size_t wave_at(const Battle& b, float f) {
+    size_t i = b.waves.size();
+    while (i > 1 && f < b.waves[i - 1].start - 900) i--;
+    return i ? i - 1 : 0;
+}
+ImVec2 spot(const Actor& a, float f) {   // straight lines between the moments it moved
+    int i = std::max(0, at_or_before(a.pos, f));
+    const Pos& p = a.pos[(size_t)i];
+    if ((size_t)i + 1 >= a.pos.size() || a.pos[(size_t)i + 1].f <= p.f) return ImVec2(p.x, p.z);
+    const Pos& q = a.pos[(size_t)i + 1];
+    float k = std::clamp((f - p.f) / (q.f - p.f), 0.f, 1.f);
+    return ImVec2(p.x + (q.x - p.x) * k, p.z + (q.z - p.z) * k);
+}
+void ring(ImDrawList* dl, ImVec2 s, float r, const ImVec4& c, float w = 2) {
+    dl->AddCircleFilled(s, r, U(c), 40);
+    dl->AddCircle(s, r, U(kDark), 40, px(w));
+}
+void egg(ImDrawList* dl, ImVec2 s, float r) {
+    dl->AddEllipseFilled(s, ImVec2(r * 0.8f, r), U(kEgg), 0, 28);
+    dl->AddEllipse(s, ImVec2(r * 0.8f, r), U(ImVec4(0.27f, 0.15f, 0, 0.9f)), 0, 28, std::max(px(1), r * 0.22f));
+    dl->AddEllipseFilled(ImVec2(s.x - r * 0.25f, s.y - r * 0.35f), ImVec2(r * 0.18f, r * 0.28f), U(white(0.85f)), 0.5f, 12);
+}
+// a fish that swims: h which way, r its size
+void fish(ImDrawList* dl, ImVec2 s, ImVec2 h, float r, const ImVec4& c, float seed) {
+    float wag = std::sin(g_frame / 5 + seed) * 0.35f * r, w = std::max(px(1.2f), r * 0.16f), an = std::atan2(h.y, h.x);
+    auto P = [&](float x, float y) { return ImVec2(s.x + h.x * x - h.y * y, s.y + h.y * x + h.x * y); };
+    ImVec2 t[4] = {P(-r * 0.7f, 0), P(-r * 1.65f, -r * 0.62f + wag), P(-r * 1.35f, wag * 0.6f), P(-r * 1.65f, r * 0.62f + wag)};
+    dl->AddConcavePolyFilled(t, 4, U(c));
+    dl->AddPolyline(t, 4, U(kDark), w, ImDrawFlags_Closed);
+    dl->AddEllipseFilled(s, ImVec2(r * 1.15f, r * 0.68f), U(c), an, 28);
+    dl->AddEllipse(s, ImVec2(r * 1.15f, r * 0.68f), U(kDark), an, 28, w);
+    for (int i = -1; i < 2; i += 2) {
+        dl->AddCircleFilled(P(r * 0.55f, (float)i * r * 0.27f), r * 0.19f, U(white()), 14);
+        dl->AddCircleFilled(P(r * 0.61f, (float)i * r * 0.27f), r * 0.09f, U(kDark), 10);
+    }
+}
+// what makes each boss known from above
+void boss_shape(ImDrawList* dl, const View& v, const Actor& o, ImVec2 s, ImVec2 h, float r, float seed) {
+    const ImVec4 c = readable(g_team[1], 0.3f);
+    const float an = std::atan2(h.y, h.x), f = g_frame;
+    auto P = [&](float x, float y) { return ImVec2(s.x + h.x * x - h.y * y, s.y + h.y * x + h.x * y); };
+    auto turn = [&](float a, float l) { return ImVec2(s.x + std::cos(a) * l, s.y + std::sin(a) * l); };
+    if (o.boss == 13) {   // Steel Eel: a long metal body along its way
+        static vector<ImVec2> pts;
+        pts.clear();
+        pts.push_back(s);
+        for (int i = 6; i <= 264; i += 6) {
+            ImVec2 q = v.at(spot(o, std::max(o.from, f - (float)i)));
+            if (std::hypot(q.x - pts.back().x, q.y - pts.back().y) > px(3)) pts.push_back(q);
+        }
+        for (int i = 0; i < 2; i++) {
+            const ImU32 col = U(i ? kSteel : ImVec4(kDark.x, kDark.y, kDark.z, 1));
+            const float w = r * (i ? 0.85f : 1.15f);
+            if (pts.size() > 1) dl->AddPolyline(pts.data(), (int)pts.size(), col, w, 0);
+            for (auto& q : pts) dl->AddCircleFilled(q, w / 2, col, 20);
+        }
+        fish(dl, s, h, r * 0.85f, c, seed);
+        return;
+    }
+    if (o.boss == 14) {   // Stinger: its pots
+        const float q[4] = {1.15f, 0.9f, 0.66f, 0.42f};
+        for (int i = 0; i < 4; i++) ring(dl, ImVec2(s.x + std::sin(f / 14 + (float)i) * (float)i * px(0.6f), s.y), r * q[i], i & 1 ? kSteel2 : kSteel);
+        ring(dl, s, r * 0.22f, c, 1.5f);
+        return;
+    }
+    if (o.boss == 15) {   // Maws: a mouth
+        ring(dl, s, r * 1.1f, c);
+        ring(dl, s, r * 0.72f, ImVec4(0.227f, 0.06f, 0.10f, 1), 1);
+        for (int i = 0; i < 10; i++) {
+            float a = (float)i * 0.6283f;
+            dl->AddTriangleFilled(turn(a - 0.2f, r * 0.74f), turn(a, r * 0.4f), turn(a + 0.2f, r * 0.74f), U(white()));
+        }
+        return;
+    }
+    if (o.boss == 21) {   // Drizzler: its umbrella
+        const float a0 = f / 40;
+        for (int k = 0; k < 2; k++) {
+            dl->PathClear();
+            dl->PathLineTo(turn(a0, r * 1.3f));
+            for (int i = 1; i <= 8; i++) dl->PathBezierQuadraticCurveTo(turn(a0 + (float)i * 0.7854f - 0.39f, r * 0.95f), turn(a0 + (float)i * 0.7854f, r * 1.3f), 6);
+            if (k) dl->PathStroke(U(kDark), px(2), 0);
+            else dl->PathFillConcave(U(kSteel));
+        }
+        for (int i = 0; i < 4; i++) dl->AddLine(turn(a0 + (float)i * 0.7854f, r * 1.25f), turn(a0 + (float)i * 0.7854f, -r * 1.25f), U(kDark), px(1.2f));
+        ring(dl, s, r * 0.3f, c, 1.5f);
+        return;
+    }
+    if (o.boss == 16) {   // Griller: a wheel of steel, its beam in front
+        dl->AddLine(s, P(r * 5, 0), U(ImVec4(1, 0.235f, 0.235f, 0.6f)), px(2));
+        ring(dl, s, r * 1.25f, kSteel);
+        for (int i = 0; i < 6; i++) dl->AddLine(turn(f / 9 + (float)i * 1.0472f, r * 0.55f), turn(f / 9 + (float)i * 1.0472f, r * 1.15f), U(ImVec4(0.294f, 0.32f, 0.39f, 1)), r * 0.22f);
+        ring(dl, s, r * 0.42f, c, 1.5f);
+        return;
+    }
+    if (o.boss == 9)   // Flyfish: a launcher on each side
+        for (int k = -1; k < 2; k += 2) {
+            float y0 = (float)k * r * 0.98f - r * 0.36f, y1 = y0 + r * 0.72f;
+            ImVec2 q[4] = {P(-r * 0.55f, y0), P(r * 0.55f, y0), P(r * 0.55f, y1), P(-r * 0.55f, y1)};
+            dl->AddConvexPolyFilled(q, 4, U(kSteel));
+            dl->AddPolyline(q, 4, U(kDark), px(2), ImDrawFlags_Closed);
+        }
+    fish(dl, s, h, r, o.boss == 3 ? kEgg : c, seed);
+    if (o.boss == 12)   // Scrapper: its plate
+        for (int i = 0; i < 2; i++) {
+            dl->PathClear();
+            dl->PathArcTo(s, r * 1.3f, an - (i ? 0.8f : 0.88f), an + (i ? 0.8f : 0.88f), 24);
+            dl->PathStroke(U(i ? kSteel : kDark), r * (i ? 0.26f : 0.42f), 0);
+        }
+    if (o.boss == 6) ring(dl, P(-r * 0.1f, 0), r * (0.52f + 0.12f * std::sin(f / 10)), ImVec4(0.72f, 0.94f, 0.29f, 1));   // Steelhead: its bomb
+    if (o.boss == 3)
+        for (int i = 0; i < 4; i++) dl->AddCircleFilled(turn(f / 25 + (float)i * 1.57f, r * 1.6f), r * 0.12f, U(ImVec4(1, 0.95f, 0.77f, 1)), 10);
+}
+void centred(ImDrawList* dl, ImVec2 s, const ImVec4& c, const string& t, float size) {
+    Font f(F_bold, size);
+    lined_text(dl, ImVec2(s.x - ImGui::CalcTextSize(t.c_str()).x / 2, s.y), c, t);
+}
+void draw_actors(ImDrawList* dl, const View& v, float R, bool names) {
+    const Battle& b = *g_b;
+    const float f = g_frame;
+    struct Late { const Actor* o; ImVec2 s, h; float r, seed; };
+    static vector<Late> late;
+    late.clear();
+    for (size_t n = 0; n < b.actors.size(); n++) {
+        const Actor& o = b.actors[n];
+        const float d = f - o.to, seed = (float)n;
+        if (f < o.from || d > 40) continue;
+        ImVec2 s = v.at(spot(o, std::min(f, o.to)));
+        if (o.kind == "CoopIkuraBank") {   // the basket
+            if (d >= 0) continue;
+            float r = R * 1.25f;
+            dl->AddCircleFilled(s, r * 1.5f + std::sin(f / 20) * px(1.5f), U(kEgg, 0.16f), 40);
+            dl->AddCircleFilled(s, r, U(ImVec4(0.227f, 0.17f, 0.086f, 1)), 40);
+            for (int i = 0; i < 16; i++) {
+                dl->PathClear();
+                dl->PathArcTo(s, r, (float)i * 0.3927f, (float)i * 0.3927f + 0.25f, 5);
+                dl->PathStroke(U(kEgg), px(3), 0);
+            }
+            egg(dl, ImVec2(s.x - r * 0.3f, s.y + r * 0.12f), r * 0.34f);
+            egg(dl, ImVec2(s.x + r * 0.3f, s.y + r * 0.12f), r * 0.34f);
+            egg(dl, ImVec2(s.x, s.y - r * 0.25f), r * 0.34f);
+            continue;
+        }
+        if (o.kind == "CoopGoldenIkura") {
+            if (d >= 0) continue;
+            float a = std::max(0.f, 1 - (f - o.from) / 14);
+            dl->AddCircleFilled(s, R * 1.1f, U(kEgg, 0.22f), 32);
+            egg(dl, ImVec2(s.x, s.y - std::sin(a * 3.1416f) * R - a * R * 0.4f), R * 0.52f);
+            continue;
+        }
+        const float small = o.kind == "SakelienSmall" ? 0.42f : o.kind == "SakelienStandard" ? 0.62f : o.kind == "SakelienLarge" ? 0.95f : 0, r = R * (small > 0 ? small : 1.3f);
+        if (d >= 0) {   // splatted (or gone with the wave)
+            bool over_ = false;
+            for (auto& w : b.waves) over_ |= std::fabs(o.to - w.end) < 240;
+            if (over_) continue;
+            float a = 1 - d / 40;
+            for (int i = 0; i < 9; i++) {
+                float k = (float)i, an = rnd(seed + k * 3) * 6.28f, l = r * (0.5f + 2.2f * rnd(seed + k * 5)) * (1 - a * a);
+                dl->AddCircleFilled(ImVec2(s.x + std::cos(an) * l, s.y + std::sin(an) * l), r * (0.2f + 0.3f * rnd(seed + k * 7)) * a + px(1), U(g_team[0], a));
+            }
+            continue;
+        }
+        ImVec2 h((float)v.t[0], (float)v.t[2]);
+        for (int i = 0; i < 240; i += 20) {
+            ImVec2 p = spot(o, std::max(o.from, f - (float)i - 20)), q = spot(o, std::max(o.from, f - (float)i));
+            float dx = q.x - p.x, dz = q.y - p.y, l = std::hypot(dx, dz);
+            if (l > 2) { h = ImVec2(((float)v.t[0] * dx + (float)v.t[1] * dz) / l, ((float)v.t[2] * dx + (float)v.t[3] * dz) / l); break; }
+        }
+        if (small > 0) fish(dl, s, h, r, readable(g_team[1], 0.3f), seed);
+        else late.push_back({&o, s, h, r, seed});
+    }
+    for (auto& l : late) {   // the bosses on top, with their names
+        const bool gold = l.o->boss == 3;
+        dl->AddCircleFilled(l.s, l.r * 1.9f, U(gold ? kEgg : ImVec4(1, 0.275f, 0.235f, 1), gold ? 0.25f : 0.2f), 40);
+        dl->AddCircle(l.s, l.r * 1.9f, U(gold ? kEgg : ImVec4(1, 0.43f, 0.35f, 0.85f)), 40, px(2));
+        boss_shape(dl, v, *l.o, l.s, l.h, l.r, l.seed);
+        if (names && l.o->boss) centred(dl, ImVec2(l.s.x, l.s.y + l.r * 1.9f + px(3)), gold ? kEgg : kHurt, name_of("coop_enemies", l.o->boss, ""), 13);
+    }
+}
+// a player who waits for help: a lifebuoy
+void buoy(ImDrawList* dl, ImVec2 s, const Player& p, float R) {
+    const ImVec4 red(1, 0.357f, 0.24f, 1);
+    s.y += std::sin(g_frame / 16 + (float)p.slot) * px(2);
+    for (int i = 0; i < 8; i++) {
+        dl->PathClear();
+        dl->PathArcTo(s, R * 0.85f, (float)i * 0.7854f, (float)(i + 1) * 0.7854f, 8);
+        dl->PathStroke(U(i & 1 ? white() : red), R * 0.55f, 0);
+    }
+    float k = std::fmod(g_frame, 60.f) / 60;
+    dl->AddCircle(s, R * (1.6f + k), U(red, 1 - k), 40, px(2));
+    centred(dl, ImVec2(s.x, s.y + R + px(8)), kHurt, p.name, 14);
+}
+struct Look { const char* icon; ImVec4 c; };
+Look look(const Event& x, bool by) {   // an event's picture (by: a player splatted by another)
+    if (by) return {ICO_CROSSHAIR, COL_TEXT};
+    return x.t == 's' ? Look{ICO_SPARKLE, COL_WARN} : x.t == 'd' ? Look{ICO_SKULL, COL_BAD} : x.t == 'e' ? Look{ICO_EGG, kEgg} : x.t == 'b' ? Look{ICO_FISH, kHurt} : Look{ICO_DROP, COL_CYAN};
+}
+string wave_text(int n) { return TF("replay.wave", n); }
+// the wave, its time and its eggs, top left
+void hud(ImDrawList* dl, ImVec2 a, float W) {
+    const Battle& b = *g_b;
+    if (b.waves.empty()) return;
+    const Wave& w = b.waves[wave_at(b, g_frame)];
+    const float z = W < px(560) ? 0.78f : 1, f = std::clamp(g_frame, w.start, w.end), h = px(42) * z;
+    const int left = (int)std::ceil((w.end - f) / 60), got = (int)step(w.got, g_frame);
+    const string s[3] = {wave_text(w.n + 1), std::to_string(left), std::to_string(got) + " / " + (w.quota ? std::to_string(w.quota) : "–")};
+    const float size[3] = {16, 27, 23};
+    float wd[3], ht[3];
+    for (int i = 0; i < 3; i++) {
+        Font q(F_black, size[i] * z);
+        ImVec2 t = ImGui::CalcTextSize(s[i].c_str());
+        wd[i] = i == 1 ? std::max(t.x, ImGui::CalcTextSize("100").x) : t.x;
+        ht[i] = t.y;
+    }
+    const ImVec2 o(a.x + px(6), a.y + px(6));
+    const float all = wd[0] + wd[1] + wd[2] + px(74) * z;
+    dl->AddRectFilled(o, ImVec2(o.x + all, o.y + h), U(ImVec4(0.08f, 0.063f, 0.114f, 0.88f)), px(14) * z);
+    float x[3] = {o.x + px(13) * z, o.x + px(25) * z + wd[0], o.x + px(60) * z + wd[0] + wd[1]};
+    const ImVec4 c[3] = {ImVec4(1, 0.70f, 0.48f, 1), left <= 10 && g_frame > w.start ? COL_BAD : white(), w.quota && got >= w.quota ? ImVec4(0.776f, 0.957f, 0.196f, 1) : white()};
+    for (int i = 0; i < 3; i++) {
+        Font q(F_black, size[i] * z);
+        if (i == 1) x[1] += (wd[1] - ImGui::CalcTextSize(s[1].c_str()).x) / 2;
+        text_at(dl, ImVec2(x[i], o.y + (h - px(3) - ht[i]) / 2), U(c[i]), s[i]);
+    }
+    egg(dl, ImVec2(o.x + px(45) * z + wd[0] + wd[1], o.y + h / 2 - px(1)), px(10) * z);
+    const float k = w.quota ? std::clamp((float)got / (float)w.quota, 0.f, 1.f) : 0, y = o.y + h - px(4), l = all - px(24);
+    dl->AddRectFilled(ImVec2(o.x + px(12), y), ImVec2(o.x + px(12) + l, y + px(3)), U(white(0.14f)));
+    if (k > 0) dl->AddRectFilled(ImVec2(o.x + px(12), y), ImVec2(o.x + px(12) + l * k, y + px(3)), U(kEgg));
+    string more = w.tide == 0 ? T("replay.tide0") : w.tide == 2 ? T("replay.tide2") : "";
+    if (w.event >= 1 && w.event <= 6) more += (more.empty() ? "" : "  ·  ") + string(T(("replay.event" + std::to_string(w.event)).c_str()));
+    if (!more.empty()) {
+        Font q(F_bold, 14 * z);
+        lined_text(dl, ImVec2(o.x + px(10), o.y + h + px(6)), ImVec4(0.62f, 0.815f, 1, 1), more);
     }
 }
 // the last splats and specials, top right
@@ -583,16 +871,19 @@ void feed(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         if (d < 0) continue;
         if (d >= 260) break;
         const Player *p = b.by(x.s), *q = b.by(x.o);
-        if (!p) continue;
+        if (x.t == 'W' || x.t == 'C' || (!p && x.t != 'b')) continue;
         shown++;
         bool by = x.t == 'd' && q;
+        const string who = x.t == 'b' ? name_of("coop_enemies", x.v, "") : p->name, plus = x.t == 'e' ? "+" + std::to_string(x.v) : "";
         float k = std::min(1.f, d / 10), o = std::min(1.f, (260 - d) / 40) * k, ic = px(22);
-        float w1 = by ? ImGui::CalcTextSize(q->name.c_str()).x + px(6) : 0, w = px(24) + w1 + ic + ImGui::CalcTextSize(p->name.c_str()).x, x0 = e.x - px(6) - w + (1 - k) * (1 - k) * px(60);
+        float w1 = by ? ImGui::CalcTextSize(q->name.c_str()).x + px(6) : 0, w2 = ImGui::CalcTextSize(who.c_str()).x, w = px(24) + w1 + ic + w2 + (plus.empty() ? 0 : ImGui::CalcTextSize(plus.c_str()).x + px(6)), x0 = e.x - px(6) - w + (1 - k) * (1 - k) * px(60);
         dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + w, y + h), U(ImVec4(0.08f, 0.063f, 0.114f, 0.88f), o), h / 2);
         float cx = x0 + px(12), ty = y + (h - ImGui::GetFontSize()) / 2;
         if (by) text_at(dl, ImVec2(cx, ty), U(team_text(q->team), o), q->name), cx += w1;
-        icon_at(dl, ImVec2(cx + px(7), y + h / 2), 15, U(by ? COL_TEXT : x.t == 's' ? COL_WARN : x.t == 'd' ? COL_BAD : COL_CYAN, o), by ? ICO_CROSSHAIR : x.t == 's' ? ICO_SPARKLE : x.t == 'd' ? ICO_SKULL : ICO_DROP);
-        text_at(dl, ImVec2(cx + ic, ty), U(team_text(p->team), o), p->name);
+        const Look k2 = look(x, by);
+        icon_at(dl, ImVec2(cx + px(7), y + h / 2), 15, U(k2.c, o), k2.icon);
+        text_at(dl, ImVec2(cx + ic, ty), U(p ? team_text(p->team) : kHurt, o), who);
+        if (!plus.empty()) text_at(dl, ImVec2(cx + ic + w2 + px(6), ty), U(kEgg, o), plus);
         y += px(33) * k;
     }
 }
@@ -601,7 +892,11 @@ void banner(ImDrawList* dl, ImVec2 a, ImVec2 e) {
     const Battle& b = *g_b;
     float left = b.frames - g_frame, W = e.x - a.x, k = 0;
     const char* big = nullptr;
-    if (g_frame > 0 && g_frame < 70) big = T("replay.go"), k = g_frame / 70;
+    string text;
+    if (b.coop) {
+        for (auto& x : b.list)
+            if ((x.t == 'W' || x.t == 'C') && g_frame >= x.f && g_frame - x.f < 110) text = x.t == 'W' ? wave_text(x.v) : T("replay.clear"), big = text.c_str(), k = (g_frame - x.f) / 110;
+    } else if (g_frame > 0 && g_frame < 70) big = T("replay.go"), k = g_frame / 70;
     else if (left < 3600 && left > 3480 && b.frames > 5400) big = T("replay.minute"), k = (3600 - left) / 120;
     if (big) {
         float t = std::min(1.f, k * 6);
@@ -610,7 +905,7 @@ void banner(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         lined_text(dl, ImVec2((a.x + e.x - s.x) / 2, (a.y + e.y - s.y) / 2), white(), big, std::min(1.f, (1 - k) * 5) * t, 3);
     }
     float s[2];
-    if (left > 0 || !g_ink || !covered(b, s)) return;
+    if (b.coop || left > 0 || !g_ink || !covered(b, s)) return;
     float t = std::clamp((float)(anim::now() - g_ended) / 0.9f, 0.f, 1.f), z = std::clamp(W / px(700), 0.5f, 1.f), y = e.y - px(58) * z, w = std::min(W * 0.84f, px(620)), x = (a.x + e.x - w) / 2, all = std::max(0.01f, s[0] + s[1]);
     if (t < 1) anim::wake(0.1f);
     k = 1 - (1 - t) * (1 - t) * (1 - t);
@@ -629,7 +924,7 @@ void banner(ImDrawList* dl, ImVec2 a, ImVec2 e) {
 void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
     Battle& b = *g_b;
     float W = e.x - a.x, H = e.y - a.y;
-    View v{ImVec2((a.x + e.x) / 2, (a.y + e.y) / 2), std::min(W / (2 * b.bw), H / (2 * b.bh)), b.turn};
+    View v{ImVec2((a.x + e.x) / 2, (a.y + e.y) / 2), std::min(W / (2 * b.bw), H / (2 * b.bh)), b.turn, b.mid};
     dl->PushClipRect(a, e, true);
     // the ground
     if (b.ground && b.has_map) {
@@ -678,8 +973,9 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         }
     }
     float R = std::clamp(W / 55, px(12), px(19)), f = g_frame;
+    if (b.coop) draw_actors(dl, v, R, W > px(460));
     for (auto& p : b.all) {   // where each one starts
-        if (p.pos.empty() || p.team < 0) continue;
+        if (p.pos.empty() || p.team < 0 || b.coop) continue;
         ImVec2 q = v.at(ImVec2(p.pos[0].x, p.pos[0].z));
         dl->AddCircleFilled(q, R * 1.7f, U(team_col(p.team), 0.13f), 40);
         dl->AddCircle(q, R * 1.7f, U(team_col(p.team), 0.45f), 40, px(1.5f));
@@ -699,6 +995,10 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
     auto alive = [&](const Player& p) { return !p.pos.empty() && p.team >= 0 && !is_down(p, f); };
     for (auto& p : b.all)
         if (alive(p) && firing(p, f)) spray(dl, v, p, R);
+    if (b.coop && f < b.frames)
+        for (auto& p : b.all)
+            for (auto& d : p.down)
+                if (!p.pos.empty() && f >= d.first && f < d.second) { buoy(dl, v.at(position(p, d.first - 1)), p, R); break; }
     for (auto& p : b.all) {
         if (!alive(p)) continue;
         ImVec2 s = v.at(position(p, f)), h = heading(p, f, v.t);
@@ -725,13 +1025,14 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
             dl->AddTriangleFilled(tip_, r, l, U(c));
         }
         dl->AddCircleFilled(s, R, U(ImVec4(0.114f, 0.09f, 0.16f, 1)), 40);
-        if (SDL_Texture* t = game_weapon(p.weapon)) picture_fit(dl, t, ImVec2(s.x - R * 0.82f, s.y - R * 0.82f), ImVec2(s.x + R * 0.82f, s.y + R * 0.82f), U(white()));
+        if (SDL_Texture* t = game_weapon(weapon_at(p, f))) picture_fit(dl, t, ImVec2(s.x - R * 0.82f, s.y - R * 0.82f), ImVec2(s.x + R * 0.82f, s.y + R * 0.82f), U(white()));
         dl->AddCircle(s, R, U(c), 40, px(3));
         if (g > 0.02f && since < 0) {   // the special gauge around it
             dl->PathClear();
             dl->PathArcTo(s, R + px(3.5f), -1.5708f, -1.5708f + 6.2832f * g, 40);
             dl->PathStroke(U(COL_WARN), g >= 1 ? px(3.5f + std::sin(f / 6)) : px(2.5f), 0);
         }
+        if (step(p.carry, f) > 0) egg(dl, ImVec2(s.x + R * 0.85f, s.y - R * 0.95f + std::sin(f / 9) * px(1)), R * 0.55f);
         if (W > px(460) || b.all.size() < 5) {
             Font ft(F_bold, W < px(560) ? 13 : 15);
             ImVec2 ts = ImGui::CalcTextSize(p.name.c_str());
@@ -745,6 +1046,7 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
             lined_text(dl, ImVec2(s.x - ts.x / 2, s.y - R * 2 - px(18) * k), COL_WARN, t, std::min(1.f, (100 - since) / 25));
         }
     }
+    if (b.coop) hud(dl, a, W);
     feed(dl, a, e);
     banner(dl, a, e);
     dl->PopClipRect();
@@ -752,7 +1054,7 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
 void share_bar(ImDrawList* dl, ImVec2 a, float w) {   // how much of the ground each team covers
     Battle& b = *g_b;
     float s[2];
-    if (!covered(b, s)) return;
+    if (b.coop || !covered(b, s)) return;
     for (int i = 0; i < 2; i++) s[i] = anim::to(ImGui::GetID(i ? "share1" : "share0"), s[i], 8);
     int pc[2] = {(int)std::lround(s[0] * 100), 0};
     pc[1] = std::min(100 - pc[0], (int)std::lround(s[1] * 100));
@@ -789,24 +1091,34 @@ void player_card(const Player& p, float w) {
     float o = anim::to(ImGui::GetID("dead"), dead ? 0.45f : 1.f, 18), x = q.x + px(56);
     dl->AddRectFilled(q, e, U(white(hv ? 0.11f : 0.06f)), px(13));
     dl->AddRectFilled(ImVec2(q.x, q.y + px(10)), ImVec2(q.x + px(4), e.y - px(10)), U(c, o), px(2), ImDrawFlags_RoundCornersRight);
-    if (SDL_Texture* t = game_weapon(p.weapon)) picture_fit(dl, t, ImVec2(q.x + px(9), q.y + px(7)), ImVec2(q.x + px(51), q.y + px(49)), U(white(o)));
-    if (dead) icon_at(dl, ImVec2(q.x + px(30), q.y + h / 2), 26, U(COL_BAD), ICO_SKULL);
+    const int64_t weapon = weapon_at(p, g_frame);
+    const bool coop = g_b->coop;
+    if (SDL_Texture* t = game_weapon(weapon)) picture_fit(dl, t, ImVec2(q.x + px(9), q.y + px(7)), ImVec2(q.x + px(51), q.y + px(49)), U(white(o)));
+    if (dead) icon_at(dl, ImVec2(q.x + px(30), q.y + h / 2), 26, U(COL_BAD), coop ? ICO_LIFEBUOY : ICO_SKULL);
     int kills = 0, deaths = 0;
     for (float f : p.scored) kills += f <= g_frame;
     for (auto& d : p.down) deaths += d.first <= g_frame;
     float rx = e.x - px(10);
     { Font f(F_bold, 14.5f);
-      string s = std::to_string(kills) + " / " + std::to_string(deaths);
+      string s = std::to_string(coop ? (int)step(p.golden, g_frame) : kills) + " / " + std::to_string(deaths);
       float tw = ImGui::CalcTextSize(s.c_str()).x;
       text_at(dl, ImVec2(rx - tw, q.y + px(8)), U(COL_TEXT, o), s);
-      icon_at(dl, ImVec2(rx - tw - px(11), q.y + px(16)), 14, U(c, o), ICO_CROSSHAIR);
-      int i = at_or_before(p.painted, g_frame);
-      string t = fmt_num(i < 0 ? 0 : (int64_t)p.painted[(size_t)i].v);
+      icon_at(dl, ImVec2(rx - tw - px(11), q.y + px(16)), 14, U(coop ? kEgg : c, o), coop ? ICO_EGG : ICO_CROSSHAIR);
+      string t = fmt_num((int64_t)step(coop ? p.power : p.painted, g_frame));
       float uw = ImGui::CalcTextSize(t.c_str()).x;
       text_at(dl, ImVec2(rx - uw, q.y + px(30)), U(COL_DIM, o), t);
-      icon_at(dl, ImVec2(rx - uw - px(11), q.y + px(38)), 14, U(COL_DIM, o), ICO_DROP);
+      icon_at(dl, ImVec2(rx - uw - px(11), q.y + px(38)), 14, U(coop ? ImVec4(1.f, 0.42f, 0.25f, 1) : COL_DIM, o), coop ? ICO_EGG : ICO_DROP);
+      if (hv && ImGui::GetIO().MousePos.x > rx - std::max(tw, uw) - px(24)) tip(T(ImGui::GetIO().MousePos.y < q.y + h / 2 ? (coop ? "coop.golden" : "replay.kills") : coop ? "coop.eggs" : "vs.inked"));
       rx -= std::max(tw, uw) + px(26); }
     { Font f(F_bold, 15.5f); text_at(dl, ImVec2(x, q.y + px(7)), U(COL_TEXT, o), elide(p.name, rx - x)); }
+    if (coop) {   // the weapon of this wave, the special
+        float lx = x;
+        if (SDL_Texture* t = p.special_id > 0 ? game_special(p.special_id) : nullptr) picture_fit(dl, t, ImVec2(x - px(2), q.y + px(28)), ImVec2(x + px(22), q.y + px(50)), U(white(o))), lx += px(27);
+        Font f(T_TINY);
+        text_at(dl, ImVec2(lx, q.y + px(31)), U(COL_DIM, o), elide(name_of("weapons", weapon, ""), rx - lx));
+        ImGui::PopID();
+        return;
+    }
     float bars[2] = {dead ? 0 : value(p.ink, g_frame), value(p.special, g_frame)};
     for (int i = 0; i < 2; i++) {
         float y = q.y + px(31 + 10 * (float)i), v = std::clamp(bars[i], 0.f, 1.f);
@@ -849,7 +1161,20 @@ void events_list(float w) {
             text_at(dl, ImVec2(cx, y), U(q ? team_text(q->team) : kGrey, o), n);
             cx += ImGui::CalcTextSize(n.c_str()).x + px(6);
         };
-        if (x.t == 'd' && k) {
+        if (x.t == 'W' || x.t == 'C') text_at(dl, ImVec2(cx, y), U(ImVec4(1, 0.70f, 0.48f, 1), o), elide(x.t == 'W' ? wave_text(x.v) : T("replay.clear"), right - cx));
+        else if (x.t == 'b' || x.t == 'e') {
+            const Look l = look(x, false);
+            icon_at(dl, ImVec2(cx + px(7), p.y + h / 2), 15, U(l.c, o), l.icon);
+            cx += px(20);
+            if (x.t == 'e') name(s, (right - cx) * 0.75f);
+            else {
+                string n = elide(name_of("coop_enemies", x.v, ""), (right - cx) * 0.75f);
+                text_at(dl, ImVec2(cx, y), U(kHurt, o), n);
+                cx += ImGui::CalcTextSize(n.c_str()).x + px(6);
+            }
+            Font g(T_TINY);
+            text_at(dl, ImVec2(cx, y + px(1)), U(x.t == 'e' ? kEgg : COL_DIM, o), elide(x.t == 'e' ? "+" + std::to_string(x.v) : T("replay.boss"), right - cx));
+        } else if (x.t == 'd' && k) {
             name(k, (right - cx) * 0.42f);
             icon_at(dl, ImVec2(cx + px(7), p.y + h / 2), 15, U(COL_TEXT, o), ICO_CROSSHAIR);
             cx += px(20);
@@ -869,7 +1194,7 @@ bool timeline(float w) {
     Battle& b = *g_b;
     ImVec2 p = ImGui::GetCursorScreenPos();
     if (b.ground) b.ground->take_curve(b.curve);
-    bool graph = !b.curve.empty() && b.land > 0;
+    bool graph = b.coop || (!b.curve.empty() && b.land > 0);
     float h = px(graph ? 46 : 34), cy = p.y + (graph ? px(39) : h / 2);
     ImGui::InvisibleButton("##time", ImVec2(w, h));
     bool act = ImGui::IsItemActive(), hv = ImGui::IsItemHovered() || act;
@@ -877,7 +1202,18 @@ bool timeline(float w) {
     if (act) seek(mx * b.frames);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float t = px(hv ? 5 : 4), k = b.frames > 0 ? g_frame / b.frames : 0;
-    if (graph) {   // the whole battle: the ground of team 0 from below, of team 1 from above
+    if (b.coop) {   // each wave, and how its eggs came in
+        const float y0 = p.y + px(10), y1 = p.y + px(32), u = w / std::max(1.f, b.frames);
+        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y1), U(white(0.05f)), px(5));
+        for (auto& v : b.waves) {
+            const float x0 = p.x + std::max(0.f, v.start) * u, x1 = p.x + std::min(b.frames, v.end) * u;
+            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), U(COL_ORANGE, 0.20f));
+            for (size_t i = 0; i < v.got.size() && v.quota; i++) {
+                const float g0 = std::clamp(p.x + v.got[i].f * u, x0, x1), g1 = i + 1 < v.got.size() ? std::clamp(p.x + v.got[i + 1].f * u, x0, x1) : x1, top = y1 - (y1 - y0) * std::min(1.f, v.got[i].v / (float)v.quota);
+                if (g1 > g0 && top < y1) dl->AddRectFilled(ImVec2(g0, top), ImVec2(g1, y1), U(kEgg, 0.75f));
+            }
+        }
+    } else if (graph) {   // the whole battle: the ground of team 0 from below, of team 1 from above
         float y0 = p.y + px(10), y1 = p.y + px(32), cell = (b.ink_area[2] - b.ink_area[0]) * (b.ink_area[3] - b.ink_area[1]) / (float)(b.ground->side * b.ground->side) / b.land;
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + w, y1), U(white(0.05f)), px(5));
         float step = std::max(1.f, std::floor(px(2))), left = std::floor(p.x), bottom = std::floor(y1);
@@ -896,9 +1232,10 @@ bool timeline(float w) {
     if (k > 0.002f) grad_rect(dl, ImVec2(p.x, cy - t), ImVec2(p.x + std::max(2 * t, w * k), cy + t), theme().a, theme().b, t);
     for (auto& x : b.list) {
         const Player* q = b.by(x.s);
+        if (x.t == 'C') continue;
         float ex = p.x + w * x.f / std::max(1.f, b.frames);
-        ImU32 c = U(q ? team_col(q->team) : kGrey, 0.95f);
-        if (x.t == 's') dl->AddCircleFilled(ImVec2(ex, p.y + px(4)), px(2.6f), c, 12);
+        ImU32 c = U(x.t == 'e' ? kEgg : q ? team_col(q->team) : kGrey, 0.95f);
+        if (x.t == 's' || x.t == 'e') dl->AddCircleFilled(ImVec2(ex, p.y + px(4)), px(2.6f), c, 12);
         else dl->AddRectFilled(ImVec2(ex - px(1.2f), p.y), ImVec2(ex + px(1.2f), p.y + px(8)), c, px(1));
     }
     dl->AddCircleFilled(ImVec2(p.x + w * k, cy), px(hv ? 9 : 7.5f), U(white()), 32);
@@ -930,6 +1267,7 @@ void replay_leave() {
     g_playing = false;
 }
 void pages_free() { g_b.reset(); }
+bool replay_is_shift() { return g_b && g_b->coop; }
 
 void page_replay() {
     if (!account().in) { page_need_account(); return; }
@@ -981,8 +1319,8 @@ void page_replay() {
         icon_at(dl, c, 42, U(white(a)), !g_playing && g_frame == 0 ? ICO_PLAY : g_flash_icon);
     }
     // which battle, the shares
-    string title = name_of("stages", b.stage) + (b.rule.empty() ? "" : "  ·  " + b.rule);
-    { Font f(T_STRONG); text_at(dl, ImVec2(o.x + px(20), o.y + px(8)), U(COL_TEXT), elide(title, mw * 0.5f - px(20))); }
+    string title = name_of(b.coop ? "coop_stages" : "stages", b.stage) + (b.rule.empty() ? "" : "  ·  " + b.rule);
+    { Font f(T_STRONG); text_at(dl, ImVec2(o.x + px(20), o.y + px(8)), U(COL_TEXT), elide(title, b.coop ? mw - px(90) : mw * 0.5f - px(20))); }
     { Font f(T_TINY); text_at(dl, ImVec2(o.x + px(20), o.y + px(31)), U(COL_DIM), fmt_when(b.start)); }
     float bar = std::min(px(330), mw * 0.42f);
     share_bar(dl, ImVec2(e.x - bar - px(66), o.y + px(10)), bar);
@@ -1025,7 +1363,7 @@ void page_replay() {
         return cx - x0 - px(8);
     };
     float cw = choices(0, 0, false), tw = qe.x - px(16) - x - (two ? 0 : cw + px(16));
-    ImGui::SetCursorScreenPos(ImVec2(x, y + (b.curve.empty() ? px(5) : -px(1))));
+    ImGui::SetCursorScreenPos(ImVec2(x, y + (b.curve.empty() && !b.coop ? px(5) : -px(1))));
     timeline(tw);
     if (two) choices(q.x + px(10), y + px(52), true);
     else choices(qe.x - px(12) - cw, y + px(3), true);
