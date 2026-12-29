@@ -10,6 +10,13 @@
   <p class="muted small">{{t "app.notes_late"}}{{if not .Me}} {{t "app.notes_login"}}{{end}}</p>
 </section>
 <div>
+<section class="card" data-game="yes" hidden>
+  <h2 class="sticker">{{t "app.game"}}</h2>
+  <div class="opts">
+    <label class="opt"><span><b>{{t "app.cloud"}}</b><small>{{t "app.cloud_h"}}</small></span><input type="checkbox" role="switch" class="switch" data-set="cloud"></label>
+    <label class="opt"><span><b>{{t "app.report"}}</b><small>{{t "app.report_h"}}</small></span><input type="checkbox" role="switch" class="switch" data-set="report"></label>
+  </div>
+</section>
 <section class="card">
   <h2 class="sticker orange">{{t "app.display"}}</h2>
   <div class="opts">

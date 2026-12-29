@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     private TextView coverTitle, coverText, coverButton;
     private ProgressBar coverTurns;
     private Runnable coverDoes;
-    private boolean failed, drawn, menuOpen, asking, front, thenNotes;
+    private boolean failed, drawn, menuOpen, asking, going, front, thenNotes;
     private String wanted = "/";   // (the page to show once it can be)
     private OnBackInvokedCallback back;
     private ValueCallback<Uri[]> files;
@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
         web.onResume();
         web.evaluateJavascript("window.inkApp&&inkApp.settings()", null);   // (the notifications may have been allowed in Android's settings)
         if (Account.waiting()) wait(0);
+        else played();
         firstNotes();
         new Thread(() -> { try { Notes.check(this); } catch (Exception e) { /* (the next time) */ } }).start();
     }
@@ -216,8 +217,8 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsConfirm(WebView v, String url, String text, JsResult r) {
-                new AlertDialog.Builder(MainActivity.this).setMessage(text).setPositiveButton(android.R.string.ok, (d, w) -> r.confirm())
-                        .setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show();
+                android.content.Context t = Notes.spoken(MainActivity.this);
+                Ask.show(MainActivity.this, null, text, new String[] {t.getString(android.R.string.ok), t.getString(android.R.string.cancel)}, 0, i -> { if (i == 0) r.confirm(); else r.cancel(); }, r::cancel);
                 return true;
             }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> back, FileChooserParams p) {
@@ -268,7 +269,7 @@ public class MainActivity extends Activity {
         @Override public void onPageStarted(WebView v, String url, Bitmap icon) { failed = false; menu(false); }
         @Override public void onPageCommitVisible(WebView v, String url) {
             drawn = true;
-            if (!failed && !asking) cover.setVisibility(View.GONE);
+            if (!failed && !asking && !going) cover.setVisibility(View.GONE);
         }
         @Override public void onPageFinished(WebView v, String url) {
             if (!failed && Net.ours(url)) wanted = here();
@@ -299,13 +300,14 @@ public class MainActivity extends Activity {
     private void backKey() {
         if (Build.VERSION.SDK_INT < 33) return;
         String p = here();
-        boolean ours = menuOpen || asking || !(p.equals("/") || p.startsWith("/?") || p.startsWith("/#"));
+        boolean ours = menuOpen || asking || going || !(p.equals("/") || p.startsWith("/?") || p.startsWith("/#"));
         getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
         if (ours) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
     }
     void menu(boolean open) { menuOpen = open; backKey(); }
     private void back() {
         if (asking) { stopAsking(); return; }
+        if (going) { stopGoing(); return; }
         if (cover.getVisibility() == View.VISIBLE) { moveTaskToBack(true); return; }
         web.evaluateJavascript("window.inkApp?inkApp.back():0", r -> { if (!"1".equals(r)) moveTaskToBack(true); });
     }
@@ -357,6 +359,100 @@ public class MainActivity extends Activity {
                 if (front) firstNotes();
             });
         }).start();
+    }
+
+    // ---------------------------------------------------------------- the game
+    /** Play: the save, the server, the game; what the PC launcher does (launcher/game.cpp game_start). */
+    void play() {
+        if (Game.running(this)) { startActivity(new Intent(this, GameActivity.class)); return; }   // (still open: back in front)
+        if (going) return;
+        going = true;
+        backKey();
+        go(0);
+    }
+    private void stopGoing() {
+        going = false;
+        cover.setVisibility(View.GONE);
+        if (!drawn) show(wanted);
+        backKey();
+    }
+    private void go(int choice) {
+        cover(R.string.game_cloud, 0, true, android.R.string.cancel, this::stopGoing);
+        new Thread(() -> {
+            boolean net = getSystemService(ConnectivityManager.class).getActiveNetwork() != null, in = !Account.credential().isEmpty();
+            Save.State s = net && in && choice != 3 ? Save.sync(this, choice) : new Save.State(Save.WAIT);   // (3: play first, choose later)
+            runOnUiThread(() -> {
+                if (isDestroyed() || !going) return;
+                if (s.is == Save.TWO) twoSaves(s);
+                else if (net && (!in || s.is == Save.OUT)) askAccount();
+                else ready(net && in);
+            });
+        }, "save").start();
+    }
+    /** Without an account, or with one the server no longer takes: sign in, or play alone. */
+    private void askAccount() {
+        cover.setVisibility(View.GONE);
+        android.content.Context t = Notes.spoken(this);
+        Ask.show(this, t.getString(R.string.play_who), null, new String[] {t.getString(R.string.sign_in_go), t.getString(R.string.play_alone)}, 0, i -> {
+            if (i == 1) { ready(false); return; }
+            going = false;
+            signIn("/");
+        }, this::stopGoing);
+    }
+    private void twoSaves(Save.State s) {
+        cover.setVisibility(View.GONE);
+        android.content.Context t = Notes.spoken(this);
+        java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, Locale.forLanguageTag(Notes.lang()));
+        String[] what = {
+            t.getString(R.string.save_here) + "\n" + when.format(new java.util.Date(s.here)) + (s.here >= s.there ? " · " + t.getString(R.string.cloud_newest) : ""),
+            t.getString(R.string.cloud_other, s.device) + "\n" + when.format(new java.util.Date(s.there)) + (s.there > s.here ? " · " + t.getString(R.string.cloud_newest) : ""),
+            t.getString(R.string.save_later)};
+        Ask.show(this, t.getString(R.string.cloud_two), t.getString(R.string.save_two), what, s.here >= s.there ? 0 : 1, i -> go(i + 1), this::stopGoing);
+    }
+    private void ready(boolean online) {
+        cover(online ? R.string.game_connecting : R.string.game_preparing, 0, true, android.R.string.cancel, this::stopGoing);
+        new Thread(() -> {
+            int on = online ? Online.prepare(this) : 0;
+            String why = null;
+            try { Game.library(this); Game.seed(this); } catch (java.io.IOException e) { why = e.getMessage(); }
+            java.io.File user = Save.dir(this);
+            String bad = why;
+            android.content.Context t = Notes.spoken(this);
+            runOnUiThread(() -> {
+                if (isDestroyed() || !going) return;
+                if (bad != null) { stopGoing(); Ask.show(this, null, bad, new String[] {t.getString(android.R.string.ok)}, 0, i -> { }, null); return; }
+                if (on < 0) { askAccount(); return; }
+                if (online && on == 0) android.widget.Toast.makeText(this, Notes.spoken(this).getString(R.string.game_offline), android.widget.Toast.LENGTH_LONG).show();
+                App.kept().edit().putLong("played", System.currentTimeMillis()).apply();
+                startActivity(new Intent(this, GameActivity.class).putExtra("user", user.getPath()).putExtra("online", on > 0).putExtra("lang", Notes.lang()));
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+                later.postDelayed(this::stopGoing, 1500);   // (under the game by then)
+            });
+        }, "play").start();
+    }
+    /** Back from a game: its save goes to the server; and if it stopped with an error, its log, when the player wants. */
+    private void played() {
+        long at = App.kept().getLong("played", 0);
+        if (at == 0 || going || Game.running(this)) return;
+        boolean crash = App.kept().getLong("told", 0) != at && Game.crashed(this, at);
+        App.kept().edit().putLong("told", at).apply();
+        new Thread(() -> {
+            Save.State s = Save.sync(this);
+            if (s.is <= Save.OUT || s.is == Save.TWO) App.kept().edit().remove("played").apply();   // (else: again the next time, or by Watch)
+        }, "save").start();
+        if (!crash || Account.credential().isEmpty()) return;
+        if (App.on("report")) { report(); return; }
+        android.content.Context t = Notes.spoken(this);
+        Ask.show(this, t.getString(R.string.crash_head), t.getString(R.string.crash_text), new String[] {t.getString(R.string.crash_send), t.getString(R.string.crash_always), t.getString(R.string.crash_no)}, 0, i -> {
+            if (i == 1) App.set("report", "1");
+            if (i < 2) report();
+        }, null);
+    }
+    private void report() {
+        new Thread(() -> {
+            boolean ok = Game.report(this);
+            runOnUiThread(() -> android.widget.Toast.makeText(this, Notes.spoken(this).getString(ok ? R.string.game_report_ok : R.string.game_report_fail), android.widget.Toast.LENGTH_LONG).show());
+        }, "report").start();
     }
 
     // ---------------------------------------------------------------- what the pages ask (Bridge)
@@ -454,7 +550,7 @@ public class MainActivity extends Activity {
     private void cover(int title, int text, boolean turns, int button, Runnable does) {
         android.content.Context t = Notes.spoken(this);
         coverTitle.setText(t.getString(title));
-        coverText.setText(t.getString(text));
+        coverText.setText(text == 0 ? "" : t.getString(text));
         coverTurns.setVisibility(turns ? View.VISIBLE : View.GONE);
         coverButton.setVisibility(button == 0 ? View.INVISIBLE : View.VISIBLE);
         if (button != 0) coverButton.setText(t.getString(button));

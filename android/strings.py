@@ -22,7 +22,10 @@ launcher, site, own = read("../baseline/inksplash2-runtime/launcher/i18n.txt"), 
 want = {k.replace(".", "_"): launcher[k] for k in
         ["note.request", "note.request_h", "note.accepted", "note.accepted_h", "note.online", "note.order_h", "note.fest_soon", "note.fest_on", "note.fest_over",
          "ntype.request", "ntype.accepted", "ntype.online", "ntype.order", "ntype.order_h", "ntype.fest", "ntype.news"]}
-want.update({k: own[k] for k in ("game_go_on", "game_settings", "game_quit")})
+want.update({k.replace(".", "_"): launcher[k] for k in
+             ["game.preparing", "game.connecting", "game.cloud", "game.offline", "game.report_ok", "game.report_fail", "cloud.two", "cloud.newest", "cloud.other",
+              "crash.head", "crash.no", "crash.always"]})
+want.update({k: own[k] for k in ("game_go_on", "game_settings", "game_quit", "play_who", "play_alone", "save_here", "save_two", "sign_in_go", "save_later", "crash_send", "crash_text")})
 want.update(offline=own["offline"], offline_text=own["offline_text"], retry=launcher["c.retry"], sign_in=site["nav.login"], waiting=site["app.waiting"])
 
 res, name, clear = sys.argv[1:4]

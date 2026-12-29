@@ -1,6 +1,6 @@
 package eu.gigachad.inksplash2;
 
-import android.app.AlertDialog;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.system.ErrnoException;
@@ -27,6 +27,8 @@ import org.libsdl.app.SDLActivity;
 public final class GameActivity extends SDLActivity {
     private File lib;
     private TouchPad pad;
+    private android.app.Dialog asked;
+    private WifiManager.WifiLock wifi;
 
     /** What the PC launcher gives the game, with a phone's picture size: 720p, the console's own in the hand. env.txt and the menu win. */
     private static final String[] DEFAULTS = {
@@ -34,9 +36,12 @@ public final class GameActivity extends SDLActivity {
         "INKSPLASH_RES_SCALE=0.67", "LARECOMP_SYNC_SHADERS=persistent", "LARECOMP_OCCLUSION=real", "INKSPLASH_RPC=0",
     };
 
+    @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle state) {
         try {
-            File d = Game.dir(this), user = new File(getFilesDir(), "userdata");
+            File d = Game.dir(this), on = Online.dir(this);
+            String given = getIntent().getStringExtra("user");   // (MainActivity.play: the account's saves)
+            File user = given != null ? new File(given) : new File(getFilesDir(), "userdata");
             user.mkdirs();
             Os.setenv("INKSPLASH_DIR", d.getPath(), true);
             Os.setenv("INKSPLASH_USERDATA", user.getPath(), true);
@@ -45,8 +50,13 @@ public final class GameActivity extends SDLActivity {
             Os.setenv("XDG_CACHE_HOME", getCacheDir().getPath(), true);
             Os.setenv("TMPDIR", getCacheDir().getPath(), true);
             for (String l : DEFAULTS) set(l);
-            String lang = Locale.getDefault().getLanguage();
-            Os.setenv("INKSPLASH_LANG", " fr de it es nl ru ja ".contains(" " + lang + " ") ? lang : "en", true);
+            String lang = getIntent().getStringExtra("lang"), mine = Locale.getDefault().getLanguage();   // (the launcher's, in the game's own codes)
+            Os.setenv("INKSPLASH_LANG", lang != null ? lang : " fr de it es nl ru ja ".contains(" " + mine + " ") ? mine : "en-US", true);
+            if (getIntent().getBooleanExtra("online", false)) {
+                env(new File(on, "online.env"));
+                Os.setenv("INKSPLASH_ACCOUNT_FILE", new File(on, "account.txt").getPath(), true);
+                Os.setenv("INKSPLASH_BCAT_DIR", new File(on, "bcat").getPath(), true);
+            }
             env(new File(d, "env.txt"));
             Os.setenv("INKSPLASH_CWD", Game.state(this).getPath(), true);   // (its cache/ goes there)
             File log = Game.log(this);
@@ -68,6 +78,8 @@ public final class GameActivity extends SDLActivity {
         pad = new TouchPad(this);
         mLayout.addView(pad, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pad.show(true);
+        wifi = getSystemService(WifiManager.class).createWifiLock(Build.VERSION.SDK_INT >= 34 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "game");
+        wifi.setReferenceCounted(false);
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::pause);
     }
 
@@ -78,16 +90,18 @@ public final class GameActivity extends SDLActivity {
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
-    @Override protected void onPause() { if (pad != null) pad.active(false); super.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (pad != null) pad.active(true); }
+    // (the Wi-Fi's sleep between two packets is a tenth of a second the other players see: none while playing)
+    @Override protected void onPause() { if (pad != null) { pad.active(false); wifi.release(); } super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if (pad != null) { pad.active(true); wifi.acquire(); } }
 
     /** Back: go on, the game's settings, or the end of it. */
     private void pause() {
-        CharSequence[] what = {getText(R.string.game_go_on), getText(R.string.game_settings), getText(R.string.game_quit)};
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setItems(what, (d, i) -> {
+        if (asked != null && asked.isShowing()) return;
+        asked = Ask.show(this, null, null, new String[] {getString(R.string.game_go_on), getString(R.string.game_settings), getString(R.string.game_quit)}, 0, i -> {
             if (i == 1) { TouchPad.menu(); pad.invalidate(); }
             if (i == 2) nativeSendQuit();   // (saves the shader cache and ends the process: device.c quick_exit_handler)
-        }).setOnDismissListener(d -> bars()).show();
+            bars();
+        }, this::bars);
     }
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { pause(); }

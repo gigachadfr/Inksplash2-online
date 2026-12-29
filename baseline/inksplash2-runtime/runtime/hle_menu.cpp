@@ -179,6 +179,7 @@ static int lang() {
     return l;
 }
 static const char* tx(OsdText t) { return kOsdText[t][lang()]; }
+const char* osd_text(int t) { return tx((OsdText)t); }   // (hle_osd.cpp)
 static int tab_from(int t) { return t ? TAB_FIRST : 0; }
 static int tab_rows(int t) { return t ? (int)rows().size() - TAB_FIRST : TAB_FIRST; }
 static Row const& cur_row() { return rows()[(size_t)(tab_from(g_tab) + g_row[g_tab])]; }

@@ -36,6 +36,8 @@
   function each(q, f) { Array.prototype.forEach.call(D.querySelectorAll(q), f); }
   function settings() {
     each("[data-set]", function (i) { var v = A.get(i.dataset.set); if (i.type === "radio") i.checked = i.value === v; else i.checked = v === "1"; });
+    var here = !!A.game && A.game(); // (an app from before the game: it is not there)
+    each("[data-game]", function (e) { e.hidden = (e.dataset.game === "yes") !== here; });
     each("[data-notes-off]", function (e) { e.hidden = A.notesAllowed(); });
     window.dispatchEvent(new Event("resize")); // (the ink of the choices, app.js)
   }

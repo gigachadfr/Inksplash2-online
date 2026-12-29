@@ -8,6 +8,7 @@ enum OsdText {
     OT_KBM, OT_KBM_H, OT_MOUSE, OT_MOUSE_H, OT_GYRO, OT_GYRO_H, OT_STICK, OT_STICK_H, OT_SPEED, OT_SPEED_H, OT_RUMBLE, OT_RUMBLE_H,
     OT_VOLUME, OT_VOLUME_H, OT_CLOSE, OT_TAB, OT_CHANGE, OT_ESC, OT_HINT,
     OT_TOUCH, OT_TOUCH_H, OT_GYRO_PHONE_H, OT_FPS_PHONE_H,   // (the Android app)
+    OT_SHADERS, OT_COMPILING,   // (hle_osd.cpp: %d: percent; how many are left)
     OT_COUNT
 };
 static const char* const kOsdText[OT_COUNT][8] = {
@@ -93,4 +94,6 @@ static const char* const kOsdText[OT_COUNT][8] = {
      "Richt door de telefoon te bewegen.", "Прицеливание движением экрана.", "画面を動かしてエイムします。"},
     {"En haut à droite de l'écran.", "At the top right of the screen.", "Oben rechts auf dem Bildschirm.", "In alto a destra sullo schermo.", "Arriba a la derecha de la pantalla.",
      "Rechtsboven in het scherm.", "В правом верхнем углу экрана.", "画面の右上に表示します。"},
+    {"Chargement des shaders %d %%", "Loading shaders %d %%", "Shader werden geladen %d %%", "Caricamento degli shader %d %%", "Cargando shaders %d %%", "Shaders laden %d %%", "Загрузка шейдеров %d %%", "シェーダーの読み込み %d %%"},
+    {"Préparation des shaders : encore %d (la première fois seulement)", "Compiling shaders: %d left (only slow the first time)", "Shader werden vorbereitet: noch %d (nur beim ersten Mal)", "Preparazione degli shader: ancora %d (solo la prima volta)", "Preparando shaders: quedan %d (solo la primera vez)", "Shaders voorbereiden: nog %d (alleen de eerste keer)", "Подготовка шейдеров: осталось %d (только в первый раз)", "シェーダーを準備中：あと%d（初回のみ）"},
 };

@@ -25,6 +25,7 @@ static void sock_nonblock(int fd) { u_long v = 1; ioctlsocket((SOCKET)(uintptr_t
 static void sock_wait(int fd, bool read, int ms) { WSAPOLLFD p{(SOCKET)(uintptr_t)(unsigned)fd, (short)(read ? POLLRDNORM : POLLWRNORM), 0}; WSAPoll(&p, 1, ms); }
 #else
 #include <poll.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <strings.h>
@@ -95,6 +96,23 @@ static void load_system_roots(SSL_CTX* ctx) {
         CertCloseStore(hs, 0);
     }
     printf("[ssl] %d root certificates from the Windows store\n", n);
+#elif defined(__ANDROID__)
+    // One file for each, named by the old hash OpenSSL no longer looks for (X509_NAME_hash_old): all read, once.
+    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+    int n = 0;
+    for (const char* dir : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"}) {
+        DIR* d = n ? nullptr : opendir(dir);
+        if (!d) continue;
+        while (dirent* e = readdir(d)) {
+            FILE* f = e->d_name[0] == '.' ? nullptr : fopen((std::string(dir) + "/" + e->d_name).c_str(), "r");
+            if (!f) continue;
+            if (X509* x = PEM_read_X509(f, nullptr, nullptr, nullptr)) { n += X509_STORE_add_cert(store, x) == 1; X509_free(x); }
+            fclose(f);
+        }
+        closedir(d);
+    }
+    ERR_clear_error();
+    printf("[ssl] %d root certificates of the phone\n", n);
 #else
     // OpenSSL's own default paths are the ones it was built with: the static OpenSSL of the Linux kit points into the
     // build machine (no certificates there: every server certificate was rejected). The distributions' CA bundles

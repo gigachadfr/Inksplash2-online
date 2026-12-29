@@ -41,3 +41,11 @@ player's code, translated and compiled on their PC like on Windows and Linux, be
   1080p it is at 100 % and the phone heats. Vertices are read in place (`guest_direct`), the copies cost 20 fps.
 - Slower there, do not turn on: the write watch of the guest heap (`INKSPLASH_HEAP_WW`), by signals (Square 22 fps instead of 30) or by
   the kernel (54 instead of 60).
+- Play (`MainActivity.play`) does what the PC launcher does: `Save` brings the newest save from the server and sends it after the game
+  (launcher/cloud.cpp's rules, and its file to the byte: `Pack`), `Online` gets the account's token, the way to the server and the
+  schedules, `GameActivity` gives them to the game. After a crash (Android remembers why the process ended), the log is offered as a report.
+- The game's folder has to be made by the app itself (`Game.folder`): made with adb, Android does not let the app read it. What adb puts
+  in it needs `chmod -R a+rwX`. `cache/` in it: shaders already made for this phone, taken once (`Game.seed`).
+- The certificates are read one by one from `/apex/com.android.conscrypt/cacerts` (hle_ssl.cpp): their names use a hash OpenSSL no longer has.
+- Measured in a Turf War, Walleye Warehouse, alone: 60 fps, GPU at 35 % of 226 MHz. The mobile network kept the UDP port (STUN), so direct
+  links between players should work; a match between two players is still to be tested.

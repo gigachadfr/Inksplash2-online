@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include "osd_paint.h"
+#include "osd_text.h"
 
 extern "C" volatile int g_skip_opening, g_title_phase, g_in_opening, g_skip_hold_ms;   // hle_fs.cpp, hle_hid.cpp
 extern "C" volatile uint64_t g_in_opening_since;
@@ -14,6 +15,7 @@ extern "C" int vk_precompile_recorded_progress(int* done, int* total);   // exec
 extern "C" int vk_shader_backlog(void);   // exec.c: the game's shader work queued or running
 extern "C" int vk_precompile_warmup_progress(int* done, int* total);     // exec.c, INKSPLASH_WARMUP only
 const char* osd_menu_hint();                                              // hle_menu.cpp: how to open it, until it was opened once
+const char* osd_text(int t);                                              // hle_menu.cpp: osd_text.h, in the language of the game
 
 // one rendered text block (banner, fps readout)
 struct OsdBlock { Canvas c; int font_h = 0; uint32_t gen = 0; std::string text; };
@@ -35,7 +37,7 @@ extern "C" const uint32_t* osd_banner(int target_h, int* w, int* h, uint32_t* ge
     std::string t;
     if (g_in_opening) {   // in-game skip (hle_hid.cpp skip_restart): hint for the first 20 s in the opening, countdown while Minus is held
         if (g_skip_hold_ms > 0) {
-            char b[96];
+            char b[160];
             snprintf(b, sizeof b, "Skipping to Great Sky Island in %.1f s... (release Minus to cancel)", (1500 - g_skip_hold_ms) / 1000.0);
             t = b;
         } else if (nvn_present_count() - g_in_opening_since < 600) {
@@ -47,8 +49,8 @@ extern "C" const uint32_t* osd_banner(int target_h, int* w, int* h, uint32_t* ge
     {   // shader precompile progress (exec.c): its own banner while nothing else shows
         int d = 0, n = 0;
         if (t.empty() && vk_precompile_recorded_progress(&d, &n) && n) {   // (cache loads: "Loading", not compiling)
-            char b[96];
-            snprintf(b, sizeof b, "Loading shaders %d %%", d * 100 / n);
+            char b[160];
+            snprintf(b, sizeof b, osd_text(OT_SHADERS), d * 100 / n);
             t = b;
         }
     }
@@ -58,8 +60,8 @@ extern "C" const uint32_t* osd_banner(int target_h, int* w, int* h, uint32_t* ge
         static int shown;   // (hysteresis: on from 12 queued, off under 4)
         shown = q >= 12 || (shown && q >= 4);
         if (t.empty() && shown) {
-            char b[128];
-            snprintf(b, sizeof b, "Compiling shaders: %d left (only slow the first time)", q);
+            char b[192];
+            snprintf(b, sizeof b, osd_text(OT_COMPILING), q);
             t = b;
         }
     }

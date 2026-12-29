@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" /> <!-- (the check for news goes on after a restart) -->
     <uses-permission android:name="android.permission.VIBRATE" /> <!-- (the game's rumble) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" /> <!-- (the Wi-Fi kept awake while playing) -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:glEsVersion="0x00020000" android:required="false" />
 
