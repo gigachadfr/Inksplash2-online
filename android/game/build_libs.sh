@@ -17,7 +17,8 @@ CM="cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cma
 src() { rm -rf "${B:?}/$1"; mkdir -p "$B/$1"; tar -xf "$2" -C "$B/$1" --strip-components=1; }
 if [ ! -f "$P/lib/libSDL3.so" ]; then echo "== SDL3"
   src sdl "$WORK/deps/SDL3-3.2.30.tar.gz"
-  $CM -S "$B/sdl" -B "$B/sdl/b" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF > "$B/sdl.log" 2>&1
+  # (it goes in the APK: no folder of this PC in its messages)
+  $CM -DCMAKE_C_FLAGS="-ffile-prefix-map=$B/=" -S "$B/sdl" -B "$B/sdl/b" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF > "$B/sdl.log" 2>&1
   ninja -C "$B/sdl/b" -j$J install >> "$B/sdl.log" 2>&1; fi
 [ -d "$OUT/java" ] || cp -r "$B/sdl/android-project/app/src/main/java" "$OUT/java"   # (SDL's side of the activity: ../build.sh)
 if [ ! -f "$P/lib/libopus.a" ]; then echo "== Opus"
