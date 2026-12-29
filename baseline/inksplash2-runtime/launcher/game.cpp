@@ -123,6 +123,30 @@ static void rotate_logs(const string& st) {
     for (const char* n : {"splat2.more.log", "splat2.more.prev.log", "splat2.short.log"}) fs::remove(d / n, ec);
 }
 
+// What a report sends, kept apart when the game crashes: the next game starts these logs over. The short log, and the end of the long one
+// (8 MB: the server's limit), in the file it went on in when it is over its cap.
+static string report_file(const char* n) { return state("report") + "/" + n; }
+static void keep_report() {
+    string st = state("");
+    std::error_code ec;
+    fs::remove_all(u8path(state("report")), ec);
+    fs::create_directories(u8path(state("report")), ec);
+    const uintmax_t max = 8u << 20;
+    string more = st + "/splat2.more.log", log = st + "/splat2.log";
+    if (fs::exists(u8path(more), ec) && fs::file_size(u8path(more), ec) > 0) log = more;
+    for (auto& f : {std::make_pair(st + "/splat2.short.log", report_file("splat2.short.log")), std::make_pair(log, report_file("splat2.log"))}) {
+        std::ifstream in(u8path(f.first), std::ios::binary);
+        if (!in) continue;
+        in.seekg(0, std::ios::end);
+        uintmax_t n = (uintmax_t)in.tellg(), from = n > max - 64 ? n - (max - 64) : 0;
+        if (!n) continue;
+        in.seekg((std::streamoff)from);
+        std::ofstream out(u8path(f.second), std::ios::binary);
+        if (from) out << "[report] (start of the log cut)\n";
+        out << in.rdbuf();
+    }
+}
+
 Env game_env() {
     auto hex = [](const ImVec4& c) {
         char b[8];
@@ -161,6 +185,7 @@ void game_start(bool online) {
     G.starting = true;
     G.crashed = false;
     G.code = 0;
+    if (G.report != REPORT_SENDING) G.report = REPORT_NONE;
     {
         std::lock_guard<std::mutex> g(G.mu);
         G.status = "game.preparing";   // (G.status: an i18n.txt key, shown with T())
@@ -240,10 +265,13 @@ void game_start(bool online) {
             G.status.clear();
         }
         G.code = code;
-        G.crashed = (code != 0 && !G.stopped) || sink.crash;
+        bool crashed = (code != 0 && !G.stopped) || sink.crash;
+        if (crashed && G.report != REPORT_SENDING) keep_report(), G.report = REPORT_NONE;   // (while the report of the crash before leaves, its files stay)
+        G.crashed = crashed;
         G.stopped = false;
         G.running = false;
         G.ended = true;
+        plat::on_main([] {});   // (a hidden launcher looks at once, not at its next second)
         cloud_after_game();
     }).detach();
 }
@@ -254,20 +282,16 @@ void game_stop() {
     plat::kill(G.pid);
 }
 
-// the crash report: the short log and the log's end, sent to the server (inksplash2-login -report)
-void send_report() {
-    string st = state(""), sl, on = online_dir();
-    {
-        std::lock_guard<std::mutex> g(G.mu);
-        sl = G.short_log;
-    }
-    std::error_code ec;
-    if (sl.empty()) sl = st + (fs::exists(u8path(st + "/splat2.short.log"), ec) ? "/splat2.short.log" : "/splat2.log");   // (the last game, from the diagnostics page)
-    job_start(T("game.report"), [st, sl, on](Job& j) -> int {
-        vector<string> argv = {ipath(I.login), "-server", I.server, "-state", on, "-report", sl};
-        if (sl != st + "/splat2.log") argv.insert(argv.end(), {"-report", st + "/splat2.log"});
-        int rc = job_run(j, argv);
-        j.push(T(rc == 0 ? "game.report_ok" : "game.report_fail"));
-        return rc;
-    });
+// The report, sent to the server (inksplash2-login -report) by a thread of its own: after a game the job strip is often taken again at once
+// by the build or the shaders it had interrupted.
+void send_report(bool last_crash) {
+    if (G.report.exchange(REPORT_SENDING) == REPORT_SENDING) return;
+    string on = online_dir();   // (of the account in use now)
+    std::thread([on, last_crash] {
+        if (!last_crash) keep_report();
+        int rc = plat::run({ipath(I.login), "-server", I.server, "-state", on, "-report", report_file("splat2.short.log"), "-report", report_file("splat2.log")}, {}, "",
+                           [](const string& l) { lg("report: %s", l.c_str()); });
+        G.report = rc == 0 ? REPORT_SENT : REPORT_FAILED;
+        plat::on_main([rc] { report_done(rc == 0); });
+    }).detach();
 }

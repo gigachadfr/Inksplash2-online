@@ -34,6 +34,7 @@ bool replay_is_shift();
 enum ToastKind { TK_INFO, TK_OK, TK_BAD };
 void toast(ToastKind k, const string& text, const char* icon = nullptr, ImVec4 colour = ImVec4(0, 0, 0, 0));
 void show_window();          // back from the task bar, the clock's icon or behind another window
+void window_to_front();      // the same, over every other window until it has been seen
 void quit_launcher();
 bool window_in_use();        // shown and in front
 
@@ -154,6 +155,9 @@ void questions_init();
 void questions_frame();              // keyboard and mouse opponents (once), the shaders before a game
 void play_game(bool online);              // the Play button: that question first when it is due
 bool play_asks();                    // the game waits for its answer
+void crash_seen();                   // the game has just crashed: its report leaves by itself, or the question in front of everything
+void report_done(bool ok);           // (game.cpp: the report has left, or not)
+bool report_can();                   // someone is signed in to a server
 void settings_category(const string& id);
 
 // ---------------------------------------------------------------- settings.cpp, controls.cpp, tools.cpp

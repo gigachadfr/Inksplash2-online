@@ -102,6 +102,13 @@ void telemetry_ask() {   // once; the same weight for both answers
     ImGui::PopStyleVar();
 }
 void telemetry_page() {
+    set_card("p0", "crash.title", COL_PINK);
+    label_dim(T("crash.what"));
+    gap(4);
+    int how = C.get("crash_send") == "auto", now = how;
+    segmented("crash", {T("crash.ask_me"), T("crash.auto")}, &how);
+    if (how != now) C.set("crash_send", how ? "auto" : "");
+    card_end();
     set_card("p1", "tele.title", theme().a);
     label_dim(T("tele.what"));
     label_dim(T("tele.not"));
@@ -211,8 +218,8 @@ void diagnostics_page() {
     set_card("d4", "diag.help", COL_PINK);
     label_dim(T("diag.help_h"));
     gap(2);
-    ImGui::BeginDisabled(!account().in || I.server.empty() || job_busy());
-    if (btn(T("home.send_report"), ICO_PAPER_PLANE_TILT, B_INK)) send_report();
+    ImGui::BeginDisabled(!report_can() || G.running || G.report == REPORT_SENDING);
+    if (btn(T("home.send_report"), ICO_PAPER_PLANE_TILT, B_INK)) send_report(false);
     ImGui::EndDisabled();
     if (!account().in) tip(T("home.not_signed_in"));
     flow(T("diag.copy"));

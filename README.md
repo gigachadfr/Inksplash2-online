@@ -101,7 +101,7 @@ inked: today, this week, all time; League Battle teams), match replays, server s
   `/online`, `/rotation`, `/salmon`, `/splatfest`, `/profile`, `/status`.
 
 **Launcher**
-- Sign-in, settings, updates, crash reports; **shader cache** export / import as one `.inkshaders` file (Tools), to keep
+- Sign-in, settings, updates, crash reports (asked after a crash, or sent by themselves); **shader cache** export / import as one `.inkshaders` file (Tools), to keep
   it when you change PC or install; the game's extra `INKSPLASH_*` options in Settings → Advanced.
 - **Move the install** to another folder or drive (Tools): shortcuts follow, saves and account stay where they are, and the
   game is not compiled again.

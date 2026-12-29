@@ -414,6 +414,34 @@ void show_window() {
     g_hidden = false;
     anim::wake(0.5f);
 }
+// A window that wants the front is often refused it (Windows: only flashes in the task bar; Wayland: the same). So: kept over all the others until
+// it has the keyboard, and on Wayland, which has no such thing, opened again when it did not get it, as a new window does.
+static double g_front_at = 0;
+void window_to_front() {
+    SDL_SetWindowAlwaysOnTop(g_win, true);
+    show_window();   // (not SDL_HINT_FORCE_RAISEWINDOW: on Windows it takes a maximized window out of that state)
+    if (!window_in_use()) SDL_FlashWindow(g_win, SDL_FLASH_UNTIL_FOCUSED);
+    g_front_at = anim::now();
+}
+static void front_frame() {
+    if (g_front_at == 0) return;
+    if (window_in_use()) {
+        SDL_SetWindowAlwaysOnTop(g_win, false);
+        SDL_FlashWindow(g_win, SDL_FLASH_CANCEL);
+        g_front_at = 0;
+        return;
+    }
+    static double again = 0;
+    const char* v = SDL_GetCurrentVideoDriver();
+    if (again != g_front_at && v && !strcmp(v, "wayland")) {
+        anim::wake(0.3f);
+        if (anim::now() - g_front_at < 0.6) return;
+        again = g_front_at;
+        SDL_HideWindow(g_win);
+        SDL_ShowWindow(g_win);
+        SDL_RaiseWindow(g_win);
+    }
+}
 static void hide_window() {
     if (plat::tray_visible()) SDL_HideWindow(g_win), g_hidden = true;
     else SDL_MinimizeWindow(g_win);   // (no icon next to the clock on this system: it stays in the task bar)
@@ -551,13 +579,15 @@ static void follow_game() {
     if (running && !was && C.on("hide_on_play", true)) hide_window();
     if (!running && !G.starting && was) {
         if (g_quit_after_game && !G.crashed) quit_launcher();
-        else if (C.on("hide_on_play", true) || G.crashed) show_window();
+        else if (G.crashed) crash_seen();
+        else if (C.on("hide_on_play", true)) show_window();
         g_quit_after_game = false;
     }
     was = running;
 }
 static void background_work() {   // (window shown or not)
     follow_game();
+    front_frame();
     settings_frame();
     plat::desktop_pump();
     net::pump();
@@ -577,7 +607,7 @@ static void shot_menu() {   // (test pictures: --menu NAME)
     const string& m = g_shot_menu;
     if (m == "close") g_asked_close = true;
     if (m == "perf") telemetry_ask();
-    if (m == "cross" || m == "shaders") questions_frame();
+    if (m == "cross" || m == "shaders" || m == "crash") questions_frame();
     static bool once = true;
     if (!once) return;
     once = false;
@@ -697,6 +727,10 @@ string launcher_relaunch_target() {
 }
 void launcher_end() {
     plat::tray_hide();
+    if (G.report == REPORT_SENDING) {   // (closed right after "Send": a report has ten seconds to leave)
+        SDL_HideWindow(g_win);
+        for (int i = 0; i < 100 && G.report == REPORT_SENDING; i++) SDL_Delay(100);
+    }
     net::stop();
     tex_stop();
     pages_free();

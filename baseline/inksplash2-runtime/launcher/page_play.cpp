@@ -400,22 +400,22 @@ void banners() {
             ImGui::SameLine();
             if (btn(T("prep.later"), nullptr, B_GHOST, ImVec2(0, 0), true)) C.set("prep", "0"), toast(TK_INFO, T("prep.later_h"));
         });
-    if (G.ended && G.crashed && !G.running && !G.starting) {
+    if (G.ended && G.crashed && !G.running && !G.starting) {   // (what the question left open, or became)
+        int rep = G.report;
         string sl;
         {
             std::lock_guard<std::mutex> g(G.mu);
             sl = G.short_log;
         }
-        banner("b_crash", COL_BAD, ICO_BUG, TF("home.crash", (int)G.code), TF("home.log", sl.c_str()), [](float) {
-            if (account().in && !I.server.empty()) {
-                ImGui::BeginDisabled(job_busy());
-                if (btn(T("home.send_report"), ICO_PAPER_PLANE_TILT, B_DANGER, ImVec2(0, 0), true)) send_report();
-                ImGui::EndDisabled();
+        string what = rep == REPORT_SENDING ? T("game.report") : rep == REPORT_SENT ? T("game.report_ok") : rep == REPORT_FAILED ? T("game.report_fail") : TF("home.log", sl.c_str());
+        banner("b_crash", COL_BAD, ICO_BUG, TF("home.crash", (int)G.code), what, [rep](float) {
+            if (report_can() && (rep == REPORT_NONE || rep == REPORT_FAILED)) {
+                if (btn(T(rep == REPORT_FAILED ? "c.retry" : "home.send_report"), ICO_PAPER_PLANE_TILT, B_DANGER, ImVec2(0, 0), true)) send_report(true);
                 ImGui::SameLine();
             }
             if (btn(T("home.open_folder"), ICO_FOLDER_OPEN, B_SOFT, ImVec2(0, 0), true)) plat::open_path(state(""));
             ImGui::SameLine();
-            if (btn(T("home.ignore"), nullptr, B_GHOST, ImVec2(0, 0), true)) G.ended = false;
+            if (btn(T(rep == REPORT_SENT ? "c.close" : "home.ignore"), nullptr, B_GHOST, ImVec2(0, 0), true)) G.ended = false;
         });
     }
 }

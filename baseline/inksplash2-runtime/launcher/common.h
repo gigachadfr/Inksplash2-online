@@ -219,13 +219,15 @@ struct Game {
     std::atomic<intptr_t> pid{0};
     std::atomic<int> code{0};
     std::mutex mu;
+    std::atomic<int> report{0};       // the crash report: REPORT_...
     string status, link, short_log;   // link: the Discord sign-in page while inksplash2-login waits
     vector<string> lines;             // inksplash2-login's output
 };
 extern Game G;
 void game_start(bool online);
 void game_stop();
-void send_report();
+enum { REPORT_NONE, REPORT_SENDING, REPORT_SENT, REPORT_FAILED };
+void send_report(bool last_crash);   // the logs kept when the game crashed, else those of the last game as they are now
 string account_name();   // online/account.txt name= (never the token)
 bool signed_in();
 void settings_env(Env& env);   // settings.cpp: the launcher's settings as environment variables
