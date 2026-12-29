@@ -68,6 +68,7 @@ type device struct {
 	created    time.Time
 	credential string
 	name       string
+	app        bool // (the Android app asked: the last page leads back to it)
 }
 
 const credentialTTL = 180 * 24 * time.Hour
@@ -169,12 +170,26 @@ func page(rw http.ResponseWriter, lang, title, body string) {
 // pageMsg: page() with a title and a sentence of the catalog (i18n.txt; its %s, arg, in bold)
 func pageMsg(rw http.ResponseWriter, r *http.Request, titleKey, textKey string, arg ...string) {
 	L := langOf(r)
+	page(rw, L, tr(L, titleKey), msgBody(L, textKey, arg...))
+}
+
+func msgBody(L, textKey string, arg ...string) string {
 	body := html.EscapeString(tr(L, textKey))
 	if len(arg) > 0 {
 		a, b := trSplit(L, textKey)
 		body = html.EscapeString(a) + "<b>" + html.EscapeString(arg[0]) + "</b>" + html.EscapeString(b)
 	}
-	page(rw, L, tr(L, titleKey), "<p>"+body+"</p>")
+	return "<p>" + body + "</p>"
+}
+
+// pageSignedIn: the end of a sign-in started by the launcher or by the Android app (a link that brings it back in front)
+func pageSignedIn(rw http.ResponseWriter, r *http.Request, d *device, textKey, name string) {
+	L := langOf(r)
+	if !d.app {
+		page(rw, L, tr(L, "page.ok"), msgBody(L, textKey, name))
+		return
+	}
+	page(rw, L, tr(L, "page.ok"), msgBody(L, "app.signed_in", name)+`<a class="btn big" href="inksplash2://open">`+html.EscapeString(tr(L, "app.return"))+`</a>`)
 }
 
 // ---- device flow
@@ -191,9 +206,13 @@ func (w *Web) newDevice(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
 		return
 	}
-	w.devices[code] = &device{created: time.Now()}
+	w.devices[code] = &device{created: time.Now(), app: appVersion(r) != ""}
 	w.mu.Unlock()
-	writeJSON(rw, 200, map[string]string{"code": code, "login_url": w.baseURL + "/login?device=" + code})
+	out := map[string]string{"code": code, "login_url": w.baseURL + "/login?device=" + code}
+	if w.clientID != "" && !w.devLogin { // (without our page in between: the app has already said what follows)
+		out["start_url"] = w.baseURL + "/auth/discord/start?device=" + code
+	}
+	writeJSON(rw, 200, out)
 }
 
 func (w *Web) pollDevice(rw http.ResponseWriter, r *http.Request) {
@@ -294,7 +313,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 	go w.refreshAvatar(*acc) // (the picture may have changed)
 	go w.syncDiscordFriends(*acc, token)
 	log.Printf("[web] %s logged in with Discord (pid %d)", acc.Name, acc.PID)
-	pageMsg(rw, r, "page.ok", "page.ok_text", acc.Name)
+	pageSignedIn(rw, r, d, "page.ok_text", acc.Name)
 }
 
 func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
@@ -319,7 +338,7 @@ func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
 	d.credential = w.store.IssueCredential(acc, credentialTTL)
 	d.name = acc.Name
 	w.mu.Unlock()
-	pageMsg(rw, r, "page.ok", "page.ok_local", acc.Name)
+	pageSignedIn(rw, r, d, "page.ok_local", acc.Name)
 }
 
 // Switch nicknames: at most 10 characters

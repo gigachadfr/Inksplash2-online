@@ -1,0 +1,27 @@
+package eu.gigachad.inksplash2;
+
+import android.app.Application;
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** What the whole app shares: its settings (the "set" preferences), kept while it is closed. */
+public class App extends Application {
+    static App me;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        me = this;
+        Notes.channels(this);
+        Watch.plan(this);
+    }
+
+    static SharedPreferences kept() { return me.getSharedPreferences("app", Context.MODE_PRIVATE); }
+
+    /** The choices of the settings page (/app, appmode.js), with their first values. */
+    static String get(String key) {
+        String first = key.equals("turn") ? "auto" : key.equals("note_online") ? "0" : "1";
+        return kept().getString("set_" + key, first);
+    }
+    static boolean on(String key) { return "1".equals(get(key)); }
+    static void set(String key, String value) { kept().edit().putString("set_" + key, value).apply(); }
+}

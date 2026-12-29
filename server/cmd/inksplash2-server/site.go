@@ -124,6 +124,7 @@ var siteFuncs = template.FuncMap{
 		}
 		return m
 	},
+	"list":      func(v ...any) []any { return v },
 	"blankLine": func() festLine { return festLine{Speaker: "Left", Emotion: "Talk"} },
 	"has":       func(p string) bool { _, err := fs.Stat(siteFS, "site/static/"+p); return err == nil },
 	"kindIcon": func(kind string) string {
@@ -143,7 +144,7 @@ func assetURL(p string) string { return "/static/" + p + "?v=" + assetVersion }
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
 var assetVersion = func() string {
 	h := sha256.New()
-	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js", "site/static/replay.js"} {
+	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js", "site/static/replay.js", "site/static/app.css", "site/static/appmode.js"} {
 		b, _ := siteFS.ReadFile(f)
 		h.Write(b)
 	}
@@ -186,6 +187,7 @@ type sitePage struct {
 	CSRF       string
 	Flash      string
 	Site       string
+	App        bool // (appmode.go: shown by the Android app)
 	Data       any
 }
 
@@ -258,7 +260,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	if _, ok := catalog[title]; ok {
 		title = tr(lang, title)
 	}
-	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI()}
+	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI(), App: appVersion(r) != ""}
 	if a, sess := w.sessionAccount(r); a != nil {
 		v := w.view(a, false)
 		p.Me, p.CSRF, p.Admin = &v, w.csrfToken(sess), w.isAdmin(a)
@@ -278,7 +280,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 		return
 	}
 	siteHeaders(rw)
-	rw.Header().Set("Vary", "Accept-Language, Cookie")
+	rw.Header().Set("Vary", "Accept-Language, Cookie, User-Agent")
 	rw.Header().Set("Content-Language", lang)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
@@ -362,7 +364,8 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 		}
 	})
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
-	w.replayRoutes(mux) // (replayview.go)
+	w.replayRoutes(mux)  // (replayview.go)
+	w.appModeRoutes(mux) // (appmode.go: the Android app)
 	mux.HandleFunc("GET /plaza", w.pagePlaza)
 	mux.HandleFunc("GET /classements", w.pageRankings)
 	mux.HandleFunc("GET /admin/festivals", w.pageAdminFests)

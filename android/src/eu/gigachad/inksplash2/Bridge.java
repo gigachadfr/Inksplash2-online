@@ -1,0 +1,26 @@
+package eu.gigachad.inksplash2;
+
+import android.webkit.JavascriptInterface;
+
+/** window.Inksplash: what our pages may ask of the app (appmode.js). Only our own server's pages are ever shown (MainActivity). */
+final class Bridge {
+    private final MainActivity a;
+    Bridge(MainActivity a) { this.a = a; }
+
+    @JavascriptInterface public String ui() { return a.edges; }
+    @JavascriptInterface public void menu(boolean open) { a.runOnUiThread(() -> a.menu(open)); }
+    @JavascriptInterface public void tick() { a.runOnUiThread(a::tick); }
+    @JavascriptInterface public String get(String key) { return App.get(key); }
+    @JavascriptInterface public void set(String key, String value) {
+        App.set(key, value);
+        if (key.equals("turn")) a.runOnUiThread(a::turn);
+    }
+    @JavascriptInterface public String device() { return Device.json(a); }
+    @JavascriptInterface public boolean notesAllowed() { return Notes.allowed(a); }
+    @JavascriptInterface public void askNotes() { a.runOnUiThread(() -> a.askNotes(true)); }
+    @JavascriptInterface public void copy(String text) { a.runOnUiThread(() -> a.copy(text)); }
+    @JavascriptInterface public void share(String url, String title) { a.runOnUiThread(() -> a.share(url, title)); }
+    @JavascriptInterface public void signOut() { Account.forget(); }
+    /** "started", or "none": the game is not on Android. */
+    @JavascriptInterface public String play() { return "none"; }
+}

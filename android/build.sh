@@ -1,0 +1,47 @@
+#!/bin/bash
+# build.sh [debug] : the Android app, without Gradle: Android's own tools and nothing else (README.md).
+#   SDK    a folder with build-tools/ and platform-36/android.jar;  OUT  where the app goes (default out/)
+#   debug  a second app beside the real one ("Inksplash2 dev"), for a server of one's own at BASE (default http://127.0.0.1:8444)
+# The signing key lives outside the repository, in ~/.local/share/inksplash2-android: whoever has it can replace the app on every
+# phone, and without it no update installs. Back it up.
+set -euo pipefail
+cd "$(dirname "$0")"
+SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} KIND=${1:-release} OUT=${OUT:-$PWD/out}
+T=$SDK/build-tools J=$SDK/platform-36/android.jar KEYS=$HOME/.local/share/inksplash2-android
+VERSION=1.0 CODE=$(git rev-list --count HEAD)
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$OUT" "$W/res" "$W/gen/eu/gigachad/inksplash2" "$W/classes"
+cp -r res/. "$W/res"
+
+PKG=eu.gigachad.inksplash2 NAME=Inksplash2 DEBUG=false BASE_=https://splat.giga-chad.eu CLEAR=false
+[ "$KIND" = debug ] && PKG=$PKG.dev NAME="Inksplash2 dev" DEBUG=true BASE_=${BASE:-http://127.0.0.1:8444} CLEAR=true
+python3 strings.py "$W/res" "$NAME" "$CLEAR"
+cat > "$W/gen/eu/gigachad/inksplash2/Cfg.java" <<J
+package eu.gigachad.inksplash2;
+final class Cfg {
+    static final String BASE = "$BASE_", VERSION = "$VERSION", AGENT = "InksplashApp/$VERSION (Android)";
+    static final boolean DEBUG = $DEBUG;
+    static String AGENT_OF(String web) { return web + " InksplashApp/$VERSION"; }
+}
+J
+"$T/aapt2" compile --dir "$W/res" -o "$W/res.zip"
+EXTRA=(); [ "$KIND" = debug ] && EXTRA=(--rename-manifest-package "$PKG" --debug-mode)
+"$T/aapt2" link -I "$J" --manifest AndroidManifest.xml --java "$W/gen" --min-sdk-version 29 --target-sdk-version 36 \
+    --version-code "$CODE" --version-name "$VERSION" "${EXTRA[@]}" -o "$W/app.apk" "$W/res.zip"
+JH=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
+"$JH/bin/javac" -Xlint:all,-deprecation,-options,-serial,-this-escape -source 17 -target 17 -classpath "$J" -d "$W/classes" $(find src "$W/gen" -name '*.java')
+PATH="$JH/bin:$PATH" "$T/d8" --release --min-api 29 --lib "$J" --output "$W" $(find "$W/classes" -name '*.class')
+(cd "$W" && python3 -c "import zipfile; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); z.write('classes.dex')")
+"$T/zipalign" -f -p 4 "$W/app.apk" "$W/aligned.apk"
+if [ ! -f "$KEYS/release.jks" ]; then
+    mkdir -p "$KEYS"; chmod 700 "$KEYS"
+    (umask 077; head -c 32 /dev/urandom | base64 | tr -d '/+=\n' > "$KEYS/password")
+    "$JH/bin/keytool" -genkeypair -keystore "$KEYS/release.jks" -storetype PKCS12 -storepass:file "$KEYS/password" -alias inksplash2 \
+        -keyalg RSA -keysize 4096 -validity 14600 -dname "CN=Inksplash2" 2>/dev/null
+    chmod 600 "$KEYS/release.jks"; echo "new signing key in $KEYS: back it up"
+fi
+F=$OUT/Inksplash2$([ "$KIND" = debug ] && echo -dev || true).apk
+PATH="$JH/bin:$PATH" "$T/apksigner" sign --ks "$KEYS/release.jks" --ks-pass "file:$KEYS/password" --ks-key-alias inksplash2 --v1-signing-enabled false --out "$F" "$W/aligned.apk"
+rm -f "$F.idsig"
+echo "$F $(stat -c %s "$F") bytes, version $VERSION ($CODE)"
+[ "$KIND" = debug ] || PATH="$JH/bin:$PATH" "$T/apksigner" verify --print-certs "$F" | sed -n 's/.*SHA-256 digest: /certificate SHA-256 /p'

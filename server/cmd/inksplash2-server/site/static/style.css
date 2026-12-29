@@ -8,6 +8,7 @@
   --line: rgba(255, 255, 255, .1); --soft: rgba(255, 255, 255, .055); --deep: rgba(9, 6, 17, .5);
   --grad: linear-gradient(90deg, var(--ink), var(--ink2));
   --r: 20px; --bar: 0px; --pad: 22px;
+  --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); /* (the notch, the gesture bar; the Android app sets them itself) */
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -653,9 +654,9 @@ table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2)
 
 /* ---- a phone: the tabs at the bottom, icons alone, all of them in the width of the screen */
 @media (max-width: 760px) {
-  :root { --pad: 12px; --bar: calc(66px + max(10px, env(safe-area-inset-bottom, 0px))); --r: 18px; }
+  :root { --pad: 12px; --bar: calc(66px + max(10px, var(--sab))); --r: 18px; }
   html { scroll-padding-top: 68px; }
-  .head { height: auto; min-height: 60px; padding: calc(8px + env(safe-area-inset-top, 0px)) var(--pad) 6px; gap: 10px; }
+  .head { height: auto; min-height: 60px; padding: calc(8px + var(--sat)) var(--pad) 6px; gap: 10px; }
   .head::before { /* what scrolls under it fades out */
     inset: 0 0 -14px; border: 0; box-shadow: none; background: none; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
     -webkit-mask: linear-gradient(#000 62%, transparent); mask: linear-gradient(#000 62%, transparent);
@@ -666,7 +667,7 @@ table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2)
   .head-title { display: flex; align-items: center; gap: 14px; min-width: 0; }
   .title { font-size: 1.45rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav {
-    position: fixed; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom, 0px)); height: 60px; gap: 0; padding: 5px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .14);
+    position: fixed; left: 10px; right: 10px; bottom: max(10px, var(--sab)); height: 60px; gap: 0; padding: 5px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .14);
     background: rgba(33, 25, 52, .84); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4); box-shadow: 0 8px 30px rgba(5, 3, 12, .65);
   }
   .nav::after { display: block; width: 120px; height: 58px; border-radius: 21px; }

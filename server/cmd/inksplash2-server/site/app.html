@@ -1,0 +1,33 @@
+{{define "note"}}<label class="opt"><span><b>{{t (print "ntype." .)}}</b><small>{{t (print "ntype." . "_h")}}</small></span><input type="checkbox" role="switch" class="switch" data-set="note_{{.}}"></label>{{end}}
+
+{{define "content"}}
+{{/* the settings of the Android app (appmode.go): what they change is in the phone, appmode.js asks the app */}}
+<div class="grid2 app-set">
+<section class="card">
+  <h2 class="sticker">{{t "app.notes"}}</h2>
+  <p class="note-off" data-notes-off hidden>{{icon "warning-circle"}}<span>{{t "app.notes_off"}}</span><button class="btn" type="button" data-allow>{{t "app.allow"}}</button></p>
+  <div class="opts">{{range list "request" "accepted" "online" "order" "fest" "news"}}{{template "note" .}}{{end}}</div>
+  <p class="muted small">{{t "app.notes_late"}}{{if not .Me}} {{t "app.notes_login"}}{{end}}</p>
+</section>
+<div>
+<section class="card">
+  <h2 class="sticker orange">{{t "app.display"}}</h2>
+  <div class="opts">
+    <div class="opt"><span><b>{{t "app.turn"}}</b></span>
+      <div class="seg text">{{range list "auto" "up" "side"}}<label><input type="radio" name="turn" value="{{.}}" data-set="turn"><span>{{t (print "app.turn_" .)}}</span></label>{{end}}</div></div>
+    <label class="opt"><span><b>{{t "app.buzz"}}</b><small>{{t "app.buzz_h"}}</small></span><input type="checkbox" role="switch" class="switch" data-set="buzz"></label>
+  </div>
+  <h3>{{t "nav.language"}}</h3>
+  <ul class="langs">{{range langs}}<li><a href="/langue?l={{.Code}}&amp;r=/app" lang="{{.Code}}" hreflang="{{.Code}}"{{if eq .Code $.Lang}} aria-current="true"{{end}}>{{flag .Flag}}<span>{{.Name}}</span></a></li>{{end}}</ul>
+</section>
+<section class="card" id="device">
+  <h2 class="sticker purple">{{t "app.device"}}</h2>
+  <p class="muted">{{t "app.device_h"}}</p>
+  <dl class="device" data-device>
+    {{range list "model" "system" "cpu" "gpu" "ram" "disk" "screen" "app"}}<div><dt>{{t (print "app.d_" .)}}</dt><dd data-k="{{.}}">…</dd></div>{{end}}
+  </dl>
+  <button class="btn ghost" type="button" data-copy-device data-done="{{t "friends.copied"}}">{{icon "copy"}}<span>{{t "friends.copy"}}</span></button>
+</section>
+</div>
+</div>
+{{end}}

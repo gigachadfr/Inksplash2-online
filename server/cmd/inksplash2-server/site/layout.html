@@ -11,11 +11,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap">
 <link rel="stylesheet" href="{{asset "style.css"}}">
-<script src="{{asset "app.js"}}" defer></script>
+{{if .App}}<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "appmode.js"}}"></script>
+{{end}}<script src="{{asset "app.js"}}" defer></script>
 {{if eq .Nav "admin"}}<script src="{{asset "admin.js"}}" defer></script>{{end}}
 {{if eq .Nav "replay"}}<script src="{{asset "replay.js"}}" defer></script>{{end}}
 </head>
-<body{{if eq .Nav "home"}} class="home"{{end}}>
+<body class="{{if eq .Nav "home"}}home{{end}}{{if .App}} app{{end}}">
 {{icons}}
 <div class="bg" aria-hidden="true"></div>
 {{/* the bar at the top; on a phone its tabs are icons alone at the bottom of the screen (style.css) */}}
@@ -34,12 +36,14 @@
     {{if .Admin}}{{template "tab" dict "To" "/admin/festivals" "Icon" "gear-six" "Text" "Admin" "On" (eq .Nav "admin") "Class" "wide-only"}}{{end}}
   </nav>
   <div class="who">
-    <details class="drop lang">
+    {{if .App}}{{if or (eq .Nav "replay") (eq .Nav "profil")}}<button class="round" type="button" data-share="{{.Title}}" title="{{t "app.share"}}" aria-label="{{t "app.share"}}">{{icon "paper-plane-tilt"}}</button>{{end}}
+    <a class="round" href="/app" title="{{t "app.settings"}}" aria-label="{{t "app.settings"}}"{{if eq .Nav "app"}} aria-current="page"{{end}}>{{icon "gear-six"}}</a>
+    {{else}}<details class="drop lang">
       <summary title="{{t "nav.language"}}" aria-label="{{t "nav.language"}} : {{curLang.Name}}">{{flag curLang.Flag}}</summary>
       <ul>{{range langs}}
         <li><a href="/langue?l={{.Code}}&amp;r={{$.Path}}" lang="{{.Code}}" hreflang="{{.Code}}"{{if eq .Code $.Lang}} aria-current="true"{{end}}>{{flag .Flag}}<span>{{.Name}}</span></a></li>{{end}}
       </ul>
-    </details>
+    </details>{{end}}
     {{if .Me}}
     <details class="drop me">
       <summary aria-label="{{.Me.Name}}">{{template "face" .Me}}<span>{{.Me.Name}}</span>{{icon "caret-down"}}</summary>

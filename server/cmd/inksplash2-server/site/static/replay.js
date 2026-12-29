@@ -133,7 +133,8 @@
     if (!data) return;
     var r = window.devicePixelRatio || 1;
     W = canvas.parentNode.clientWidth;
-    H = Math.max(parseFloat(getComputedStyle(canvas.parentNode).minHeight) || 0, Math.min(W * box.h / box.w, Math.max(320, window.innerHeight * .72)));
+    var room = getComputedStyle(canvas.parentNode);
+    H = Math.max(parseFloat(room.minHeight) || 0, Math.min(parseFloat(room.maxHeight) || 1e9, W * box.h / box.w, Math.max(320, window.innerHeight * .72)));
     canvas.style.height = H + "px";
     canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
     ctx.setTransform(r, 0, 0, r, 0, 0);
