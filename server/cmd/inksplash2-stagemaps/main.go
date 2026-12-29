@@ -3,7 +3,7 @@
 //	inksplash2-stagemaps -out DATA/stage-maps ROMFS...
 //
 // Drawn in flat colours from the simplified model every stage has for the game's own map (Model/Fld_<code>.*.szs:
-// Yaz0 > SARC > FRES, model Fld_<code>_Map: ground, slopes, walls, fences), out of the player's own game files. Like the stages'
+// Yaz0 > SARC > FRES, model Fld_<code>_Map: ground, slopes, walls, fences; the Salmon Run stages from their collision, kcl.go), out of the player's own game files. Like the stages'
 // screenshots, the pictures stay on the server, never in git. Two pictures per map code, their area in the name (x to the
 // right, z down, in the game's units: those of the replays):
 //
@@ -77,15 +77,15 @@ func yaz0(b []byte) ([]byte, error) {
 	return out, nil
 }
 
-// fres: the archive's file that starts with "FRES"
-func fres(b []byte) []byte {
+// inside: the archive's file that starts with magic ("FRES": the models; kclMagic: the collision)
+func inside(b []byte, magic string) []byte {
 	if len(b) < 0x20 || string(b[:4]) != "SARC" {
 		return nil
 	}
 	data, n := int(le.Uint32(b[12:])), int(le.Uint16(b[0x1a:]))
 	for i := 0; i < n; i++ {
 		e := b[0x20+16*i:]
-		if f := b[data+int(le.Uint32(e[8:])) : data+int(le.Uint32(e[12:]))]; len(f) > 0x100 && string(f[:4]) == "FRES" {
+		if f := b[data+int(le.Uint32(e[8:])) : data+int(le.Uint32(e[12:]))]; len(f) > 0x100 && string(f[:4]) == magic {
 			return f
 		}
 	}
@@ -175,7 +175,7 @@ const (
 
 type sample struct {
 	h    float32
-	kind uint8 // 0 nothing, 1 ground, 2 slope, 3 wall, 4 fence
+	kind uint8 // 0 nothing, 1 ground, 2 slope, 3 wall, 4 fence, 5 sand
 }
 
 func kindOf(material string) uint8 {
@@ -186,6 +186,8 @@ func kindOf(material string) uint8 {
 		return 2
 	case strings.Contains(material, "Fence"):
 		return 4
+	case material == "Sand":
+		return 5
 	}
 	return 1
 }
@@ -196,7 +198,7 @@ func draw(tris []triangle) (drawn, relief *image.NRGBA, area [4]int, ground floa
 	for _, t := range tris {
 		for _, p := range t.p {
 			x0, x1, z0, z1 = min(x0, p[0]), max(x1, p[0]), min(z0, p[2]), max(z1, p[2])
-			if kindOf(t.kind) < 3 {
+			if k := kindOf(t.kind); k < 3 || k == 5 {
 				low, high = min(low, p[1]), max(high, p[1])
 			}
 		}
@@ -232,7 +234,7 @@ func draw(tris []triangle) (drawn, relief *image.NRGBA, area [4]int, ground floa
 		}
 	}
 	for _, s := range top {
-		if s.kind == 1 || s.kind == 2 {
+		if s.kind == 1 || s.kind == 2 || s.kind == 5 {
 			ground += 1 / (k * k)
 		}
 	}
@@ -259,6 +261,8 @@ func draw(tris []triangle) (drawn, relief *image.NRGBA, area [4]int, ground floa
 			if (x+y)/(2*super)%3 == 0 {
 				c, light = [3]float64{150, 142, 176}, .4
 			}
+		case 5:
+			c, light = [3]float64{86 + 50*level, 78 + 44*level, 70 + 36*level}, light-.03
 		case 2: // stripes along the slope's level lines
 			if int(math.Floor(float64(s.h)/7))&1 == 0 {
 				c, light = [3]float64{ground[0] + 15, ground[1] + 14, ground[2] + 17}, light+.1
@@ -348,11 +352,14 @@ func one(file, code, out string) (float64, error) {
 	if b, err = yaz0(b); err != nil {
 		return 0, err
 	}
-	f := fres(b)
+	f := inside(b, "FRES")
 	if f == nil {
 		return 0, errors.New("no model file inside")
 	}
 	tris, err := mapModel(f, code)
+	if k := inside(b, kclMagic); err != nil && k != nil && strings.HasPrefix(code, "Shake") { // (Salmon Run)
+		tris, err = collision(k)
+	}
 	if err != nil {
 		return 0, err
 	}
