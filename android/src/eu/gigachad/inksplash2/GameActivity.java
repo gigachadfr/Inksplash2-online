@@ -1,21 +1,38 @@
 package eu.gigachad.inksplash2;
 
+import android.app.AlertDialog;
+import android.os.Build;
 import android.os.Bundle;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileReader;
 import java.io.IOException;
+import java.util.Locale;
 import org.libsdl.app.SDL;
 import org.libsdl.app.SDLActivity;
 
 /** The game's screen: SDL's activity around the library made from the player's files (Game), in a process of its own. */
 public final class GameActivity extends SDLActivity {
     private File lib;
+    private TouchPad pad;
+
+    /** What the PC launcher gives the game, with a phone's picture size: 720p, the console's own in the hand. env.txt and the menu win. */
+    private static final String[] DEFAULTS = {
+        "INKSPLASH_LIFT_ALL=1", "INKSPLASH_NVN_INT=0=53", "INKSPLASH_FPS=0", "INKSPLASH_AUX=bypass", "INKSPLASH_SHADOW_SCALE=1",
+        "INKSPLASH_RES_SCALE=0.67", "LARECOMP_SYNC_SHADERS=persistent", "LARECOMP_OCCLUSION=real", "INKSPLASH_RPC=0",
+    };
 
     @Override protected void onCreate(Bundle state) {
         try {
@@ -27,6 +44,9 @@ public final class GameActivity extends SDLActivity {
             Os.setenv("XDG_DATA_HOME", getFilesDir().getPath(), true);
             Os.setenv("XDG_CACHE_HOME", getCacheDir().getPath(), true);
             Os.setenv("TMPDIR", getCacheDir().getPath(), true);
+            for (String l : DEFAULTS) set(l);
+            String lang = Locale.getDefault().getLanguage();
+            Os.setenv("INKSPLASH_LANG", " fr de it es nl ru ja ".contains(" " + lang + " ") ? lang : "en", true);
             env(new File(d, "env.txt"));
             Os.setenv("INKSPLASH_CWD", Game.state(this).getPath(), true);   // (its cache/ goes there)
             File log = Game.log(this);
@@ -42,15 +62,60 @@ public final class GameActivity extends SDLActivity {
             return;
         }
         super.onCreate(state);
+        if (mLayout == null) return;   // (SDL shows its own error)
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        bars();
+        pad = new TouchPad(this);
+        mLayout.addView(pad, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pad.show(true);
+        if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::pause);
     }
 
+    /** The whole screen for the game; Android's bars come with a slide from the edge. */
+    @SuppressWarnings("deprecation")
+    private void bars() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
+    @Override protected void onPause() { if (pad != null) pad.active(false); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if (pad != null) pad.active(true); }
+
+    /** Back: go on, the game's settings, or the end of it. */
+    private void pause() {
+        CharSequence[] what = {getText(R.string.game_go_on), getText(R.string.game_settings), getText(R.string.game_quit)};
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setItems(what, (d, i) -> {
+            if (i == 1) { TouchPad.menu(); pad.invalidate(); }
+            if (i == 2) nativeSendQuit();   // (saves the shader cache and ends the process: device.c quick_exit_handler)
+        }).setOnDismissListener(d -> bars()).show();
+    }
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() { pause(); }
+
+    // ---- a real controller: its first button or stick takes the drawn ones off, a finger brings them back
+    private static boolean real(android.view.InputEvent e) {
+        return e.isFromSource(InputDevice.SOURCE_GAMEPAD) || e.isFromSource(InputDevice.SOURCE_JOYSTICK);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (pad != null && real(e) && KeyEvent.isGamepadButton(e.getKeyCode())) pad.show(false);
+        return super.dispatchKeyEvent(e);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (pad != null && pad.shown() && real(e) && Math.abs(e.getAxisValue(MotionEvent.AXIS_X)) + Math.abs(e.getAxisValue(MotionEvent.AXIS_Y)) > 0.4f) pad.show(false);
+        return super.dispatchGenericMotionEvent(e);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (pad != null && !pad.shown() && e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) { pad.show(true); return true; }
+        return super.dispatchTouchEvent(e);
+    }
+
+    private static void set(String l) throws ErrnoException { int k = l.indexOf('='); Os.setenv(l.substring(0, k), l.substring(k + 1), true); }
     /** NAME=value lines: settings for the game (the PC launcher's file of the same kind). */
     private static void env(File f) throws ErrnoException {
         if (!f.exists()) return;
         try (BufferedReader r = new BufferedReader(new FileReader(f))) {
             for (String l; (l = r.readLine()) != null; ) {
-                int k = l.indexOf('=');
-                if (k > 0 && l.matches("(INKSPLASH|LARECOMP)_.*")) Os.setenv(l.substring(0, k), l.substring(k + 1), true);
+                if (l.matches("(INKSPLASH|LARECOMP)_\\w*=.*")) set(l);
             }
         } catch (IOException e) { Log.w("Inksplash2", "env.txt: " + e); }
     }

@@ -6,7 +6,9 @@ enum OsdText {
     OT_RES, OT_RES_H, OT_UPSCALE, OT_UPSCALE_H, OT_BILINEAR, OT_SHARPEN, OT_SHARPEN_H, OT_OFF, OT_LOW, OT_MEDIUM, OT_HIGH,
     OT_REDRAW, OT_REDRAW_H, OT_REDRAW_NO, OT_NORMAL, OT_SCREEN, OT_FPS, OT_FPS_H, OT_FULL, OT_FULL_H,
     OT_KBM, OT_KBM_H, OT_MOUSE, OT_MOUSE_H, OT_GYRO, OT_GYRO_H, OT_STICK, OT_STICK_H, OT_SPEED, OT_SPEED_H, OT_RUMBLE, OT_RUMBLE_H,
-    OT_VOLUME, OT_VOLUME_H, OT_CLOSE, OT_TAB, OT_CHANGE, OT_ESC, OT_HINT, OT_COUNT
+    OT_VOLUME, OT_VOLUME_H, OT_CLOSE, OT_TAB, OT_CHANGE, OT_ESC, OT_HINT,
+    OT_TOUCH, OT_TOUCH_H, OT_GYRO_PHONE_H, OT_FPS_PHONE_H,   // (the Android app)
+    OT_COUNT
 };
 static const char* const kOsdText[OT_COUNT][8] = {
     {"Paramètres", "Settings", "Einstellungen", "Impostazioni", "Ajustes", "Instellingen", "Настройки", "設定"},
@@ -83,4 +85,12 @@ static const char* const kOsdText[OT_COUNT][8] = {
     {"Paramètres en jeu : + et − ensemble, ou Maj + Tab", "In-game settings: + and − together, or Shift + Tab", "Einstellungen im Spiel: + und − zusammen oder Umschalt + Tab",
      "Impostazioni in gioco: + e − insieme, o Maiusc + Tab", "Ajustes en el juego: + y − a la vez, o Mayús + Tab", "Instellingen in de game: + en − samen, of Shift + Tab",
      "Настройки в игре: + и − вместе или Shift + Tab", "ゲーム内の設定：＋と－を同時に、または Shift + Tab"},
+    {"Visée au doigt", "Touch aiming", "Zielen mit dem Finger", "Mira con il dito", "Apuntar con el dedo", "Richten met de vinger", "Прицел пальцем", "エイムの速さ"},
+    {"Vitesse de la visée quand le doigt glisse sur l'écran.", "How fast sliding a finger aims.", "Wie schnell der Finger auf dem Bildschirm zielt.",
+     "Velocità di mira con il dito sullo schermo.", "Velocidad al apuntar con el dedo en la pantalla.", "Hoe snel de vinger op het scherm richt.",
+     "Скорость прицеливания пальцем.", "画面でエイムする速さです。"},
+    {"Visée en bougeant le téléphone.", "Aim by moving the phone.", "Zielen durch Bewegen des Telefons.", "Mira muovendo il telefono.", "Apunta moviendo el teléfono.",
+     "Richt door de telefoon te bewegen.", "Прицеливание движением экрана.", "画面を動かしてエイムします。"},
+    {"En haut à droite de l'écran.", "At the top right of the screen.", "Oben rechts auf dem Bildschirm.", "In alto a destra sullo schermo.", "Arriba a la derecha de la pantalla.",
+     "Rechtsboven in het scherm.", "В правом верхнем углу экрана.", "画面の右上に表示します。"},
 };

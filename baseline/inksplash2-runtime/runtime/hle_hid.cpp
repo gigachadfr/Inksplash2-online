@@ -475,13 +475,13 @@ static void motion_fuse(HidPad* pad, Fusion* f, const float acc[3], const float 
 static bool ds_haptics_on() { static const bool on = getenv("INKSPLASH_DS_HAPTICS") && atoi(getenv("INKSPLASH_DS_HAPTICS")) != 0; return on; }
 static bool gyro_on() { return g_live[LV_GYRO] > 0; }
 // (shared by both platforms: Linux adds the SDL gamepad check in stick_gyro below, Windows calls it directly)
-static bool kbm_on();                              // (hle_kbm.inc)
+static bool aim_on();                              // (hle_touch.inc: kbm_on(), or the touch controls of the Android app)
 static void kbm_turn(double yaw, double pitch);
 static void stick_gyro_pitch(s32 ry) {
     if (!gyro_on() || !(g_live[LV_STICK_GYRO] > 0)) { g_stick_gyro_live = false; return; }
     static const float way = getenv("INKSPLASH_STICK_GYRO_INVERT") && atoi(getenv("INKSPLASH_STICK_GYRO_INVERT")) ? -1.0f : 1.0f;
     const float speed = g_live[LV_STICK_SPEED] * way;
-    if (kbm_on()) {   // (a pad beside the mouse: its stick tilts the same virtual pad)
+    if (aim_on()) {   // (a pad beside the mouse: its stick tilts the same virtual pad)
         static auto t0 = std::chrono::steady_clock::now();
         auto t = std::chrono::steady_clock::now();
         double d = std::chrono::duration<double>(t - t0).count();
@@ -876,7 +876,7 @@ static void pad_read(HostInput* in) {
 static void stick_gyro(s32 ry) {
     {
         std::lock_guard<std::mutex> l(g_gp_mu);
-        if (g_gp && g_gp_has_gyro && !kbm_on()) { g_stick_gyro_live = false; return; }
+        if (g_gp && g_gp_has_gyro && !aim_on()) { g_stick_gyro_live = false; return; }
     }
     stick_gyro_pitch(ry);
 }
@@ -1098,6 +1098,7 @@ static void skip_restart() {
 }
 #endif
 #include "hle_kbm.inc"
+#include "hle_touch.inc"
 #include "pad_keys.h"
 static void pad_apply_keys(HostInput* in) {
     static const char* const changed = getenv("INKSPLASH_PAD_KEYS");
@@ -1130,6 +1131,7 @@ static void keyboard_read(HostInput* in) {
     f9_was = f9;
     g_f2_down = f2;
     if (kbm_on()) kbm_read(in);
+    touch_read(in);
 }
 
 // ---------------------------------------------------------------- host-driven virtual controller
@@ -1207,7 +1209,7 @@ static HostInput host_input() {
         input_replay(in);              // (INKSPLASH_INPUT_REPLAY)
         g_pad_buttons = in.buttons;
         stick_gyro(osd_menu_is_open() ? 0 : in.ry);   // pads without a gyro: right stick vertical -> pad pitch (Splatoon 2 motion aim)
-        if (kbm_on() && !osd_menu_is_open()) kbm_right_stick(&in);
+        if (aim_on() && !osd_menu_is_open()) kbm_right_stick(&in);
         // the settings menu (hle_menu.cpp): + and - together; while it is open the game sees no input
         if (osd_menu_pad(&in.buttons, in.lx, in.ly)) in = {};
         {   // Shader warm-up screen (INKSPLASH_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background
@@ -1885,7 +1887,7 @@ static s32 kbm_six_axis(SixAxisState* s, s32 n) {
 }
 HLE_AS(hid_GetSixAxisSensorStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE") {
     SixAxisState* s = (SixAxisState*)c->x[0]; s32 n = (s32)c->x[1];
-    if (n > 0 && kbm_on()) { c->x[0] = (u64)kbm_six_axis(s, n); return; }
+    if (n > 0 && aim_on()) { c->x[0] = (u64)kbm_six_axis(s, n); return; }
     HidPad* p = imu_pad(*(u32*)c->x[2]);
     if (n > 0 && g_stick_gyro_live) {
         p = &g_hidpad[0];   // stick_gyro writes pad 0's motion (also with no pad connected)

@@ -1,3 +1,6 @@
 # The app's own texts, outside the pages: key | fr | en | de | it | es | nl | ru | ja   (the others come from the launcher and the site: strings.py)
 offline | Serveur injoignable | Can't reach the server | Server nicht erreichbar | Server irraggiungibile | No se puede conectar con el servidor | Server niet bereikbaar | Сервер недоступен | サーバーに接続できません
 offline_text | Vérifie ta connexion. L'appli réessaie toute seule. | Check your connection. The app keeps trying on its own. | Prüfe deine Verbindung. Die App versucht es von selbst weiter. | Controlla la connessione. L'app riprova da sola. | Comprueba tu conexión. La aplicación lo sigue intentando sola. | Controleer je verbinding. De app blijft het zelf proberen. | Проверь соединение. Приложение само повторит попытку. | 接続を確認してください。アプリは自動的に再試行します。
+game_go_on | Continuer à jouer | Keep playing | Weiterspielen | Continua a giocare | Seguir jugando | Verder spelen | Продолжить игру | ゲームを続ける
+game_settings | Réglages du jeu | Game settings | Spieleinstellungen | Impostazioni del gioco | Ajustes del juego | Spelinstellingen | Настройки игры | ゲームの設定
+game_quit | Quitter le jeu | Quit the game | Spiel beenden | Esci dal gioco | Salir del juego | Spel afsluiten | Выйти из игры | ゲームを終了

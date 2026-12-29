@@ -49,6 +49,11 @@ static const std::vector<Row>& rows() {
          {{"", -1, OT_OFF, nullptr}, {"1", 1, OT_LOW, nullptr}, {"0.5", 0.5f, OT_MEDIUM, nullptr}, {"0.2", 0.2f, OT_HIGH, nullptr}}, 0, 0, 0, "", 1},
         {"INKSPLASH_REDRAW", LV_REDRAW, K_CHOICE, OT_REDRAW, OT_REDRAW_H,
          {{"", 0, OT_NORMAL, nullptr}, {"60", 60, OT_COUNT, "60"}, {"120", 120, OT_COUNT, "120"}, {"auto", -1, OT_SCREEN, nullptr}}, 0, 0, 0, "", 1},
+#ifdef __ANDROID__   // no window, no mouse: the finger and the phone's own gyroscope (hle_touch.inc)
+        {"INKSPLASH_FPS_OVERLAY", LV_FPS, K_TOGGLE, OT_FPS, OT_FPS_PHONE_H, {}, 0, 0, 0, "", 1},
+        {"INKSPLASH_MOUSE_SENS", LV_MOUSE, K_SLIDER, OT_TOUCH, OT_TOUCH_H, {}, 0.4f, 6, 0.1f, "%.0f %%", 50},
+        {"INKSPLASH_GYRO", LV_GYRO, K_TOGGLE, OT_GYRO, OT_GYRO_PHONE_H, {}, 0, 0, 0, "", 1},
+#else
         {"INKSPLASH_FPS_OVERLAY", LV_FPS, K_TOGGLE, OT_FPS, OT_FPS_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_FULLSCREEN", -1, K_TOGGLE, OT_FULL, OT_FULL_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_KBM", LV_KBM, K_TOGGLE, OT_KBM, OT_KBM_H, {}, 0, 0, 0, "", 1},
@@ -56,12 +61,17 @@ static const std::vector<Row>& rows() {
         {"INKSPLASH_GYRO", LV_GYRO, K_TOGGLE, OT_GYRO, OT_GYRO_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_STICK_GYRO", LV_STICK_GYRO, K_TOGGLE, OT_STICK, OT_STICK_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_STICK_GYRO_SPEED", LV_STICK_SPEED, K_SLIDER, OT_SPEED, OT_SPEED_H, {}, 0.1f, 1.5f, 0.05f, "%.2f", 1},
+#endif
         {"INKSPLASH_RUMBLE", LV_RUMBLE, K_SLIDER, OT_RUMBLE, OT_RUMBLE_H, {}, 0, 4, 0.1f, "%.0f %%", 100},
         {"INKSPLASH_VOLUME", LV_VOLUME, K_SLIDER, OT_VOLUME, OT_VOLUME_H, {}, 0, 2, 0.05f, "%.0f %%", 100},
     };
     return v;
 }
+#ifdef __ANDROID__
+enum { TAB_FIRST = 5 };
+#else
 enum { TAB_FIRST = 6 };   // rows of the first tab (picture); the others: controls and sound
+#endif
 static std::map<std::string, std::string> g_file;   // what recomp_settings.ini holds
 
 static std::string settings_path() {
@@ -156,7 +166,7 @@ static double g_dirty_at;          // changes not saved yet, since
 static bool g_keys = false;        // the keyboard or the mouse was used last (the hints at the bottom)
 static std::atomic<bool> g_cursor{false};   // the mouse moved since it opened
 static std::vector<Hit> g_hits;
-static float g_pic_x, g_pic_y;     // where the panel is in the window
+static float g_pic_x, g_pic_y, g_pic_w, g_pic_h;     // where the panel is in the window
 static char g_rate[32];
 
 static int lang() {
@@ -174,6 +184,9 @@ static int tab_rows(int t) { return t ? (int)rows().size() - TAB_FIRST : TAB_FIR
 static Row const& cur_row() { return rows()[(size_t)(tab_from(g_tab) + g_row[g_tab])]; }
 static float value(const Row& r) { return r.live < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : r.live == LV_FPS && g_live[LV_FPS] < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : g_live[r.live]; }
 static bool usable(const Row& r) {
+#ifdef __ANDROID__
+    if (r.live == LV_MOUSE) return true;   // (the finger)
+#endif
     return r.live == LV_REDRAW ? vk_redraw_possible() : r.live == LV_MOUSE ? g_live[LV_KBM] > 0 : r.live == LV_STICK_GYRO ? g_live[LV_GYRO] > 0 :
            r.live == LV_STICK_SPEED ? g_live[LV_GYRO] > 0 && g_live[LV_STICK_GYRO] > 0 : true;
 }
@@ -233,7 +246,15 @@ static void set_open(bool on, bool keys) {
 static void keys_used(bool k) { if (g_keys != k) { g_keys = k; g_gen++; } }
 
 extern "C" int osd_menu_is_open(void) { return g_open; }
+extern "C" void osd_menu_toggle(void) {   // (hle_touch.inc: the phone's back gesture)
+    std::lock_guard<std::mutex> l(g_mu);
+    set_open(!g_open, false);
+}
+#ifdef __ANDROID__
+extern "C" bool osd_menu_cursor(void) { return false; }   // (a finger)
+#else
 extern "C" bool osd_menu_cursor(void) { return g_open && (g_cursor || g_live[LV_KBM] > 0); }
+#endif
 extern "C" void osd_menu_rate(double fps) {   // the pictures shown per second (device.c, each half second)
     std::lock_guard<std::mutex> l(g_mu);
     char b[32];
@@ -330,7 +351,11 @@ extern "C" bool osd_menu_mouse(int what, float x, float y) {
     for (auto& c : g_hits) if (mx >= c.x0 && mx < c.x1 && my >= c.y0 && my < c.y1 && (!h || c.part)) h = &c;
     auto to_bar = [&](const Hit& b) { const Row& r = rows()[(size_t)b.row]; if (usable(r)) slide(r, r.mn + (r.mx - r.mn) * (mx - b.x0) / (b.x1 - b.x0)); };
     if (what == 0 && g_drag >= 0) { for (auto& c : g_hits) if (c.part == 3 && c.row == g_drag) { to_bar(c); break; } return true; }
+#ifdef __ANDROID__
+    if (what == 1 && (h ? h->part == 5 : mx < 0 || my < 0 || mx > g_pic_w || my > g_pic_h)) { set_open(false, false); return true; }
+#endif
     if (!h) return true;
+    if (h->part == 5) return true;
     if (h->part != 4 && g_row[g_tab] != h->row - tab_from(g_tab)) { g_row[g_tab] = h->row - tab_from(g_tab); g_gen++; }
     if (what == 1) {
         keys_used(true);
@@ -583,6 +608,13 @@ static void paint(Canvas& c, float k) {
     // the keys
     const float fy = Y1 - 26 * k;
     c.box(X0 + P, fy - 20 * k, X1 - P, fy - 19 * k, 0, {1, 1, 1, 0.08f});
+#ifdef __ANDROID__   // a finger's own: a wide button (and the picture beside the panel closes it too)
+    const std::string shut = tx(OT_CLOSE);
+    c.box(X0 + P, fy - 12 * k, X1 - P, Y1 - 8 * k, 9 * k, {1, 1, 1, 0.13f});
+    c.text(OF_BOLD, 16 * k, (X0 + X1 - osd_text_width(OF_BOLD, 16 * k, shut)) / 2, (fy - 12 * k + Y1 - 8 * k) / 2, kText, shut);
+    g_hits.push_back({X0 + P, fy - 18 * k, X1 - P, Y1, 0, 5});
+    return;
+#endif
     float x = X0 + P;
     if (g_keys) {
         x += hint(c, k, x, fy, nullptr, tx(OT_CHANGE));
@@ -595,11 +627,15 @@ static void paint(Canvas& c, float k) {
     }
 }
 
+#ifdef __ANDROID__
+const char* osd_menu_hint() { return nullptr; }   // (its button is on the screen)
+#else
 const char* osd_menu_hint() {   // (at the bottom of the screen for the first half minute, until the player has opened it once)
     static const double from = now_s();
     static const bool on = !settings_off() && !g_file.count("menu_seen");
     return on && !g_open && now_s() - from < 30 && !g_file.count("menu_seen") ? tx(OT_HINT) : nullptr;
 }
+#endif
 // The panel for a window of sw x sh (render thread, device.c vk_frame_end), or null when it is closed. *gen changes with the picture.
 extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float* x, float* y, float* alpha, uint32_t* gen) {
     static Canvas c;
@@ -620,6 +656,12 @@ extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float*
     }
     float k = std::min(sh / 1080.0f, sw / 1920.0f);
     k = k < 0.62f ? 0.62f : k;
+#ifdef __ANDROID__   // (for fingers; and beside the camera's hole)
+    k *= 1.62f;
+    const float edge = 0.045f * sw;
+#else
+    const float edge = 12 * k;
+#endif
     static bool full;
     const bool fs = shim_window_fullscreen();   // (F11 while it is open)
     if (g_gen != seen || k != was_k || fs != full) {
@@ -630,7 +672,7 @@ extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float*
     float t = g_open ? std::min(1.0f, d / 0.18f) : 1 - std::min(1.0f, d / 0.14f);
     t = 1 - (1 - t) * (1 - t) * (1 - t);
     *w = c.w; *h = c.h;
-    *x = roundf(12 * k - 46 * k * (1 - t)); *y = roundf((sh - c.h) / 2.0f); *alpha = t;
-    g_pic_x = *x; g_pic_y = *y;
+    *x = roundf(edge - 46 * k * (1 - t)); *y = roundf((sh - c.h) / 2.0f); *alpha = t;
+    g_pic_x = *x; g_pic_y = *y; g_pic_w = (float)c.w; g_pic_h = (float)c.h;
     return c.px.data();
 }
