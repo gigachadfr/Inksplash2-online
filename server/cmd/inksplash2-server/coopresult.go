@@ -58,6 +58,7 @@ type CoopResult struct {
 	Me          coopPlayer     `json:"me"`
 	Team        []coopPlayer   `json:"team"`
 	Totals      []uint32       `json:"totals_raw"`
+	Sent        time.Time      `json:"-"` // (when it arrived: eachShift)
 }
 
 // nexDateTime: year<<26 | month<<22 | day<<17 | hour<<12 | minute<<6 | second
@@ -248,6 +249,7 @@ type coopView struct {
 	BossKills   uint32
 	Kills       []coopKill // (bosses killed, by count)
 	Team        []string
+	Replay      uint64 // (coopreplay.go; 0: none)
 }
 
 func nameOr(m map[string]string, id any, def string) string {
@@ -279,6 +281,7 @@ func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 		for _, t := range c.Team {
 			v.Team = append(v.Team, t.Name)
 		}
+		v.Replay = w.coopReplayOf(pid, c)
 		out = append(out, v)
 	})
 	return out
@@ -304,6 +307,9 @@ func (w *Web) eachShift(pid uint64, n int, f func(c *CoopResult)) {
 			continue
 		}
 		c.Stage = w.sched.coopStageAt(c.ShiftStart)
+		if s := filepath.Base(name); len(s) > 19 {
+			c.Sent, _ = time.Parse("20060102-150405.000", s[:19])
+		}
 		f(c)
 		n--
 	}

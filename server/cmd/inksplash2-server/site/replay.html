@@ -2,7 +2,9 @@
 <section class="card replay" id="replay" data-src="/replay/{{.ID}}/data"
   data-play="{{t "replay.play"}}" data-pause="{{t "replay.pause"}}" data-water="{{t "replay.water"}}" data-out="{{t "replay.out"}}"
   data-special="{{t "replay.special"}}" data-missing="{{t "replay.missing"}}" data-error="{{t "replay.error"}}"
-  data-inked="{{t "vs.inked"}}" data-kills="{{t "replay.kills"}}" data-deaths="{{t "vs.deaths"}}" data-ink="{{t "replay.ink"}}" data-gauge="{{t "replay.gauge"}}" data-go="{{t "replay.go"}}" data-minute="{{t "replay.minute"}}">
+  data-inked="{{t "vs.inked"}}" data-kills="{{t "replay.kills"}}" data-deaths="{{t "vs.deaths"}}" data-ink="{{t "replay.ink"}}" data-gauge="{{t "replay.gauge"}}" data-go="{{t "replay.go"}}" data-minute="{{t "replay.minute"}}"
+  {{if .Coop}}data-wave="{{t "replay.wave"}}" data-clear="{{t "replay.clear"}}" data-boss="{{t "replay.boss"}}" data-golden="{{t "coop.golden"}}" data-power="{{t "coop.eggs"}}" data-tide0="{{t "replay.tide0"}}" data-tide2="{{t "replay.tide2"}}"
+  data-event1="{{t "replay.event1"}}" data-event2="{{t "replay.event2"}}" data-event3="{{t "replay.event3"}}" data-event4="{{t "replay.event4"}}" data-event5="{{t "replay.event5"}}" data-event6="{{t "replay.event6"}}"{{end}}>
   <div class="rp-head">
     <h1 class="tilt">{{.Stage}}</h1>
     <p class="muted">{{with .Rule}}{{.}} · {{end}}<time datetime="{{iso .Start}}">{{when .Start}}</time></p>
@@ -28,6 +30,6 @@
 <section class="card">
   <h2 class="sticker pink">{{t "replay.events"}}</h2>
   <ol class="rp-events"></ol>
-  <p class="note">{{t "replay.note"}} <span class="rp-with-ink" hidden>{{t "replay.with_ink"}}</span><span class="rp-no-ink" hidden>{{t "replay.no_ink"}}</span></p>
+  <p class="note">{{if .Coop}}{{t "replay.shift_note"}}{{else}}{{t "replay.note"}}{{end}} <span class="rp-with-ink" hidden>{{t "replay.with_ink"}}</span><span class="rp-no-ink" hidden>{{if not .Coop}}{{t "replay.no_ink"}}{{end}}</span></p>
 </section>
 {{end}}{{end}}

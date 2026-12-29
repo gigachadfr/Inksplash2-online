@@ -80,6 +80,7 @@ server status).
 - **Match replays**: each online battle can be watched again on the website, seen from above (a plain or a detailed
   map): the players' paths, splats, specials and, second by second, which ground is covered by which team's ink. The ink
   needs an up-to-date game; ink on the walls is not shown, and the shares are estimates (≈).
+  Salmon Run shifts too: the Salmonids, the golden eggs, the basket, each wave with its quota and its tide.
 - **SplatNet gear orders**: order on the website a piece of gear seen on a player's profile (with its main ability),
   then pick it up in the game from Murch in the Square and pay its shop price, as with the SplatNet 2 shop.
 - **Splatfests**: made on the website (dates, teams, colours, pictures, Square decoration, Pearl and Marina's lines

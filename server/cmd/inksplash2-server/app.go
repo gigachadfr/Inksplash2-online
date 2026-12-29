@@ -414,6 +414,7 @@ type appShift struct {
 	Pay     uint32      `json:"pay"`
 	Kills   [][2]uint32 `json:"kills"` // (boss, count)
 	Team    []string    `json:"team"`
+	Replay  uint64      `json:"replay,omitempty"`
 }
 
 func (w *Web) appBattles(r *http.Request, me *Account) (any, error) {
@@ -450,6 +451,7 @@ func (w *Web) appBattles(r *http.Request, me *Account) (any, error) {
 		for _, t := range c.Team {
 			s.Team = append(s.Team, t.Name)
 		}
+		s.Replay = w.coopReplayOf(a.PID, c)
 		shifts = append(shifts, s)
 	})
 	return map[string]any{"battles": battles, "coop": shifts}, nil

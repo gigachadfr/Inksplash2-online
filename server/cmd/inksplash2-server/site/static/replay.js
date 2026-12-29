@@ -21,6 +21,7 @@
   function time(f) { var s = Math.floor(f / 60); return Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2); }
 
   // the teams' colours: this battle's own, as the game showed them; lighter where a dark one could not be read
+  var coop = null; // a Salmon Run shift (coopreplay.go): its waves and its actors
   function lum(c) { var v = parseInt(c.slice(1), 16); return ((v >> 16) * .3 + (v >> 8 & 255) * .59 + (v & 255) * .11) / 255; }
   function lighter(c, least) {
     for (var i = 0; i < 12 && lum(c) < least; i++) c = "#" + [1, 3, 5].map(function (o) { var v = parseInt(c.substr(o, 2), 16); return ("0" + Math.round(v + (255 - v) * .12).toString(16)).slice(-2); }).join("");
@@ -77,6 +78,7 @@
   // ---- from the stage to the screen: a quarter turn that puts the first team's base on the left, like the game's own map
   var TURNS = [[1, 0, 0, 1], [0, -1, 1, 0], [-1, 0, 0, -1], [0, 1, -1, 0]]; // (across = a x + b z, down = c x + d z)
   function layout() {
+    if (coop) return layoutCoop();
     var base = [[0, 0, 0], [0, 0, 0]], x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
     players.forEach(function (p) {
       if (!p.pos.length) return;
@@ -91,11 +93,23 @@
     // the whole stage is the same on both sides of its middle: as much room on each side, whatever was walked
     var rx = Math.max(Math.abs(x0), Math.abs(x1)) + 90, rz = Math.max(Math.abs(z0), Math.abs(z1)) + 90;
     var w = Math.abs(turn[0]) * rx + Math.abs(turn[1]) * rz, h = Math.abs(turn[2]) * rx + Math.abs(turn[3]) * rz;
-    box = { w: w, h: Math.max(h, w * .42) };
+    box = { w: w, h: Math.max(h, w * .42), x: 0, z: 0 };
+  }
+  // (a shift: no bases that face each other. All that was walked, the longer side across)
+  function layoutCoop() {
+    var x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9, a = data.map ? data.map.area : [-1000, -1000, 1000, 1000], first = coop.waves[0].start;
+    function see(x, z) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    players.forEach(function (p) { p.pos.forEach(function (k) { if (k[0] >= first) see(k[1], k[3]); }); });
+    coop.actors.forEach(function (o) { for (var i = 0; i < o.pos.length; i += 3) see(o.pos[i + 1], o.pos[i + 2]); });
+    x0 = Math.max(a[0], x0 - 90); z0 = Math.max(a[1], z0 - 90); x1 = Math.min(a[2], x1 + 90); z1 = Math.min(a[3], z1 + 90);
+    var w = Math.max(150, x1 - x0) / 2, h = Math.max(150, z1 - z0) / 2;
+    turn = h > w * 1.1 ? TURNS[1] : TURNS[0];
+    if (h > w * 1.1) { var s = w; w = h; h = s; }
+    box = { w: w, h: Math.max(h, w * .42), x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
   }
   function screen(p) {
-    var k = Math.min(W / (2 * box.w), H / (2 * box.h));
-    return [W / 2 + (turn[0] * p[0] + turn[1] * p[1]) * k, H / 2 + (turn[2] * p[0] + turn[3] * p[1]) * k, k];
+    var k = Math.min(W / (2 * box.w), H / (2 * box.h)), x = p[0] - box.x, z = p[1] - box.z;
+    return [W / 2 + (turn[0] * x + turn[1] * z) * k, H / 2 + (turn[2] * x + turn[3] * z) * k, k];
   }
   function resize() {
     if (!data) return;
@@ -181,7 +195,7 @@
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     g.clearRect(0, 0, layer.width, layer.height);
-    g.setTransform(turn[0], turn[2], turn[1], turn[3], o[0] * r, o[1] * r);
+    g.setTransform(turn[0], turn[2], turn[1], turn[3], o[0] * r, o[1] * r); // (o: where the stage's middle is on the screen)
     put(mapImg, a);
     g.globalCompositeOperation = "source-atop";
     if (style === "simple" && reliefImg) { g.fillStyle = FLAT; g.fillRect(a[0] * k, a[1] * k, (a[2] - a[0]) * k, (a[3] - a[1]) * k); }
@@ -275,23 +289,180 @@
     ctx.fill();
     for (i = 0; i < 8; i++) { a = rnd(seed + i * 3) * 6.28; r = R * (1.6 + 2.6 * rnd(seed + i * 5)) * grow; drop(s[0] + Math.cos(a) * r, s[1] + Math.sin(a) * r, R * (.14 + .2 * rnd(seed + i * 7)), c); }
     ctx.lineCap = "round";
-    [["rgba(16,12,22,.85)", 7], ["#fff", 3.5]].forEach(function (l) {
+    if (!coop) [["rgba(16,12,22,.85)", 7], ["#fff", 3.5]].forEach(function (l) { // (a cross; a shift: the lifebuoy is there)
       ctx.strokeStyle = l[0]; ctx.lineWidth = l[1]; ctx.beginPath();
       ctx.moveTo(s[0] - 6, s[1] - 6); ctx.lineTo(s[0] + 6, s[1] + 6); ctx.moveTo(s[0] + 6, s[1] - 6); ctx.lineTo(s[0] - 6, s[1] + 6); ctx.stroke();
     });
     ctx.globalAlpha = 1;
   }
+  // ---- Salmon Run: the Salmonids, the eggs, the waves
+  function wave(f) { for (var i = coop.waves.length - 1; i > 0; i--) if (f >= coop.waves[i].start - 900) break; return Math.max(0, i); }
+  function step(l, f) { var i = at(l || [], f); return i < 0 ? 0 : l[i][1]; } // (a number that jumps)
+  // where the actor o is at frame f: straight lines between the moments it moved
+  function spot(o, f) {
+    var p = o.pos, a = 0, b = p.length / 3, m, i, k;
+    while (a < b) { m = (a + b) >> 1; if (p[m * 3] <= f) a = m + 1; else b = m; }
+    i = Math.max(0, a - 1) * 3;
+    if (i + 3 >= p.length || p[i + 3] <= p[i]) return [p[i + 1], p[i + 2]];
+    k = Math.max(0, Math.min(1, (f - p[i]) / (p[i + 3] - p[i])));
+    return [p[i + 1] + (p[i + 4] - p[i + 1]) * k, p[i + 2] + (p[i + 5] - p[i + 2]) * k];
+  }
+  var EGG = "#ffc83d", SIZE = { SakelienSmall: .42, SakelienStandard: .62, SakelienLarge: .95 };
+  function boss(o) { return /^Sake/.test(o.k) && !(o.k in SIZE); }
+  function egg(x, y, r) {
+    ctx.beginPath(); ctx.ellipse(x, y, r * .8, r, 0, 0, 7);
+    ctx.fillStyle = EGG; ctx.fill(); ctx.lineWidth = Math.max(1, r * .22); ctx.strokeStyle = "rgba(70,38,0,.9)"; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x - r * .25, y - r * .35, r * .18, r * .28, .5, 0, 7); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fill();
+  }
+  // a fish that swims: s where, h which way, r its size
+  function fish(s, h, r, c, seed) {
+    var wag = Math.sin(frame / 5 + seed) * .35;
+    ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(Math.atan2(h[1], h[0]));
+    ctx.fillStyle = c; ctx.strokeStyle = "rgba(16,12,22,.85)"; ctx.lineWidth = Math.max(1.2, r * .16); ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(-r * .7, 0); ctx.lineTo(-r * 1.65, -r * .62 + wag * r); ctx.lineTo(-r * 1.35, wag * r * .6); ctx.lineTo(-r * 1.65, r * .62 + wag * r); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 1.15, r * .68, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(r * .55, -r * .27, r * .19, 0, 7); ctx.arc(r * .55, r * .27, r * .19, 0, 7); ctx.fill();
+    ctx.fillStyle = "#1a1220"; ctx.beginPath(); ctx.arc(r * .61, -r * .27, r * .09, 0, 7); ctx.arc(r * .61, r * .27, r * .09, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  // what makes each boss known from above. b: its number in the results, h the way it goes
+  function shape(o, s, h, r, n) {
+    var a = Math.atan2(h[1], h[0]), i, p, c = lighter(COLOR[1], .3), dark = "rgba(16,12,22,.85)", metal = "#9aa3b5";
+    function ring(x, y, q, f, w) { ctx.beginPath(); ctx.arc(x, y, q, 0, 7); ctx.fillStyle = f; ctx.fill(); ctx.lineWidth = w || 2; ctx.strokeStyle = dark; ctx.stroke(); }
+    if (o.b === 13) { // Steel Eel: a long metal body along its way
+      ctx.lineCap = ctx.lineJoin = "round";
+      [[dark, r * 1.15], [metal, r * .85]].forEach(function (l) {
+        ctx.beginPath(); ctx.moveTo(s[0], s[1]);
+        for (i = 12; i <= 264; i += 12) { p = screen(spot(o, Math.max(o.from, frame - i))); ctx.lineTo(p[0], p[1]); }
+        ctx.strokeStyle = l[0]; ctx.lineWidth = l[1]; ctx.stroke();
+      });
+      fish(s, h, r * .85, c, n);
+      return;
+    }
+    if (o.b === 14) { [1.15, .9, .66, .42].forEach(function (q, k) { ring(s[0] + Math.sin(frame / 14 + k) * k * .6, s[1], r * q, k & 1 ? "#6d7689" : metal); }); ring(s[0], s[1], r * .22, c, 1.5); return; } // Stinger: its pots
+    if (o.b === 15) { // Maws: a mouth
+      ring(s[0], s[1], r * 1.1, c); ring(s[0], s[1], r * .72, "#3a0f1a", 1);
+      for (i = 0; i < 10; i++) { p = i * .628; ctx.beginPath(); ctx.moveTo(s[0] + Math.cos(p - .2) * r * .74, s[1] + Math.sin(p - .2) * r * .74); ctx.lineTo(s[0] + Math.cos(p) * r * .4, s[1] + Math.sin(p) * r * .4); ctx.lineTo(s[0] + Math.cos(p + .2) * r * .74, s[1] + Math.sin(p + .2) * r * .74); ctx.fillStyle = "#fff"; ctx.fill(); }
+      return;
+    }
+    if (o.b === 21) { // Drizzler: its umbrella
+      ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(frame / 40); ctx.beginPath();
+      for (i = 0; i <= 8; i++) { p = i * Math.PI / 4; if (i) ctx.quadraticCurveTo(Math.cos(p - .39) * r * .95, Math.sin(p - .39) * r * .95, Math.cos(p) * r * 1.3, Math.sin(p) * r * 1.3); else ctx.moveTo(r * 1.3, 0); }
+      ctx.fillStyle = metal; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = dark; ctx.stroke();
+      for (i = 0; i < 4; i++) { ctx.rotate(Math.PI / 4); ctx.beginPath(); ctx.moveTo(-r * 1.25, 0); ctx.lineTo(r * 1.25, 0); ctx.lineWidth = 1.2; ctx.stroke(); }
+      ctx.restore(); ring(s[0], s[1], r * .3, c, 1.5);
+      return;
+    }
+    if (o.b === 16) { // Griller: a wheel of steel, its beam in front
+      ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(s[0] + Math.cos(a) * r * 5, s[1] + Math.sin(a) * r * 5); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,60,60,.6)"; ctx.stroke();
+      ring(s[0], s[1], r * 1.25, metal); ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(frame / 9);
+      for (i = 0; i < 6; i++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(r * .55, 0); ctx.lineTo(r * 1.15, 0); ctx.lineWidth = r * .22; ctx.strokeStyle = "#4b5263"; ctx.stroke(); }
+      ctx.restore(); ring(s[0], s[1], r * .42, c, 1.5);
+      return;
+    }
+    if (o.b === 9) { // Flyfish: a launcher on each side
+      ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(a);
+      [-1, 1].forEach(function (k) { ctx.beginPath(); ctx.rect(-r * .55, k * r * .98 - r * .36, r * 1.1, r * .72); ctx.fillStyle = metal; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = dark; ctx.stroke(); });
+      ctx.restore();
+    }
+    fish(s, h, r, o.b === 3 ? EGG : c, n);
+    if (o.b === 12) { ctx.beginPath(); ctx.arc(s[0], s[1], r * 1.3, a - .85, a + .85); ctx.lineCap = "round"; ctx.lineWidth = r * .42; ctx.strokeStyle = dark; ctx.stroke(); ctx.lineWidth = r * .26; ctx.strokeStyle = metal; ctx.stroke(); } // Scrapper: its plate
+    if (o.b === 6) { i = r * (.52 + .12 * Math.sin(frame / 10)); ring(s[0] - Math.cos(a) * r * .1, s[1] - Math.sin(a) * r * .1, i, "#b8f04a"); } // Steelhead: its bomb
+    if (o.b === 3) for (i = 0; i < 4; i++) { p = frame / 25 + i * 1.57; drop(s[0] + Math.cos(p) * r * 1.6, s[1] + Math.sin(p) * r * 1.6, r * .12, "#fff3c4"); }
+  }
+  function actors(R, small) {
+    var late = [], w = coop.waves;
+    coop.actors.forEach(function (o, n) {
+      var d = frame - o.to, s, r, a, b, h, dx, dz;
+      if (frame < o.from || d > 40) return;
+      if (o.k === "CoopIkuraBank") {
+        if (d >= 0) return;
+        s = screen(spot(o, frame)); r = R * 1.25; // the basket
+        ctx.beginPath(); ctx.arc(s[0], s[1], r * 1.5 + Math.sin(frame / 20) * 1.5, 0, 7); ctx.fillStyle = "rgba(255,200,61,.16)"; ctx.fill();
+        ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, 7); ctx.fillStyle = "#3a2b16"; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = EGG; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
+        egg(s[0] - r * .3, s[1] + r * .12, r * .34); egg(s[0] + r * .3, s[1] + r * .12, r * .34); egg(s[0], s[1] - r * .25, r * .34);
+        return;
+      }
+      if (o.k === "CoopGoldenIkura") {
+        if (d >= 0) return;
+        s = screen(spot(o, frame)); a = Math.max(0, 1 - (frame - o.from) / 14);
+        ctx.beginPath(); ctx.arc(s[0], s[1], R * 1.1, 0, 7); ctx.fillStyle = "rgba(255,200,61,.22)"; ctx.fill();
+        egg(s[0], s[1] - Math.sin(a * Math.PI) * R - a * R * .4, R * .52);
+        return;
+      }
+      r = R * (SIZE[o.k] || 1.3); s = screen(spot(o, Math.min(frame, o.to)));
+      if (d >= 0) { // splatted (or gone with the wave)
+        if (w.some(function (v) { return Math.abs(o.to - v.end) < 240; })) return;
+        a = 1 - d / 40; ctx.globalAlpha = a; ctx.fillStyle = COLOR[0];
+        for (b = 0; b < 9; b++) { h = rnd(n + b * 3) * 6.28; dx = r * (.5 + 2.2 * rnd(n + b * 5)) * (1 - a * a); drop(s[0] + Math.cos(h) * dx, s[1] + Math.sin(h) * dx, r * (.2 + .3 * rnd(n + b * 7)) * a + 1, COLOR[0]); }
+        ctx.globalAlpha = 1;
+        return;
+      }
+      a = [turn[0], turn[2]];
+      for (b = 0; b < 240; b += 20) {
+        h = spot(o, Math.max(o.from, frame - b - 20)); dx = spot(o, Math.max(o.from, frame - b)); dz = dx[1] - h[1]; dx = dx[0] - h[0];
+        if (Math.hypot(dx, dz) > 2) { a = [turn[0] * dx + turn[1] * dz, turn[2] * dx + turn[3] * dz]; break; }
+      }
+      if (boss(o)) late.push([o, s, a, r, n]); else fish(s, a, r, lighter(COLOR[1], .3), n);
+    });
+    late.forEach(function (l) { // the bosses on top, with their names
+      var o = l[0], s = l[1], r = l[3], gold = o.b === 3;
+      ctx.beginPath(); ctx.arc(s[0], s[1], r * 1.9, 0, 7); ctx.fillStyle = gold ? "rgba(255,200,61,.25)" : "rgba(255,70,60,.2)"; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = gold ? EGG : "rgba(255,110,90,.85)"; ctx.stroke();
+      shape(o, s, l[2], r, l[4]);
+      if (o.name && !small) label(o.name, s[0], s[1] + r * 1.9 + 3, gold ? EGG : "#ffb3a6", 12, 1);
+    });
+  }
+  // a player who waits for help: a lifebuoy
+  function buoy(s, p, R) {
+    var y = s[1] + Math.sin(frame / 16 + p.slot) * 2, i;
+    for (i = 0; i < 8; i++) { ctx.beginPath(); ctx.arc(s[0], y, R * .85, i * Math.PI / 4, (i + 1) * Math.PI / 4); ctx.lineWidth = R * .55; ctx.strokeStyle = i & 1 ? "#fff" : "#ff5b3d"; ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(s[0], y, R * 1.6 + (frame % 60) / 60 * R, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = "#ff5b3d"; ctx.globalAlpha = 1 - (frame % 60) / 60; ctx.stroke(); ctx.globalAlpha = 1;
+    label(p.name, s[0], y + R + 8, "#ffb3a6", 13, 1);
+  }
+  // the wave, its time and its eggs, top left
+  function hud(small) {
+    var w = coop.waves[wave(frame)], left = Math.ceil((w.end - Math.max(w.start, Math.min(frame, w.end))) / 60), got = step(w.got, frame), z = small ? .78 : 1, x = 12, y = 12, more = [], k, f;
+    if (w.tide === 0 || w.tide === 2) more.push(T["tide" + w.tide]);
+    if (w.event) more.push("🌙 " + (T["event" + w.event] || ""));
+    ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
+    f = function (s, n) { ctx.font = "900 " + n * z + "px Rubik, system-ui, sans-serif"; return ctx.measureText(s).width; };
+    var a = T.wave.replace("%d", w.n + 1), b = String(left), c = got + " / " + (w.quota || "–"), wa = f(a, 15), wb = Math.max(f("100", 26), f(b, 26)), wc = f(c, 22), all = wa + wb + wc + 74 * z;
+    ctx.fillStyle = "rgba(20,16,29,.86)"; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, all, 42 * z, 14); else ctx.rect(x, y, all, 42 * z); ctx.fill();
+    f(a, 15); ctx.fillStyle = "#ffb27a"; ctx.fillText(a, x + 13 * z, y + 27 * z);
+    f(b, 26); ctx.fillStyle = left <= 10 && frame > w.start ? "#ff6a5a" : "#fff"; ctx.textAlign = "center"; ctx.fillText(b, x + 25 * z + wa + wb / 2, y + 30 * z); ctx.textAlign = "left";
+    egg(x + 45 * z + wa + wb, y + 21 * z, 10 * z);
+    f(c, 22); ctx.fillStyle = w.quota && got >= w.quota ? "#c6f432" : "#fff"; ctx.fillText(c, x + 60 * z + wa + wb, y + 29 * z);
+    k = Math.max(0, Math.min(1, w.quota ? got / w.quota : 0));
+    ctx.fillStyle = "rgba(255,255,255,.14)"; ctx.fillRect(x + 12, y + 38 * z, all - 24, 3); ctx.fillStyle = EGG; ctx.fillRect(x + 12, y + 38 * z, (all - 24) * k, 3);
+    if (more.length) { ctx.font = "700 " + 13 * z + "px Rubik, system-ui, sans-serif"; label(more.join("  ·  "), x + 8 + ctx.measureText(more.join("  ·  ")).width / 2, y + 48 * z, "#9fd0ff", 13 * z, 1); }
+  }
+  // under the line: each wave, and how its eggs came in
+  function waves() {
+    var c = root.querySelector(".rp-graph"), g = c.getContext("2d"), k = 900 / data.frames;
+    c.width = 900; c.height = 72; c.hidden = false;
+    coop.waves.forEach(function (w) {
+      var a = Math.max(0, w.start) * k, b = Math.min(data.frames, w.end) * k, y = 72;
+      g.fillStyle = "rgba(255,178,122,.16)"; g.fillRect(a, 0, b - a, 72);
+      g.beginPath(); g.moveTo(a, 72);
+      w.got.forEach(function (n) { var x = Math.max(a, Math.min(b, n[0] * k)); g.lineTo(x, y); y = 72 - 66 * Math.min(1, w.quota ? n[1] / w.quota : 0); g.lineTo(x, y); });
+      g.lineTo(b, y); g.lineTo(b, 72); g.closePath(); g.fillStyle = EGG; g.globalAlpha = .75; g.fill(); g.globalAlpha = 1;
+    });
+  }
+
   // the last splats and specials, top right
   function feed(small) {
     var life = 260 * Math.max(1, speed / 2), y = 12, rows = [];
     data.events.forEach(function (e) {
       var d = frame - e.f;
-      if (d >= 0 && d < life && (e.t === "death" || e.t === "water" || e.t === "out" || e.t === "special")) rows.push([e, d]);
+      if (d >= 0 && d < life && (e.t === "death" || e.t === "water" || e.t === "out" || e.t === "special" || e.t === "egg" || e.t === "boss")) rows.push([e, d]);
     });
     rows.reverse().slice(0, small ? 2 : 4).forEach(function (l) {
       var e = l[0], d = l[1] / Math.max(1, speed / 2), p = bySlot[e.s], q = bySlot[e.o], bits = [], w = 22, x, k = Math.min(1, d / 10), o = Math.min(1, (260 - d) / 40);
-      if (!p) return;
-      if (e.t === "death" && q) bits.push([q.name, name(q)], ["🎯", "#fff"], [p.name, name(p)]);
+      if (e.t === "boss") bits.push(["💥", "#fff"], [e.w, "#ffb3a6"]);
+      else if (!p) return;
+      else if (e.t === "egg") bits.push(["🥚", "#fff"], [p.name, name(p)], ["+" + e.v, EGG]);
+      else if (e.t === "death" && q) bits.push([q.name, name(q)], ["🎯", "#fff"], [p.name, name(p)]);
       else bits.push([e.t === "special" ? "✨" : e.t === "death" ? "💀" : "🌊", "#fff"], [p.name, name(p)]);
       ctx.font = "700 13px Rubik, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
       bits.forEach(function (b) { b[2] = ctx.measureText(b[0]).width; w += b[2] + 6; });
@@ -307,7 +478,11 @@
   // the start, the last minute, and at the end how much each team covers
   function banner() {
     var left = data.frames - frame, y = H * .5, t, k, sum, big;
-    if (frame < 70 && (playing || frame > 0)) big = [T.go, frame / 70];
+    if (coop) data.events.forEach(function (e) {
+      var d = frame - e.f;
+      if (d >= 0 && d < 110 && (e.t === "wave" || e.t === "clear")) big = [e.t === "wave" ? T.wave.replace("%d", e.v) : T.clear, d / 110];
+    });
+    else if (frame < 70 && (playing || frame > 0)) big = [T.go, frame / 70];
     else if (left < 3600 && left > 3480 && data.frames > 5400) big = [T.minute, (3600 - left) / 120];
     if (big) {
       k = big[1]; t = Math.min(1, k * 6);
@@ -315,7 +490,7 @@
       label(big[0], 0, -22, "#fff", Math.min(54, W / 11), Math.min(1, (1 - k) * 5) * t);
       ctx.restore();
     }
-    if (left > 0 || !ink || !data.map || !data.map.ground) return;
+    if (coop || left > 0 || !ink || !data.map || !data.map.ground) return;
     t = Math.min(1, Math.max(0, (performance.now() - ended) / 900)); k = 1 - Math.pow(1 - t, 3); sum = covered();
     var z = Math.max(.5, Math.min(1, W / 700)), w = Math.min(W * .84, 620), x = (W - w) / 2, all = Math.max(.01, sum[0] + sum[1]), win = sum[0] > sum[1] ? 0 : 1;
     y = H - 58 * z; // (over the bottom: the finished stage stays in sight)
@@ -333,8 +508,9 @@
     if (!data || !W) return;
     background();
     var R = Math.max(9, Math.min(17, W / 60)), small = W < 560;
+    if (coop) actors(R, small);
     players.forEach(function (p) {
-      if (!p.pos.length) return;
+      if (!p.pos.length || coop) return;
       var b = screen([p.pos[0][1], p.pos[0][3]]);
       ctx.beginPath(); ctx.arc(b[0], b[1], R * 1.7, 0, 7);
       ctx.fillStyle = color(p); ctx.globalAlpha = .13; ctx.fill();
@@ -355,8 +531,10 @@
     players.forEach(function (p) {
       if (p.pos.length && !down(p, frame) && firing(p, frame)) spray(p, R);
     });
+    if (coop) players.forEach(function (p) { if (p.pos.length && down(p, frame) && frame < data.frames) buoy(screen(position(p, down(p, frame)[0] - 1)), p, R); });
     players.forEach(function (p) {
       if (!p.pos.length || down(p, frame)) return;
+      if (coop) p.img = p.coop.img[at(p.coop.weapons, frame)] || p.img; // (another weapon each wave)
       var s = screen(position(p, frame)), c = color(p), h = heading(p, frame), g = value(p.special, frame), up = null, back = -1, i, a;
       p.supers.forEach(function (v) { if (frame >= v[0] && frame < v[1]) up = v; });
       p.down.forEach(function (v) { if (frame >= v[1] && frame - v[1] < 45) back = (frame - v[1]) / 45; });
@@ -386,9 +564,11 @@
         ctx.beginPath(); ctx.arc(s[0], s[1], R + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, g));
         ctx.lineWidth = g >= 1 ? 3.5 + Math.sin(frame / 6) : 2.5; ctx.strokeStyle = "#ffe14d"; ctx.stroke();
       }
+      if (coop && step(p.coop.carry, frame)) egg(s[0] + R * .85, s[1] - R * .95 + Math.sin(frame / 9), R * .55);
       if (!small || players.length < 5) label(p.name, s[0], s[1] + R + 6, "#fff", 13, 1);
       if (up && frame - up[0] < 100) { a = Math.min(1, (frame - up[0]) / 10); label("✨ " + T.special, s[0], s[1] - R * 2 - 18 * a, "#ffe14d", 13 + 2 * a, Math.min(1, (100 - frame + up[0]) / 25)); }
     });
+    if (coop) hud(small);
     feed(small);
     banner();
     cards();
@@ -404,7 +584,7 @@
     });
   }
   function shares() {
-    if (!ink || !data.map.ground) return;
+    if (coop || !ink || !data.map.ground) return;
     share.hidden = false;
     covered().forEach(function (p, t) {
       share.querySelector(".t" + t + " b").textContent = "≈ " + Math.round(p) + " %"; // (a last picture against the game's own score, 2026-12-24: 20.7 and 10.1 for 21.2 and 10.5)
@@ -413,7 +593,7 @@
   }
   // the whole match under its line: the ground of team 0 from below, of team 1 from above
   function graph() {
-    if (!ink || !data.map.ground) return;
+    if (coop || !ink || !data.map.ground) return;
     var box = root.querySelector(".rp-graph"), g = box.getContext("2d"), n = ink.pics.length, cells = new Uint8Array(ink.side * ink.side), b = ink.bytes, num = [0, 0, 0], line = [], i = 0;
     var a = data.ink_area, k = (a[2] - a[0]) * (a[3] - a[1]) / (ink.side * ink.side) / data.map.ground;
     box.width = 900; box.height = 72; box.hidden = false;
@@ -449,6 +629,12 @@
       p.scored.forEach(function (f) { if (f <= frame) n[0]++; });
       p.down.forEach(function (d) { if (d[0] <= frame) n[1]++; });
       p.card.classList.toggle("dead", dead);
+      if (coop) {
+        p.points.textContent = "🟠 " + step(p.coop.power, frame); p.score.textContent = "🥚 " + step(p.coop.golden, frame) + " · 💀 " + n[1];
+        i = Math.max(0, at(p.coop.weapons, frame));
+        if (p.wpn && p.coop.images && p.shown !== i) { p.shown = i; p.wpn.src = p.coop.images[i]; }
+        return;
+      }
       p.points.textContent = "🖌️ " + (i < 0 ? 0 : p.painted[i][1]);
       p.score.textContent = "🎯 " + n[0] + " · 💀 " + n[1];
       p.inkBar.style.transform = "scaleX(" + (dead ? 0 : value(p.ink, frame)) + ")";
@@ -471,11 +657,14 @@
     else w = el("span", "wpn");
     if (p.pid) { name = el("a", "pname", p.name); name.href = "/profil/" + p.pid; } else name = el("b", "pname", p.name);
     info.appendChild(name);
-    var ink = bar("ink", T.ink), gauge = bar("sp", T.gauge);
-    info.appendChild(ink[0]); info.appendChild(gauge[0]);
-    p.inkBar = ink[1]; p.gaugeBar = gauge[1];
-    p.score = el("span"); p.score.title = T.kills + " / " + T.deaths;
-    p.points = el("span"); p.points.title = T.inked;
+    p.wpn = p.image ? w : null;
+    if (!coop) {
+      var ink = bar("ink", T.ink), gauge = bar("sp", T.gauge);
+      info.appendChild(ink[0]); info.appendChild(gauge[0]);
+      p.inkBar = ink[1]; p.gaugeBar = gauge[1];
+    }
+    p.score = el("span"); p.score.title = (coop ? T.golden : T.kills) + " / " + T.deaths;
+    p.points = el("span"); p.points.title = coop ? T.power : T.inked;
     s.appendChild(p.score); s.appendChild(p.points);
     c.appendChild(w); c.appendChild(info); c.appendChild(s);
     p.card = c;
@@ -488,11 +677,14 @@
   function buildEvents() {
     var ol = document.querySelector(".rp-events"), marks = root.querySelector(".rp-marks");
     data.events.forEach(function (e) {
-      if (["death", "water", "out", "special"].indexOf(e.t) < 0) return;
-      var li = el("li"), b = el("button"), m = el("span", "rp-mark " + (e.t === "special" ? "sp" : "ko"));
+      if (["death", "water", "out", "special", "egg", "boss", "wave", "clear"].indexOf(e.t) < 0) return;
+      var li = el("li"), b = el("button"), m = el("span", "rp-mark " + (e.t === "special" || e.t === "egg" ? "sp" : "ko"));
       b.type = "button";
       b.appendChild(el("span", "rp-at", time(e.f)));
-      if (e.t === "death" && e.o >= 0) {
+      if (e.t === "wave" || e.t === "clear") b.appendChild(el("b", "rp-wave", e.t === "wave" ? T.wave.replace("%d", e.v) : T.clear));
+      else if (e.t === "boss") { b.appendChild(el("span", "", "💥")); b.appendChild(el("b", "", e.w)); b.appendChild(el("small", "muted", T.boss)); }
+      else if (e.t === "egg") { b.appendChild(el("span", "", "🥚")); b.appendChild(tagged(e.s)); b.appendChild(el("small", "muted", "+" + e.v)); }
+      else if (e.t === "death" && e.o >= 0) {
         b.appendChild(tagged(e.o)); b.appendChild(el("span", "", "🎯")); b.appendChild(tagged(e.s));
         if (e.w) b.appendChild(el("small", "muted", e.w));
       } else {
@@ -503,8 +695,8 @@
       li.appendChild(b); ol.appendChild(li); log.push({ f: e.f, li: li });
       var p = bySlot[e.s];
       m.style.left = e.f / data.frames * 100 + "%";
-      m.style.background = p ? color(p) : GREY;
-      marks.appendChild(m);
+      m.style.background = e.t === "egg" ? EGG : p ? color(p) : GREY;
+      if (e.t !== "clear") marks.appendChild(m);
     });
   }
 
@@ -530,7 +722,10 @@
     data = d;
     colours(d.colours);
     d.events = d.events || [];
+    coop = d.coop || null;
+    root.parentNode.classList.toggle("shift", !!coop);
     d.players.forEach(function (p) {
+      if (p.coop) p.coop.img = (p.coop.images || []).map(function (u) { var im = new Image(); im.onload = function () { if (!playing) draw(); }; im.src = u; return im; });
       p.down = []; p.scored = []; p.supers = [];
       bySlot[p.slot] = p;
       if (p.image) { p.img = new Image(); p.img.onload = function () { if (!playing) draw(); }; p.img.src = p.image; }
@@ -561,6 +756,7 @@
       fetch(d.ink, { credentials: "same-origin" }).then(function (r) { if (!r.ok) throw r.status; return r.arrayBuffer(); })
         .then(function (b) { readInk(b); inkBox.parentNode.hidden = false; draw(); graph(); }).catch(function () { ink = null; });
     }
+    if (coop) waves();
     document.querySelector(d.ink ? ".rp-with-ink" : ".rp-no-ink").hidden = false;
     resize();
     window.addEventListener("resize", resize);

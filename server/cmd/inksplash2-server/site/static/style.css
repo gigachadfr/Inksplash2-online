@@ -487,6 +487,10 @@ main.wide { width: min(2400px, 100%); }
 .rp-team h2 { font-size: 1rem; margin: 0 0 .1rem; }
 .rp-team.t0 h2, .rp-events .t0 { color: var(--n0, var(--pink)); }
 .rp-team.t1 h2, .rp-events .t1 { color: var(--n1, var(--lime)); }
+.shift .rp-teams { grid-template-columns: 1fr; }
+.shift .rp-team.t1, .shift .rp-team h2, .shift .rp-share { display: none; }
+.shift .rp-team.t0 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.rp-events .rp-wave { color: #ffb27a; }
 .rp-team .pcard { transition: opacity .2s; }
 .rp-team .pcard.dead { opacity: .45; }
 .rp-team .pinfo { gap: 4px; }

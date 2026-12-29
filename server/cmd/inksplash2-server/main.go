@@ -112,6 +112,7 @@ func main() {
 	web.app = app
 	web.posts = posts
 	web.replays = replays
+	web.coops = openCoopStore(filepath.Join(*data, "replays", "coop"))
 	web.started = time.Now()
 	if web.graph, err = openFriendGraph(*data); err != nil {
 		log.Fatal(err)

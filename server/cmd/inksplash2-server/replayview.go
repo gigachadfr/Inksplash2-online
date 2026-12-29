@@ -17,17 +17,18 @@ import (
 )
 
 type replayPlayerView struct {
-	Slot    int          `json:"slot"`
-	Team    int          `json:"team"` // (0, 1; -1: not known, nobody recorded this player)
-	Name    string       `json:"name"`
-	PID     uint64       `json:"pid,omitempty"` // (an account of this server)
-	Weapon  string       `json:"weapon,omitempty"`
-	Main    *uint32      `json:"weapon_id,omitempty"` // (its picture in the launcher)
-	Image   string       `json:"image,omitempty"`
-	Pos     [][4]float64 `json:"pos"` // frame, x, y, z
-	Painted [][2]float64 `json:"painted,omitempty"`
-	Ink     [][2]float64 `json:"ink,omitempty"`
-	Special [][2]float64 `json:"special,omitempty"`
+	Slot    int             `json:"slot"`
+	Team    int             `json:"team"` // (0, 1; -1: not known, nobody recorded this player)
+	Name    string          `json:"name"`
+	PID     uint64          `json:"pid,omitempty"` // (an account of this server)
+	Weapon  string          `json:"weapon,omitempty"`
+	Main    *uint32         `json:"weapon_id,omitempty"` // (its picture in the launcher)
+	Image   string          `json:"image,omitempty"`
+	Pos     [][4]float64    `json:"pos"` // frame, x, y, z
+	Painted [][2]float64    `json:"painted,omitempty"`
+	Ink     [][2]float64    `json:"ink,omitempty"`
+	Special [][2]float64    `json:"special,omitempty"`
+	Coop    *coopPlayerView `json:"coop,omitempty"` // (coopreplay.go)
 }
 
 type replayEventView struct {
@@ -54,6 +55,7 @@ type replayView struct {
 	Ink     string             `json:"ink,omitempty"` // (address of its ink: replayink.go)
 	InkArea *[4]float64        `json:"ink_area,omitempty"`
 	Colours []string           `json:"colours,omitempty"` // (team 0, 1)
+	Coop    *coopView2         `json:"coop,omitempty"`    // (a Salmon Run shift: coopreplay.go)
 }
 
 // replayMap: the operator's top view of a stage, <data>/stage-maps/<map code>.jpg (.png, .webp), never in git. The picture covers
@@ -189,7 +191,25 @@ func mergeReplay(ups []replayUpload, files []*replayFile) *replayView {
 	return v
 }
 
+// replayMapOf: the top view of a replay's stage, when there is one
+func (w *Web) replayMapOf(v *replayView, code string) {
+	f, area := w.stageMap(code)
+	if f == "" {
+		return
+	}
+	v.Map = &replayMap{URL: fmt.Sprintf("/replay/%d/map%s", v.ID, filepath.Ext(f)), Area: area, Ground: stageGround(filepath.Dir(f), code), Code: code}
+	if st, err := os.Stat(f); err == nil {
+		v.Map.Ver = fmt.Sprintf("%x-%x", st.ModTime().Unix(), st.Size())
+	}
+	if f, a := w.stageMap(code + ".relief"); f != "" && a == area {
+		v.Map.Relief = fmt.Sprintf("/replay/%d/relief%s", v.ID, filepath.Ext(f))
+	}
+}
+
 func (w *Web) replayOf(id uint64, lang string) *replayView {
+	if id > coopReplays && w.coops != nil {
+		return w.coopReplay(id, lang)
+	}
 	if w.replays == nil {
 		return nil
 	}
@@ -212,15 +232,7 @@ func (w *Web) replayOf(id uint64, lang string) *replayView {
 	v.ID, v.StageID, v.Start = u.ID, u.StageID, u.Start
 	v.Stage = nameOr(n.Stages, u.StageID, mapCode(u.Stage))
 	v.Rule = nameOr(n.Rules, ruleCodes[u.Rule], "")
-	if f, area := w.stageMap(mapCode(u.Stage)); f != "" {
-		v.Map = &replayMap{URL: fmt.Sprintf("/replay/%d/map%s", u.ID, filepath.Ext(f)), Area: area, Ground: stageGround(filepath.Dir(f), mapCode(u.Stage)), Code: mapCode(u.Stage)}
-		if st, err := os.Stat(f); err == nil {
-			v.Map.Ver = fmt.Sprintf("%x-%x", st.ModTime().Unix(), st.Size())
-		}
-		if f, a := w.stageMap(mapCode(u.Stage) + ".relief"); f != "" && a == area {
-			v.Map.Relief = fmt.Sprintf("/replay/%d/relief%s", u.ID, filepath.Ext(f))
-		}
-	}
+	w.replayMapOf(v, mapCode(u.Stage))
 	if inkOf(ups) != nil {
 		v.Ink = fmt.Sprintf("/replay/%d/ink", u.ID)
 		v.InkArea = &inkArea
@@ -276,7 +288,11 @@ func (w *Web) replayRoutes(mux *http.ServeMux) {
 			return
 		}
 		if v := get(rw, r); v != nil {
-			w.render(rw, r, "replay", "replay.title", "replay", v)
+			title := "replay.title"
+			if v.Coop != nil {
+				title = "replay.shift"
+			}
+			w.render(rw, r, "replay", title, "replay", v)
 		}
 	})
 	mux.HandleFunc("GET /replay/{id}/data", func(rw http.ResponseWriter, r *http.Request) {
@@ -305,6 +321,10 @@ func (w *Web) replayFile(rw http.ResponseWriter, r *http.Request) {
 	what, _, _ := strings.Cut(r.PathValue("file"), ".")
 	if w.replays == nil || (what != "map" && what != "relief" && what != "ink") {
 		http.NotFound(rw, r)
+		return
+	}
+	if id > coopReplays {
+		w.coopReplayFile(rw, r, id, what)
 		return
 	}
 	ups := w.replays.battle(id)

@@ -91,6 +91,9 @@ Chaque jeu envoie son enregistrement après un match en ligne (gardés dans `<da
 est `/replay/<id>`, avec un lien dans l'historique des combats du profil. Sans carte, les trajets s'affichent sur un quadrillage.
 L'encre au sol a besoin d'une carte et d'une version du jeu qui l'envoie (`runtime/hle_inkrec.cpp`).
 
+Salmon Run : le jeu d'un des participants enregistre le service (`runtime/hle_cooprec.cpp`) et l'envoie avec son encre ;
+gardés dans `<data>/replays/coop/`, les 1500 derniers. Leurs cartes (`Shake*`) viennent des collisions des stages.
+
 Les cartes sont dessinées depuis les fichiers du jeu et ne vont jamais dans git :
 
     go build -o inksplash2-stagemaps ./cmd/inksplash2-stagemaps

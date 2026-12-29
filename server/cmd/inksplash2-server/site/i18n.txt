@@ -173,6 +173,19 @@ replay.note | Reconstitué avec ce que les jeux des participants ont envoyé : c
 replay.with_ink | L'encre au sol est relevée chaque seconde ; celle des murs n'est pas montrée. | The ink on the ground is recorded every second; ink on walls is not shown. | Die Tinte am Boden wird jede Sekunde erfasst; Tinte an Wänden wird nicht gezeigt. | Il colore a terra è rilevato ogni secondo; quello sui muri non è mostrato. | La tinta del suelo se registra cada segundo; la de las paredes no se muestra. | De inkt op de grond wordt elke seconde vastgelegd; inkt op muren wordt niet getoond. | Краска на земле записывается каждую секунду; краска на стенах не показана. | 地面のインクは1秒ごとに記録しています。壁のインクは表示されません。
 replay.no_ink | L'encre au sol de ce match n'a pas été enregistrée. | The ink on the ground was not recorded for this match. | Die Tinte am Boden wurde für diesen Kampf nicht aufgezeichnet. | Il colore a terra di questa partita non è stato registrato. | La tinta del suelo de este combate no se grabó. | De inkt op de grond is voor dit potje niet opgenomen. | Краска на земле в этом бою не записана. | このバトルでは地面のインクが記録されていません。
 replay.go | C'est parti ! | Go! | Los! | Via! | ¡Ya! | Start! | Вперёд! | スタート！
+replay.wave | Vague %d | Wave %d | Welle %d | Ondata %d | Oleada %d | Golf %d | Волна %d | WAVE %d
+replay.clear | Vague réussie ! | Wave cleared! | Welle geschafft! | Ondata superata! | ¡Oleada superada! | Golf gehaald! | Волна пройдена! | WAVE クリア！
+replay.boss | éliminé | splatted | erledigt | eliminato | derrotado | verslagen | уничтожен | たおした
+replay.tide0 | Marée basse | Low tide | Ebbe | Bassa marea | Marea baja | Eb | Отлив | 干潮
+replay.tide2 | Marée haute | High tide | Flut | Alta marea | Marea alta | Vloed | Прилив | 満潮
+replay.event1 | Ruée | Rush | Ansturm | Assalto | Estampida | Stormloop | Натиск | ラッシュ
+replay.event2 | Chasse au Dorax | Goldie seeking | Goldie-Suche | Caccia al Dorado | Búsqueda del dorado | Goudzoektocht | Охота за золотым | キンシャケ探し
+replay.event3 | Barbeurks | Grillers | Griller | Griglie | Parrilleros | Grillers | Грили | グリル発進
+replay.event4 | Vaisseau mère | Mothership | Mutterschiff | Nave madre | Nave nodriza | Moederschip | Корабль-матка | ハコビヤ襲来
+replay.event5 | Brouillard | Fog | Nebel | Nebbia | Niebla | Mist | Туман | 霧
+replay.event6 | Charge des Sumoches | Cohock charge | Großer Ansturm | Carica dei grandi | Carga de los grandes | Grote aanval | Атака громил | ドスコイ大量発生
+replay.shift | Replay du service | Shift replay | Schicht-Wiederholung | Replay del turno | Repetición del turno | Herhaling van de dienst | Повтор смены | バイトのリプレイ
+replay.shift_note | Enregistré par le jeu d'un des participants : joueurs, Salmonoïdes, œufs et encre au sol. | Recorded by one player's game: players, Salmonids, eggs and the ink on the ground. | Aufgezeichnet vom Spiel eines Mitglieds: Spieler, Salmoniden, Eier und Tinte am Boden. | Registrato dal gioco di un partecipante: giocatori, Salmonoidi, uova e colore a terra. | Grabado por el juego de un participante: jugadores, salmónidos, huevos y tinta del suelo. | Opgenomen door het spel van een deelnemer: spelers, Salmoniden, eieren en inkt op de grond. | Записано игрой одного из участников: игроки, лососёвые, икра и краска на земле. | 参加者1人のゲームが記録したものです：プレイヤー、シャケ、イクラ、地面のインク。
 replay.minute | Plus qu'une minute ! | 1 minute left! | Noch 1 Minute! | Manca 1 minuto! | ¡Queda 1 minuto! | Nog 1 minuut! | Осталась 1 минута! | 残り1分！
 coop.recent | Salmon Run récents | Recent Salmon Run | Letzte Salmon Runs | Salmon Run recenti | Salmon Run recientes | Recente Salmon Run | Последние Salmon Run | 最近のサーモンラン
 coop.golden | Œufs d'or | Golden Eggs | Goldeier | Uova d'oro | Huevos dorados | Gouden eieren | Золотые икринки | 金イクラ
