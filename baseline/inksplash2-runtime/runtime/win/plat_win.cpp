@@ -24,6 +24,12 @@ extern "C" int rt_posix_readable(unsigned long long a, unsigned long long n) {
     return 1;
 }
 
+extern "C" unsigned long long rt_ram_available(void) {   // bytes a program can still take without the PC swapping (exec.c pc_select, diskcache.c)
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) return 8ull << 30;
+    return ms.ullAvailPhys < ms.ullAvailPageFile ? ms.ullAvailPhys : ms.ullAvailPageFile;   // (the second: what Windows still promises)
+}
 extern "C" void rt_sys_line(char* out, size_t n) {
     PROCESS_MEMORY_COUNTERS pmc{};
     pmc.cb = sizeof pmc;

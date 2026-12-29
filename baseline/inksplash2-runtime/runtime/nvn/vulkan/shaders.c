@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "diskcache.h"
 #include "shaders.h"
 #include "spvgen.h"
 
@@ -19,8 +20,9 @@ static shaderc_shader_kind kind_of(int stage) {
     return stage == STAGE_VERTEX ? shaderc_vertex_shader : stage == STAGE_FRAGMENT ? shaderc_fragment_shader : shaderc_compute_shader;
 }
 
-// SPIR-V disk cache: cache/spirv/<hash of stage + source>.spv, so a known shader costs a file read instead of a
-// GLSL compile (the driver's pipeline cache only covers the step after this one).
+// SPIR-V: made again each time by spvgen (~1 ms, less than reading a file from a hard disk; 2026-12-29: 17000 files, 3.4 GB). What glslang
+// made (~20 ms: compute shaders, what spvgen does not know or did not yet) is kept in cache/code.pack.
+// cache/spirv.keys (diskcache.h) tells which. Older versions: all of it in cache/spirv/<hash of stage + source>.spv.
 // LARECOMP_VS_NOCONTRACT=0 (debug, 2026-10-18 NVIDIA hang): vertex shaders skip no_contraction (own cache entries)
 static bool vs_nocontract(void) {
     static int on = -1;
@@ -34,10 +36,13 @@ static uint64_t src_hash(const char *src, int stage) {
     return h;
 }
 
+static const char *cache_path(char path[64], uint64_t h) {
+    snprintf(path, 64, "cache/spirv/%016llx.spv", (unsigned long long)h);
+    return path;
+}
 static uint32_t *cache_load(uint64_t h, size_t *nwords) {
     char path[64];
-    snprintf(path, sizeof path, "cache/spirv/%016llx.spv", (unsigned long long)h);
-    FILE *f = fopen(path, "rb");
+    FILE *f = fopen(cache_path(path, h), "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
@@ -50,19 +55,59 @@ static uint32_t *cache_load(uint64_t h, size_t *nwords) {
     return d;
 }
 
+extern bool vk_preparing;
+// In code.pack (kind 2) SPIR-V takes less than half: u32 words, its header (5 words), then each instruction as opcode, length, operands,
+// every number 7 bits a byte.
+static uint8_t *put_num(uint8_t *p, uint32_t v) { for (; v >= 128; v >>= 7) *p++ = (uint8_t)(v | 128); *p++ = (uint8_t)v; return p; }
+static const uint8_t *get_num(const uint8_t *p, const uint8_t *end, uint32_t *v) {   // NULL: cut short
+    *v = 0;
+    for (int s = 0; p < end && s < 35; s += 7) { uint8_t b = *p++; *v |= (uint32_t)(b & 127) << s; if (b < 128) return p; }
+    return NULL;
+}
+static void keep_store(uint64_t h, const uint32_t *spv, size_t nwords) {
+    if (nwords < 5 || nwords > 1u << 26) return;
+    uint8_t *d = malloc(24 + nwords * 6), *p = d + 24;
+    if (!d) return;
+    uint32_t n = (uint32_t)nwords;
+    memcpy(d, &n, 4);
+    memcpy(d + 4, spv, 20);
+    for (size_t i = 5; i < nwords;) {
+        uint32_t wc = spv[i] >> 16;
+        if (!wc || i + wc > nwords) { free(d); return; }
+        p = put_num(put_num(p, spv[i] & 0xffff), wc);
+        for (uint32_t k = 1; k < wc; k++) p = put_num(p, spv[i + k]);
+        i += wc;
+    }
+    code_pack_add(h, 2, d, (uint64_t)(p - d));
+    free(d);
+    spirv_note(h, SPV_KEPT);
+}
+static uint32_t *keep_load(uint64_t h, size_t *nwords) {
+    size_t n = 0, i = 5;
+    uint8_t *d = code_pack_get(h, 2, &n);
+    if (!d) return NULL;
+    uint32_t nw = 0, *o = NULL;
+    if (n >= 24) memcpy(&nw, d, 4);
+    if (nw >= 5 && nw <= 1u << 26 && (o = malloc((size_t)nw * 4))) {
+        memcpy(o, d + 4, 20);
+        const uint8_t *p = d + 24, *end = d + n;
+        while (i < nw) {
+            uint32_t op, wc;
+            if (!(p = get_num(p, end, &op)) || !(p = get_num(p, end, &wc)) || !wc || i + wc > nw) break;
+            o[i] = wc << 16 | op;
+            uint32_t k = 1;
+            while (k < wc && (p = get_num(p, end, &o[i + k]))) k++;
+            if (k < wc) break;
+            i += wc;
+        }
+    }
+    free(d);
+    if (!o || i != nw || o[0] != 0x07230203) { free(o); return NULL; }
+    *nwords = nw;
+    return o;
+}
 static void cache_store(uint64_t h, const uint32_t *spv, size_t nwords) {
-    extern bool vk_preparing;
-    if (vk_preparing) return;   // (thousands of files for shaders that may never be drawn: remade in ~1 ms when needed)
-    static int made;
-    if (!made) { made = 1; mkdir("cache", 0755); mkdir("cache/spirv", 0755); }
-    char path[64], tmp[80];
-    snprintf(path, sizeof path, "cache/spirv/%016llx.spv", (unsigned long long)h);
-    snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)&made ^ (unsigned long long)(uintptr_t)spv);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) return;
-    bool ok = fwrite(spv, 4, nwords, f) == nwords;
-    fclose(f);
-    if (!ok || rename(tmp, path) != 0) remove(tmp);  // (another thread may have stored it first)
+    if (!vk_preparing) keep_store(h, spv, nwords);   // (the preparation: for shaders that may never be drawn, remade when needed)
 }
 
 // Vertex shaders: every float add/sub/mul/div/fma gets NoContraction, so no compiler fuses or splits them. Depth
@@ -166,18 +211,13 @@ static uint32_t *add_float_preserve(uint32_t *spv, size_t *nwords) {
     return out;
 }
 
-// disk-cache key of src's SPIR-V, and the cached SPIR-V by key (programs drop their modules once their pipeline
-// libraries exist and reload them from here for the rare monolithic pipeline)
+// the name of src's SPIR-V
 uint64_t vk_spirv_key(const char *src, int stage) { return src_hash(src, stage); }
-uint32_t *vk_spirv_load(uint64_t key, size_t *nwords) { return add_float_preserve(cache_load(key, nwords), nwords); }
 
-// src's SPIR-V is in the disk cache (archive precompile: compile only what is missing)
+// src has been built on this PC before
 _Atomic int stat_spvgen, stat_glslang;   // (stages converted by spvgen / by glslang: exec.c sl_check)
 bool vk_spirv_cached(const char *src, int stage) {
-    char path[64];
-    struct stat sb;
-    snprintf(path, sizeof path, "cache/spirv/%016llx.spv", (unsigned long long)src_hash(src, stage));
-    return stat(path, &sb) == 0 && sb.st_size > 20;
+    return spirv_known(src_hash(src, stage)) != SPV_NEW;
 }
 
 // SPIR-V words of src, or NULL (error logged with the source). *nwords set on success. Thread-safe: one shaderc
@@ -189,13 +229,15 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
     uint64_t h = src_hash(src, stage);
     static int nocache = -1;
     if (nocache < 0) nocache = getenv("LARECOMP_VK_NO_SPIRV_CACHE") != NULL;
-    uint32_t *out = nocache ? NULL : cache_load(h, nwords);
-    if (out) return add_float_preserve(out, nwords);
+    int how = nocache ? SPV_NEW : spirv_known(h);
+    size_t nwas = 0;
+    uint32_t *out = NULL, *was = how == SPV_OLD_FILE ? cache_load(h, &nwas) : how == SPV_KEPT ? keep_load(h, &nwas) : NULL;
+    if (was && how == SPV_KEPT) { *nwords = nwas; return add_float_preserve(was, nwords); }
     {   // LARECOMP_SPIRV_MISSLOG=1: each cache miss's source -> cache/miss/<name>_<hash>.glsl (a shader whose source changes
         // between runs of the same route shows up as one name with several hashes; diff them)
         static int misslog = -1;
         if (misslog < 0) misslog = getenv("LARECOMP_SPIRV_MISSLOG") != NULL;
-        if (misslog) {
+        if (misslog && !how) {
             mkdir("cache", 0755);
             mkdir("cache/miss", 0755);
             char path[160], nm[64];
@@ -223,9 +265,25 @@ uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t 
         if ((k & (k - 1)) == 0 && k >= 1024) LOG("[shader] spvgen %d modules, %d glslang fallbacks\n", nsg, nfb);
         if (out) {
             if (stage == STAGE_VERTEX && vs_nocontract()) out = no_contraction(out, nwords);
-            if (!nocache) cache_store(h, out, *nwords);
+            if (was) {   // (an older version's file: when it is not the same, it stays what the driver knows)
+                bool same = nwas == *nwords && !memcmp(was, out, nwas * 4);
+                static _Atomic int n[2];
+                int k = atomic_fetch_add(&n[same], 1) + 1;
+                if (k % 1000 == 0) LOG("[shader] SPIR-V files of older versions: %d the same as made now, %d kept\n", n[1], n[0]);
+                if (same) spirv_note(h, SPV_AGAIN);
+                else { free(out); out = was; was = NULL; *nwords = nwas; keep_store(h, out, nwas); }
+                char path[64];
+                remove(cache_path(path, h));
+            } else if (!nocache && !vk_preparing) spirv_note(h, SPV_AGAIN);
+            free(was);
             return add_float_preserve(out, nwords);
         }
+    }
+    if (was) {
+        keep_store(h, was, nwas);
+        { char path[64]; remove(cache_path(path, h)); }
+        *nwords = nwas;
+        return add_float_preserve(was, nwords);
     }
     static __thread shaderc_compiler_t comp;
     if (!comp) comp = shaderc_compiler_initialize();

@@ -449,9 +449,9 @@ int vk_prepare_shaders(void) {   // (rt_main.cpp, after ui_window_init; the prog
     }
     remove("cache/prepared.code");
     sl_status(total);
+    if (sl.todo || vk_prep_unpacked()) sl_clean();
     uint64_t bytes;
     uint32_t n = vk_prep_count(&bytes);
-    if (sl.todo) sl_clean();
     LOG("[prep] %d of %d programs ready (%d built now, %d failed) in %.1f s; the file: %u entries, %.0f MB\n", atomic_load(&sl_ready), total,
         atomic_load(&sl_built), atomic_load(&sl_failed), (SDL_GetTicksNS() - sl_t0) / 1e9, n, bytes / 1048576.0);
     sl_say("@@PREP done %d %d %d %d\n", atomic_load(&sl_ready), total, atomic_load(&sl_built), atomic_load(&sl_failed));

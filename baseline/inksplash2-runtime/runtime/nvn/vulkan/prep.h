@@ -28,4 +28,5 @@ extern _Thread_local uint64_t vk_prep_seen[32];        // preparation: the entri
 extern _Thread_local int vk_prep_nseen, vk_prep_made;  // (made: those it wrote)
 // End of a complete preparation: when much of the file is entries of older versions of the game, writes it again with those of keep only.
 void vk_prep_clean(uint64_t *keep, size_t n);
+bool vk_prep_unpacked(void);   // (vk_prep_clean has work to do even when no shader does)
 uint32_t vk_prep_count(uint64_t *bytes);

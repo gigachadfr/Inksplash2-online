@@ -23,6 +23,7 @@
 #endif
 
 #include "../shim/las.h"  // TotK: was ../../kernel.h
+#include "diskcache.h"
 #include "prep.h"
 #include "shaders.h"
 #include "vk.h"
@@ -1342,6 +1343,7 @@ static void *worker(void *a) {
         pthread_mutex_unlock(&jobs_lock);
         j->fn(j->arg);
         free(j);
+        atomic_fetch_sub(&vk_draw_waits, 1);
         atomic_fetch_sub(&g_jobs_pending, 1);
     }
     return NULL;
@@ -1457,6 +1459,7 @@ static void *translator(void *a) {
         pthread_mutex_unlock(&tjobs_lock);
         j->fn(j->arg);
         free(j);
+        atomic_fetch_sub(&vk_draw_waits, 1);
         atomic_fetch_sub(&g_jobs_pending, 1);
     }
     return NULL;
@@ -1469,6 +1472,7 @@ static void run_translate(void (*fn)(void *), void *arg) {
     Job *j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     atomic_fetch_add(&g_jobs_pending, 1);
+    atomic_fetch_add(&vk_draw_waits, 1);
     pthread_mutex_lock(&tjobs_lock);
     if (tjobs_tail) tjobs_tail->next = j; else tjobs_head = j;
     tjobs_tail = j;
@@ -1490,6 +1494,7 @@ static void run_job(void (*fn)(void *), void *arg) {
     Job *j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     atomic_fetch_add(&g_jobs_pending, 1);
+    atomic_fetch_add(&vk_draw_waits, 1);
     pthread_mutex_lock(&jobs_lock);
     if (jobs_tail) jobs_tail->next = j; else jobs_head = j;
     jobs_tail = j;
@@ -2609,12 +2614,13 @@ typedef struct {
     bool vs_uses_vid;
     _Atomic int state;  // 0 building, 1 ready, 2 failed
     uint64_t ckey;        // content key (code hashes + keys) for the shader precompile; 0 = not recorded
+    uint64_t chash[2];    // (ckey set) the stages' code in cache/code.pack
     bool inline_compile;  // precompile thread: compile on the calling thread, not on the job pool
     bool sync_try;        // game's first sight within the sync budget: translated on the drawing thread, compiled there too if its SPIR-V is cached
     bool glsl_saved;      // debug_draw saved its GLSL under this session's code addresses
     VkPipeline lib_pre, lib_frag;   // GPL: pre-rasterization (VS, fill, no depth clamp) / fragment shader (1 sample) libraries
     _Atomic int lib_state;          // 0 none, 2 ready, 3 failed (g_vk.gpl)
-    bool modules_dropped;           // vs / fs destroyed after the libraries: reload from the SPIR-V cache by spv_key
+    bool modules_dropped;           // vs / fs destroyed after the libraries: prog_module makes one again
     uint64_t spv_key[2];            // (set with the modules when prepared shaders are in use, else when the modules are dropped)
     bool translate_only;            // preparation: stop after the translation (sl_job decides what is left to build)
 } Prog;
@@ -2918,13 +2924,13 @@ static void compile_program(void *arg) {
     if (pa_tm_on) { uint64_t t3 = SDL_GetTicksNS(); pa_tm[2] += t1 - t0; pa_tm[3] += t2 - t1; pa_tm[4] += t3 - t2; }
     bool ok = p->vs && p->fs;
     // With libraries, the modules and the GLSL are only needed again for a monolithic pipeline (line fill, depth clamp,
-    // MSAA, A2C): drop them (~0.5 MB per program; ~10k programs are precompiled) and reload the SPIR-V from the disk
-    // cache then (build_pipeline_body). LARECOMP_KEEP_MODULES=1: keep them (old).
+    // MSAA, A2C): drop them (~0.5 MB per program) and translate the program again then (prog_module).
+    // LARECOMP_KEEP_MODULES=1: keep them (old).
     static int keep = -1;
     // (LARECOMP_SAVE_GLSL, set by the launcher for F9, no longer keeps them: the F9 frame re-translates dropped programs)
     if (keep < 0) keep = getenv("LARECOMP_KEEP_MODULES") || getenv("LARECOMP_SAVE_MSL") || getenv("LARECOMP_VK_NO_SPIRV_CACHE");
-    if (ok && !keep && atomic_load(&p->lib_state) == 2 && vk_spirv_cached(p->vi->msl, STAGE_VERTEX) &&
-        vk_spirv_cached(p->fi->msl, STAGE_FRAGMENT)) {
+    extern bool vk_preparing;
+    if (ok && !keep && !vk_preparing && p->ckey && atomic_load(&p->lib_state) == 2) {
         p->spv_key[0] = vk_spirv_key(p->vi->msl, STAGE_VERTEX);
         p->spv_key[1] = vk_spirv_key(p->fi->msl, STAGE_FRAGMENT);
         vkDestroyShaderModule(g_vk.dev, p->vs, NULL);
@@ -3174,6 +3180,7 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
     uint32_t slot = (uint32_t)(h ^ (h >> 31)) & (PROG_TAB - 1);
     while (prog_tab[slot].key && prog_tab[slot].key != h) slot = (slot + 1) & (PROG_TAB - 1);
     if (prog_tab[slot].key) return prog_tab[slot].prog;
+    atomic_fetch_add(&vk_draw_waits, 1);
     uint64_t gz = prof ? prof_now() : 0;
 #define GPS_ZONE(i) do { if (prof) { uint64_t n_ = prof_now(); gps_ns[i] += n_ - gz; gz = n_; } } while (0)
     // same code + keys under another address, or built ahead by the shader precompile: share that program
@@ -3190,6 +3197,8 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
     p->fkey = *fkey;
     p->ckey = ck;
     if (ck) {
+        p->chash[0] = chash[0]; p->chash[1] = chash[1];
+        pc_note_used(ck);
         Prog *q = pc_claim_prog(ck, p);
         GPS_ZONE(1);
         if (q != p) {
@@ -3199,8 +3208,7 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
             bool q_c1 = q->csize[0] || q->csize[1], p_c1 = p->csize[0] || p->csize[1];
             if (!q_c1 && p_c1) pc_record_prog(p, chash);
             bool blind = !q_c1 && p_c1 && atomic_load(&q->state) == 1 && ((q->vi && q->vi->brx_blind) || (q->fi && q->fi->brx_blind));
-            pc_note_used(ck);
-            if (!blind) { free(p); prog_tab[slot].key = h; prog_tab[slot].prog = q; return q; }
+            if (!blind) { free(p); prog_tab[slot].key = h; prog_tab[slot].prog = q; atomic_fetch_sub(&vk_draw_waits, 1); return q; }
             LOG("[precompile] program %016llx: precompiled without constants, BRX blind -> translated again\n", (unsigned long long)ck);
         } else pc_record_prog(p, chash);
         GPS_ZONE(2);
@@ -3211,6 +3219,7 @@ static Prog *get_program_slow(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) 
     else run_translate(translate_program, p);
     GPS_ZONE(3);
 #undef GPS_ZONE
+    atomic_fetch_sub(&vk_draw_waits, 1);
     return p;
 }
 
@@ -3595,19 +3604,40 @@ static uint64_t prep_pipe_key(const PipeKey *k) {
     uint64_t v[4] = {p->spv_key[0], p->spv_key[1], prep_binds_hash(p, -1), hash_words(0x510e527fade682d1ull, &c, sizeof c)};
     return hash_words(0x1f83d9abfb41bd6bull, v, sizeof v) | 1;
 }
+// A stage's module again, for a pipeline that needs it whole (compile_program dropped it after building the libraries): the stage is
+// translated once more (from the recorded code: the game may have put another shader at that address since).
+static uint8_t *pc_load_code_c1(uint64_t hash, uint64_t size, uint64_t *csize);
+static bool pc_readable(uint64_t a, uint64_t n);
+static VkShaderModule prog_module(Prog *p, int s) {
+    size_t nw = 0;
+    uint32_t *spv = NULL;
+    int stage = s ? STAGE_FRAGMENT : STAGE_VERTEX;
+    for (int from = 0; from < 2 && !spv; from++) {
+        uint64_t cs = p->csize[s];
+        uint8_t *b = from ? NULL : pc_load_code_c1(p->chash[s], p->cmax[s], &cs);
+        if (from ? !pc_readable(p->code[s], p->cmax[s] + p->csize[s]) : !b) continue;
+        pthread_mutex_lock(&translate_lock);
+        maxwell_gmem_base = HEAP_BASE;
+        maxwell_gmem_size = HEAP_MAX;
+        maxwell_gdev_size = gdev_window_size();
+        ShaderInfo *si = translate_stage(from ? p->code[s] : (uint64_t)(uintptr_t)b, p->cmax[s], cs, stage, s ? &p->fkey : &p->vkey);
+        pthread_mutex_unlock(&translate_lock);
+        free(b);
+        if (si->msl && vk_spirv_key(si->msl, stage) == p->spv_key[s]) spv = vk_glsl_to_spirv(si->msl, stage, s ? "fs" : "vs", &nw);
+        maxwell_free(si);
+    }
+    VkShaderModule m = spv ? vk_module(spv, nw) : VK_NULL_HANDLE;
+    free(spv);
+    return m;
+}
 static void build_pipeline_body(Pipe *pp) {
     PipeKey *k = &pp->k;
     if (gpl_linkable(k) && gpl_link(pp)) return;
     VkShaderModule mod[2] = {k->prog->vs, k->prog->fs}, tmp[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     if (k->prog->modules_dropped) {   // (compile_program dropped them after building the libraries)
-        for (int s = 0; s < 2; s++) {
-            size_t nw = 0;
-            uint32_t *spv = vk_spirv_load(k->prog->spv_key[s], &nw);
-            if (spv) { tmp[s] = vk_module(spv, nw); free(spv); }
-            mod[s] = tmp[s];
-        }
+        for (int s = 0; s < 2; s++) mod[s] = tmp[s] = prog_module(k->prog, s);
         if (!mod[0] || !mod[1]) {
-            LOG("[vk] pipeline: program modules not in the SPIR-V cache any more (%016llx / %016llx)\n",
+            LOG("[vk] pipeline: the program's shaders could not be made again (%016llx / %016llx)\n",
                 (unsigned long long)k->prog->spv_key[0], (unsigned long long)k->prog->spv_key[1]);
             for (int s = 0; s < 2; s++) if (tmp[s]) vkDestroyShaderModule(g_vk.dev, tmp[s], NULL);
             atomic_store(&pp->state, 2);
@@ -3687,7 +3717,7 @@ static void build_pipeline_body(Pipe *pp) {
 
 // ================================================================== shader precompile
 // (user 2026-10-15: "make a thing to precompile all shaders for a smooth experience")
-// Every graphics program the game uses (its Maxwell code, saved by content hash as cache/code/<hash>.bin) and every
+// Every graphics program the game uses (its Maxwell code, saved by content hash in cache/code.pack, diskcache.c) and every
 // pipeline state it draws with are appended to cache/precompile.bin. At the next launch, background threads translate
 // those programs and build their pipelines (from the warm VkPipelineCache) before the game asks for them; a draw finds
 // them by content (code hashes + shader keys), not by guest address. Pipelines never seen before still build on first
@@ -3702,13 +3732,13 @@ typedef struct { uint32_t magic, kind, size, pad; } PcHdr;   // then `size` payl
 typedef struct { uint64_t heap_base, gdev_size, prog_size, pipe_size; } PcInfo;
 typedef struct { uint64_t ckey, code_hash[2], cmax[2]; ShaderKey vkey, fkey; } PcProg;
 typedef struct { uint64_t ckey; PipeKey k; } PcPipe;          // k.prog = NULL
-// PC_PROG2 (2026-10-17): + each stage's compiler constants size; the bytes are in cache/code/<code hash>.c1. Without
+// PC_PROG2 (2026-10-17): + each stage's compiler constants size; the bytes are in cache/code.pack too. Without
 // them translate.c cannot read BRX jump tables and makes every instruction a switch case: Deck d40, the cloud VS
 // 7f..3f1e00 precompiled from a PC_PROG record had 2534 cases (34 when the game built it) = 5.5 ms per cloud draw.
 // Programs known only from PC_PROG records are recorded again as PC_PROG2 when the game uses them.
 typedef struct { PcProg p; uint64_t csize[2]; } PcProg2;
 #define PC_SEEN_C1 0x9e3779b97f4a7c15ull   // (pc_seen key of a PC_PROG2 record: ckey ^ this)
-// PC_COMP (2026-10-17): a compute program (code in cache/code/<hash>.bin + .c1, workgroup size). The user's PC session of
+// PC_COMP (2026-10-17): a compute program (code in cache/code.pack, workgroup size). The user's PC session of
 // 10-15 held frames 20 times for nothing but a compute shader's first dispatch: compute was never recorded.
 typedef struct { uint64_t ckey, code_hash, cmax, csize; uint32_t local[3], pad; } PcComp;
 #define PC_SEEN_CS 0xc0335a3e5ull          // (pc_seen key of a PC_COMP record: ckey ^ this)
@@ -3811,16 +3841,7 @@ static Prog *pc_claim_prog(uint64_t ckey, Prog *fresh) {   // the program alread
     pthread_mutex_unlock(&pc_mu);
     return r;
 }
-static void pc_note_used(uint64_t ckey) {   // (log) how many of the prebuilt programs a session really uses: they hold ~2 GB of driver memory
-    static uint64_t seen[PC_CTAB];
-    static int n;
-    uint32_t i = (uint32_t)(ckey ^ (ckey >> 29)) & (PC_CTAB - 1);
-    int probes = 0;
-    while (seen[i] && seen[i] != ckey && probes++ < PC_CTAB) i = (i + 1) & (PC_CTAB - 1);
-    if (seen[i]) return;
-    seen[i] = ckey;
-    if (++n % 200 == 0) LOG("[precompile] the game has used %d of the %d recorded programs\n", n, pc_nprogs);
-}
+static void pc_note_used(uint64_t ckey) { used_note(ckey); }   // (a program's first draw: what pc_select goes by)
 static Prog *pc_find_prog(uint64_t ckey) {
     pthread_mutex_lock(&pc_mu);
     uint32_t i = (uint32_t)(ckey ^ (ckey >> 29)) & (PC_CTAB - 1);
@@ -3866,37 +3887,22 @@ static void pc_write(uint32_t kind, const void *payload, uint32_t size) {
     fwrite(payload, size, 1, pc_out);
     fflush(pc_out);   // (the process ends with TerminateProcess: no buffered tail)
 }
+static bool pc_code_keep(uint64_t hash, int kind, const void *d, uint64_t size) {   // into cache/code.pack (kind 1: the compiler constants)
+    if (!code_pack_has(hash, kind, size)) code_pack_add(hash, kind, d, size);
+    return code_pack_has(hash, kind, size);
+}
 static void pc_record_prog(const Prog *p, const uint64_t code_hash[2]) {
-    if (!p->ckey || !pc_seen_add(p->ckey ^ PC_SEEN_C1)) return;
+    if (!p->ckey) return;
+    bool fresh = pc_seen_add(p->ckey ^ PC_SEEN_C1);
     pc_seen_add(p->ckey);
-    mkdir("cache/code", 0755);
-    for (int i = 0; i < 2; i++) {
-        char path[64];
-        snprintf(path, sizeof path, "cache/code/%016llx.bin", (unsigned long long)code_hash[i]);
-        FILE *f = fopen(path, "rb");
-        if (f) { fclose(f); continue; }
-        f = fopen(path, "wb");
-        if (!f) return;
-        bool ok = fwrite((const void *)(uintptr_t)p->code[i], 1, (size_t)p->cmax[i], f) == p->cmax[i];
-        fclose(f);
-        if (!ok) { remove(path); return; }
-    }
     PcProg2 r;
     memset(&r, 0, sizeof r);
+    for (int i = 0; i < 2; i++) if (!pc_code_keep(code_hash[i], 0, (const void *)(uintptr_t)p->code[i], p->cmax[i])) return;
     for (int i = 0; i < 2; i++) {   // the compiler constants (c1) right after the code
         uint64_t n = p->csize[i];
-        if (!n || !pc_readable(p->code[i] + p->cmax[i], n)) continue;
-        char path[64];
-        snprintf(path, sizeof path, "cache/code/%016llx.c1", (unsigned long long)code_hash[i]);
-        FILE *f = fopen(path, "rb");
-        if (f) { fseek(f, 0, SEEK_END); long have = ftell(f); fclose(f); if ((uint64_t)have == n) { r.csize[i] = n; continue; } }
-        f = fopen(path, "wb");
-        if (!f) continue;
-        bool ok = fwrite((const void *)(uintptr_t)(p->code[i] + p->cmax[i]), 1, (size_t)n, f) == n;
-        fclose(f);
-        if (ok) r.csize[i] = n;
-        else remove(path);
+        if (n && pc_readable(p->code[i] + p->cmax[i], n) && pc_code_keep(code_hash[i], 1, (const void *)(uintptr_t)(p->code[i] + p->cmax[i]), n)) r.csize[i] = n;
     }
+    if (!fresh) return;   // (its record is there; its code may have been in an older version's files only)
     r.p.ckey = p->ckey;
     for (int i = 0; i < 2; i++) { r.p.code_hash[i] = code_hash[i]; r.p.cmax[i] = p->cmax[i]; }
     r.p.vkey = p->vkey;
@@ -3937,25 +3943,20 @@ static FILE *pc_code_open(uint64_t hash, const char *ext) {   // cache/code/<has
     }
     return f;
 }
-static uint8_t *pc_load_code(uint64_t hash, uint64_t size) {
-    FILE *f = pc_code_open(hash, "bin");
-    if (!f) return NULL;
-    uint8_t *b = malloc((size_t)size);
-    bool ok = b && fread(b, 1, (size_t)size, f) == size;
+static bool pc_code_read(uint64_t hash, int kind, void *d, uint64_t size) {
+    if (code_pack_read(hash, kind, d, size)) return true;
+    FILE *f = pc_code_open(hash, kind ? "c1" : "bin");   // (an older version's files, or the seed's: into the pack for the next time)
+    if (!f) return false;
+    bool ok = fread(d, 1, (size_t)size, f) == size;
     fclose(f);
-    if (!ok) { free(b); return NULL; }
-    return b;   // (kept: the program's code pointer)
+    if (ok) code_pack_add(hash, kind, d, size);
+    return ok;
 }
-// code (size bytes) followed by its compiler constants (cache/code/<hash>.c1, *csize bytes; *csize = 0 when missing)
+// code (size bytes) followed by its compiler constants (*csize bytes; *csize = 0 when missing); malloc'd
 static uint8_t *pc_load_code_c1(uint64_t hash, uint64_t size, uint64_t *csize) {
-    if (!*csize) return pc_load_code(hash, size);
-    FILE *c = pc_code_open(hash, "bin"), *k = pc_code_open(hash, "c1");
-    uint8_t *b = c ? malloc((size_t)(size + *csize)) : NULL;
-    bool ok = b && fread(b, 1, (size_t)size, c) == size;
-    if (ok && !(k && fread(b + size, 1, (size_t)*csize, k) == *csize)) *csize = 0;   // (no constants: code only)
-    if (c) fclose(c);
-    if (k) fclose(k);
-    if (!ok) { free(b); return NULL; }
+    uint8_t *b = malloc((size_t)(size + *csize));
+    if (!b || !pc_code_read(hash, 0, b, size)) { free(b); return NULL; }
+    if (*csize && !pc_code_read(hash, 1, b + size, *csize)) *csize = 0;   // (no constants: code only)
     return b;
 }
 
@@ -4280,9 +4281,7 @@ void vk_precompile_play_now(void) {
     LOG("[precompile] play now: warm-up released at %u of %u archive programs, compiling on in the background\n",
         (unsigned)atomic_load(&pa_done), (unsigned)pa_nprogs);
 }
-static void pc_yield(void) {   // (pause while the game's own shader jobs are queued or running)
-    while (atomic_load(&g_jobs_pending) > 0) SDL_Delay(3);
-}
+static void pc_yield(void) { vk_bg_yield(); }   // (pause while the game's own shader jobs are queued or running, or its drawing thread builds one)
 static void *pc_worker(void *arg) {
     const int widx = (int)(intptr_t)arg;   // (worker index: "play now" keeps the first INKSPLASH_WARMUP_PLAY_THREADS)
     { extern _Thread_local int vk_compile_bg; vk_compile_bg = 1; }   // (device.c: its builds don't hold off the hang watchdog)
@@ -4292,6 +4291,7 @@ static void *pc_worker(void *arg) {
     // THREAD_PRIORITY_BELOW_NORMAL: the game's own builds go first (Linux: runtime/linux shim = nice +5 for this thread;
     // matters on the Steam Deck's 4 cores, where these workers otherwise compete with the game's threads)
     SetThreadPriority(GetCurrentThread(), -1);
+    disk_readahead_wait();
     for (;;) {   // compute programs first (few; each one's first dispatch otherwise holds a frame)
         pc_yield();
         int i = atomic_fetch_add(&pc_next_comp, 1);
@@ -4308,6 +4308,7 @@ static void *pc_worker(void *arg) {
         p->vkey = r->vkey;
         p->fkey = r->fkey;
         p->ckey = r->ckey;
+        p->chash[0] = r->code_hash[0]; p->chash[1] = r->code_hash[1];
         p->inline_compile = true;
         bool ok = true;
         for (int s = 0; s < 2; s++) {
@@ -4477,7 +4478,51 @@ static int pc_load_file(const char *path) {
     free(d);
     return good;
 }
+// Which recorded programs to build ahead (2026-12-29: 10000 of them, everything every session ever drew, took 10 GB of RAM and minutes of
+// a hard disk; one session uses 600 to 1800). Those of the last session first, in the order it needed them, then the ones of the sessions
+// before, as many as the memory allows; the others are built
+// when the game asks for them, in a few ms from the prepared shaders or the driver's cache.
+typedef struct { uint32_t last, order, at; } PcRank;
+static int pc_rank_cmp(const void *a, const void *b) {
+    const PcRank *x = a, *y = b;
+    if (x->last != y->last) return x->last > y->last ? -1 : 1;
+    if (x->order != y->order) return x->order < y->order ? -1 : 1;
+    return (x->at > y->at) - (x->at < y->at);
+}
+static void pc_select(void) {
+    extern unsigned long long rt_ram_available(void);   // plat_win.cpp / plat_posix.cpp
+    int n = pc_nprogs, cap = n;
+    double gb = (double)rt_ram_available() / 1073741824.0, room = (gb - 4) * 0.25 * 1024 / 0.4;   // (0.3 to 0.4 MB per built program; 4 GB: the game itself)
+    if (room < 600) room = 600;
+    if (cap > room) cap = (int)room;
+    if (cap > 4000) cap = 4000;
+    { const char *e = getenv("INKSPLASH_PRECOMPILE_MAX"); if (e && *e) cap = atoi(e) < n ? atoi(e) : n; }
+    PcRank *r = malloc((size_t)(n + 1) * sizeof *r);
+    uint32_t now = used_session();
+    int known = 0, recent = 0;
+    for (int i = 0; i < n; i++) {
+        r[i].at = (uint32_t)i;
+        r[i].last = used_last(pc_progs[i].p.ckey, &r[i].order);
+        known += r[i].last != 0;
+        recent += r[i].last && r[i].last + 30 >= now;
+    }
+    if (now > 10) { int k = recent > 3000 ? recent : 3000; if (cap > k) cap = k; }   // (enough sessions known to tell what is still used)
+    qsort(r, (size_t)n, sizeof *r, pc_rank_cmp);
+    PcProg2 *o = malloc((size_t)(cap + 1) * sizeof *o);
+    int k = 0;
+    for (; k < cap && k < known; k++) o[k] = pc_progs[r[k].at];
+    // no use known (recorded by an older version, or never drawn since): the first recorded (menus, Square) and the last ones
+    int rest = cap - k, head = rest / 2;
+    for (int i = 0; i < rest; i++) o[k++] = pc_progs[r[i < head ? known + i : n - rest + i].at];
+    LOG("[precompile] session %u: %d of the %d recorded programs built ahead (%d used in the last 30 sessions, %.1f GB of RAM free)\n", now, k, n, recent, gb);
+    free(r);
+    free(pc_progs);
+    pc_progs = o;
+    pc_nprogs = k;
+}
 static void pc_start_workers(void) {
+    pc_select();
+    disk_readahead();
     pa_load_all();
     int ncpu = SDL_GetNumLogicalCPUCores(), nt = ncpu / 4;
     if (nt < 2) nt = 2;
@@ -7041,34 +7086,13 @@ static uint64_t pc_comp_key(uint64_t code_hash, const uint32_t local[3]) {
     uint64_t k = hash_words(code_hash ^ PC_SEEN_CS, local, 12);
     return k ? k : 1;
 }
-// code + compiler constants into cache/code (as pc_record_prog does for graphics programs), then the PC_COMP record
+// code + compiler constants into cache/code.pack (as pc_record_prog does for graphics programs), then the PC_COMP record
 static void pc_record_comp(uint64_t code, uint64_t cmax, uint64_t csize, uint64_t chash, uint64_t ck, const uint32_t local[3]) {
     if (!pc_seen_add(ck ^ PC_SEEN_CS)) return;
-    mkdir("cache/code", 0755);
-    char path[64];
-    snprintf(path, sizeof path, "cache/code/%016llx.bin", (unsigned long long)chash);
-    FILE *f = fopen(path, "rb");
-    if (f) fclose(f);
-    else {
-        if (!(f = fopen(path, "wb"))) return;
-        bool ok = fwrite((const void *)(uintptr_t)code, 1, (size_t)cmax, f) == cmax;
-        fclose(f);
-        if (!ok) { remove(path); return; }
-    }
+    if (!pc_code_keep(chash, 0, (const void *)(uintptr_t)code, cmax)) return;
     PcComp r;
     memset(&r, 0, sizeof r);
-    if (csize && pc_readable(code + cmax, csize)) {
-        snprintf(path, sizeof path, "cache/code/%016llx.c1", (unsigned long long)chash);
-        long have = -1;
-        if ((f = fopen(path, "rb"))) { fseek(f, 0, SEEK_END); have = ftell(f); fclose(f); }
-        if ((uint64_t)have == csize) r.csize = csize;
-        else if ((f = fopen(path, "wb"))) {
-            bool ok = fwrite((const void *)(uintptr_t)(code + cmax), 1, (size_t)csize, f) == csize;
-            fclose(f);
-            if (ok) r.csize = csize;
-            else remove(path);
-        }
-    }
+    if (csize && pc_readable(code + cmax, csize) && pc_code_keep(chash, 1, (const void *)(uintptr_t)(code + cmax), csize)) r.csize = csize;
     r.ckey = ck;
     r.code_hash = chash;
     r.cmax = cmax;
@@ -7097,12 +7121,19 @@ static void pc_comp_build(const PcComp *r) {
     build_compute(cp);
 }
 
+static CsProg *compute_program_new(NvnShaderStage *ss, struct CsEnt *tab, int n);
 static CsProg *compute_program(NvnProgram *np) {
     NvnShaderStage *ss = &np->stages[5];
     if (!ss->code_addr) return NULL;
     struct CsEnt *tab = g_cs_tab;
     int n = g_cs_n;
     for (int i = 0; i < n; i++) if (tab[i].addr == ss->code_addr) return tab[i].cp;
+    atomic_fetch_add(&vk_draw_waits, 1);
+    CsProg *r = compute_program_new(ss, tab, n);
+    atomic_fetch_sub(&vk_draw_waits, 1);
+    return r;
+}
+static CsProg *compute_program_new(NvnShaderStage *ss, struct CsEnt *tab, int n) {
     uint32_t local[3];
     for (int i = 0; i < 3; i++) {
         local[i] = ss->control ? *(const uint32_t *)(ss->control + 0x748 + 4 * i) : 1;
@@ -7755,9 +7786,11 @@ static void draw_(CmdRec *r, bool indexed) {
         if (fresh) { pp = calloc(1, sizeof *pp); pp->k = k; }
         pipe_tab[pslot].key = ph;
         pipe_tab[pslot].pipe = pp;
+        atomic_fetch_add(&vk_draw_waits, 1);
         if (fresh && gpl_linkable(&k)) { pp->claimed = 1; build_pipeline_body(pp); }   // fast link here: no skip
         else if (fresh && vk_prep_on() && vk_prep_has(prep_pipe_key(&k))) { pp->claimed = 1; build_pipeline_body(pp); }   // (prepared: no skip either)
         else if (fresh) run_job(build_pipeline, pp);
+        atomic_fetch_sub(&vk_draw_waits, 1);
         if (pr->ckey) pc_record_pipe(pr->ckey, &k);
     }
     pk_memo.k = k; pk_memo.pp = pp; pk_memo.gen = g_memo_gen;

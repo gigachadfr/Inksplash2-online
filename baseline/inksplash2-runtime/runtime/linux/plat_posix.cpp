@@ -875,6 +875,10 @@ static void drm_fdinfo(char* out, size_t n) {
              sum["drm-memory-vram"] >> 10, sum["amd-requested-vram"] >> 10, sum["amd-evicted-vram"] >> 10, sum["drm-memory-gtt"] >> 10,
              sum["amd-requested-gtt"] >> 10, busy);
 }
+unsigned long long rt_ram_available(void) {   // bytes a program can still take without the PC swapping (exec.c pc_select, diskcache.c)
+    long kb = kb_field("/proc/meminfo", "MemAvailable:");
+    return kb > 0 ? (unsigned long long)kb << 10 : 8ull << 30;
+}
 void rt_sys_line(char* out, size_t n) {
     long rss = kb_field("/proc/self/status", "VmRSS:"), avail = kb_field("/proc/meminfo", "MemAvailable:");
     long swt = kb_field("/proc/meminfo", "SwapTotal:"), swf = kb_field("/proc/meminfo", "SwapFree:");

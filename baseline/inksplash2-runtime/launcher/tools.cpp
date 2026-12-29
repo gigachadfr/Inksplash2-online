@@ -33,12 +33,12 @@ string backup_saves(const string& why) {   // the save of the account in use -> 
 
 // ---- shader caches of an older install (2026-12-06): the git version ran the game from windows/Splatoon2 (Play.bat), so its
 // cache is windows/Splatoon2/cache; a launcher install runs it from <install>/game. The runtime's cache files are keyed by
-// content (spirv/<hash>.spv, code/<hash>.bin|.c1) or are record streams it dedupes (precompile.bin: an older one is appended),
+// content (spirv/<hash>.spv, code/<hash>.bin|.c1) or are record streams it dedupes (precompile.bin, code.pack: an older one is appended),
 // plus the driver's pipeline cache (the larger one is kept). The picked folder may be the old repository, its windows or
 // Splatoon2 folder, another install, a build folder or the cache folder itself.
 static bool is_cache_dir(const fs::path& d) {
     std::error_code ec;
-    return fs::exists(d / "precompile.bin", ec) || fs::is_directory(d / "spirv", ec) || fs::is_directory(d / "code", ec);
+    return fs::exists(d / "precompile.bin", ec) || fs::exists(d / "code.pack", ec) || fs::is_directory(d / "spirv", ec) || fs::is_directory(d / "code", ec);
 }
 static fs::path find_cache(const fs::path& p) {
     for (const fs::path& c : {p, p / "cache", p / "Splatoon2" / "cache", p / "windows" / "Splatoon2" / "cache", p / "game" / "cache",
@@ -55,15 +55,16 @@ static string import_shader_cache_(const string& from, const string& game_dir, b
     string key = path_str(fs::weakly_canonical(src, ec)), marks = read_file(path_str(dst / "imported.txt"), 1 << 20);
     bool again = ("\n" + marks).find("\n" + key + "\n") != string::npos;
     int n = 0;
+    bool known = fs::exists(dst / "spirv.keys", ec);   // (this install's game no longer looks at files put in spirv/: runtime/nvn/vulkan/diskcache.h)
     for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         fs::path rel = fs::relative(it->path(), src, ec), to = dst / rel;
         string r = path_str(rel.generic_string());
-        if (ec || r.rfind("miss/", 0) == 0 || r == "imported.txt" || r.find(".tmp") != string::npos) { ec.clear(); continue; }
+        if (ec || r.rfind("miss/", 0) == 0 || r == "imported.txt" || r == "code.idx" || (known && r.rfind("spirv/", 0) == 0) || r.find(".tmp") != string::npos) { ec.clear(); continue; }
         fs::create_directories(to.parent_path(), ec);
         if (!fs::exists(to, ec)) {
             if (fs::copy_file(it->path(), to, ec)) n++;
-        } else if (r == "precompile.bin") {
+        } else if (r == "precompile.bin" || r == "code.pack") {
             if (again) continue;   // (already appended once)
             std::ifstream in(it->path(), std::ios::binary);
             std::ofstream out(to, std::ios::binary | std::ios::app);
@@ -82,11 +83,22 @@ static string import_shader_cache_(const string& from, const string& game_dir, b
 
 // ---- the shader cache as one file (.inkshaders), to carry it to another install or PC: "INKSHD1\n", then per file a u16
 // path length, the path (UTF-8, '/'), u64 size, u64 stored size (== size: stored raw, else zlib), the data; a 0 length
-// ends it. Only what any install can use: precompile.bin, archive_shaders.bin, code/, spirv/; not the driver's pipeline
-// cache (vk_pipelines*.bin, archive_warm.bin: tied to the GPU and driver, rebuilt from precompile.bin at the next start).
+// ends it. Only what any install can use: precompile.bin, archive_shaders.bin, code.pack, code/ (older versions wrote spirv/ too); not
+// the driver's pipeline cache (vk_pipelines*.bin, archive_warm.bin: tied to the GPU and driver, rebuilt from precompile.bin at the next start).
 static const char kShdMagic[8] = {'I', 'N', 'K', 'S', 'H', 'D', '1', '\n'};
 static bool shd_portable(const string& r) {
-    return r == "precompile.bin" || r == "archive_shaders.bin" || r.rfind("code/", 0) == 0 || r.rfind("spirv/", 0) == 0;
+    return r == "precompile.bin" || r == "archive_shaders.bin" || r == "code.pack" || r.rfind("code/", 0) == 0;
+}
+// code.pack without the SPIR-V some of its records are (runtime/nvn/vulkan/diskcache.c CodeRec, kind 2: only of use with this PC's driver cache)
+static string pack_code_only(const string& b) {
+    struct Rec { uint32_t magic, kind; uint64_t hash; uint32_t size, pad; } r;
+    string o;
+    for (size_t at = 0; at + sizeof r <= b.size(); at += sizeof r + r.size) {
+        memcpy(&r, b.data() + at, sizeof r);
+        if (r.magic != 0x44435349u || at + sizeof r + r.size > b.size()) break;
+        if (r.kind != 2) o.append(b, at, sizeof r + r.size);
+    }
+    return o;
 }
 static void put_u(std::ostream& o, uint64_t v, int n) { for (int i = 0; i < n; i++) o.put((char)(v >> (8 * i))); }
 static uint64_t get_u(std::istream& in, int n) {
@@ -121,6 +133,8 @@ static int shader_export_run(Job& j, const string& game, const string& to) {
                 if (j.cancelled) break;
                 std::ifstream in(f.first, std::ios::binary);
                 string b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                int64_t read = (int64_t)b.size();
+                if (f.second == "code.pack") b = pack_code_only(b);
                 int zn = 0;
                 unsigned char* z = b.size() > 64 && b.size() < (1u << 30)
                                        ? stbi_zlib_compress((unsigned char*)b.data(), (int)b.size(), &zn, 5) : nullptr;
@@ -132,7 +146,7 @@ static int shader_export_run(Job& j, const string& game, const string& to) {
                 if (packed) o.write((const char*)z, zn);
                 else o.write(b.data(), (std::streamsize)b.size());
                 free(z);
-                j.prog_done += (int64_t)b.size();
+                j.prog_done += read;
             }
             put_u(o, 0, 2);
             if (!o) { j.push("@@error " + TF("tools.sh_write_fail", to.c_str())); fs::remove(part, ec); return 1; }
@@ -168,7 +182,7 @@ static int shader_import_file_run(Job& j, const string& game, const string& from
             string r(ln, '\0');
             in.read(&r[0], (std::streamsize)ln);
             uint64_t size = get_u(in, 8), stored = get_u(in, 8);
-            if (!in || !shd_portable(r) || r.find("..") != string::npos || r.find('\\') != string::npos || size > (1ull << 31) ||
+            if (!in || (!shd_portable(r) && r.rfind("spirv/", 0) != 0) || r.find("..") != string::npos || r.find('\\') != string::npos || size > (1ull << 31) ||
                 stored > (1ull << 31)) { bad = true; break; }
             string b(stored, '\0');
             in.read(&b[0], (std::streamsize)stored);

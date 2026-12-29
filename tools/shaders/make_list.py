@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """The list of the shaders the game uses, for "prepare the shaders" (runtime/nvn/vulkan/exec.c, sl_*; runtime/prep_scan.cpp).
 
-usage: python3 make_list.py CACHE_DIR [CACHE_DIR ...] -o shaders.list.xz
+usage: python3 make_list.py CACHE_DIR [CACHE_DIR ...] -o shaders.list.xz [--without HASH,HASH...]
 
-CACHE_DIR: the cache/ folder of an install that has played (precompile.bin + code/). Several are merged, the first one's order first
+--without: shaders that are not in the game's files (INKSPLASH_PREP_MISSING=1 inksplash2 --prepare-shaders names them): the programs that
+use them are left out, or every preparation would look through all the files for them again.
+
+CACHE_DIR: the cache/ folder of an install that has played (precompile.bin + code.pack and / or code/). Several are merged, the first one's order first
 (= the order the game asked for them, so what everybody sees early is prepared early).
 
 The list holds no shader code: per shader a hash and a size, which let the program find the code in the player's own game
@@ -53,14 +56,35 @@ def norm_pipe(r):   # exec.c pipekey_norm: colour formats past ncolor are left o
     return bytes(k)
 
 
+def pack(path):   # code.pack (runtime/nvn/vulkan/diskcache.c): {hash: (offset, size)} of the shaders' code
+    r = {}
+    try:
+        f = open(path, 'rb')
+    except OSError:
+        return r
+    while len(h := f.read(24)) == 24:
+        magic, kind, hsh, size, _ = struct.unpack('<2IQ2I', h)
+        if magic != 0x44435349:
+            break
+        if kind == 0:
+            r[hsh] = (f.tell(), size)
+        f.seek(size, 1)
+    return r
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('cache', nargs='+')
     ap.add_argument('-o', '--out', required=True)
+    ap.add_argument('--without', default='')
     a = ap.parse_args()
+    without = {int(h, 16) for h in a.without.split(',') if h}
+    packs = {c: pack(os.path.join(c, 'code.pack')) for c in a.cache}
     shaders, progs, pipes, comps, lost = {}, {}, {}, {}, 0
 
     def shader(cache, h, cmax, csize, compute):
+        if h in without:
+            return False
         if h in shaders:
             s = shaders[h]
             if s[1] != cmax:
@@ -68,7 +92,12 @@ def main():
             s[2] = max(s[2], csize)
             return True
         try:
-            b = open(os.path.join(cache, 'code', f'{h:016x}.bin'), 'rb').read()
+            if h in packs[cache]:
+                with open(os.path.join(cache, 'code.pack'), 'rb') as f:
+                    f.seek(packs[cache][h][0])
+                    b = f.read(packs[cache][h][1])
+            else:
+                b = open(os.path.join(cache, 'code', f'{h:016x}.bin'), 'rb').read()
         except OSError:
             return False
         if len(b) != cmax or words(0x6A09E667F3BCC908 ^ cmax, b) != h:
