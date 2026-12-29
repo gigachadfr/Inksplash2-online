@@ -307,7 +307,7 @@ def tools():
         kit = unpack(fetch('linuxkit'), os.path.join(CACHE, 'linuxkit'))
         inner = [d for d in os.listdir(kit) if os.path.isdir(os.path.join(kit, d, 'toolchain'))]
         t['kit'] = os.path.join(kit, inner[0]) if inner else kit
-    t['extract'] = make_exec(fetch('extract'))
+    t['extract'] = make_exec(fetch('extract')) if not done('extract') else None   # (an update does not need it)
     t['login'] = make_exec(fetch('login'))
     if INPUTS.get('launcher'):   # (the install wizard gives its own program: it is the launcher)
         t['launcher'] = INPUTS['launcher']

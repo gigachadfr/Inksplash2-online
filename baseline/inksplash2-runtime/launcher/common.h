@@ -237,6 +237,8 @@ void env_set(Env& e, const string& k, const string& v);
 // move.cpp: the install to another folder
 string move_target(const string& picked, string& problem);   // the folder it would get; problem: "" when it can go there
 int move_run(Job& j, const string& to);
+bool rename_patient(const fs::path& a, const fs::path& b, std::error_code& ec);
+int dlc_cli(const vector<string>& files, const string& keys);   // dlc.cpp
 bool move_finish();     // at the launcher's start: deletes the old folder of a move that just ended; true when there was one
 string move_note();     // what to show about it
 

@@ -70,7 +70,7 @@ const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return 
 
 #ifdef INKSPLASH_DEV_BUILD
 // --script FILE (development builds only): plays clicks and keys in a real launcher, for the tests. One order a line:
-// wait MS | click X Y | move X Y | scroll DY | text T | key NAME | shot FILE.png | go PAGE [ID [TAB]] | close | quit
+// pick ID FILE|FILE (the answer of a file dialog) | wait MS | click X Y | move X Y | scroll DY | text T | key NAME | shot FILE.png | go PAGE [ID [TAB]] | close | quit
 static vector<string> g_script;
 static size_t g_script_at = 0;
 static Uint64 g_script_next = 0;
@@ -87,6 +87,7 @@ static void script_mouse(bool down) {
     e.button.x = g_script_x, e.button.y = g_script_y;
     SDL_PushEvent(&e);
 }
+void pick_answer(const string& id, const vector<string>& files);   // (ui.cpp)
 static void script_step() {
     if (g_script.empty() || SDL_GetTicks() < g_script_next || !g_script_shot.empty()) return;
     anim::wake(0.2f);
@@ -96,7 +97,16 @@ static void script_step() {
     string l = g_script[g_script_at++], c = l.substr(0, l.find(' ')), a = l.size() > c.size() ? l.substr(c.size() + 1) : "";
     g_script_next = SDL_GetTicks() + 30;
     SDL_Event e{};
-    if (c == "wait") g_script_next = SDL_GetTicks() + (Uint64)atoi(a.c_str());
+    if (c == "pick") {
+        size_t at = a.find(' ');
+        vector<string> files;
+        for (string r = at == string::npos ? "" : a.substr(at + 1); !r.empty();) {
+            size_t b = r.find('|');
+            files.push_back(r.substr(0, b));
+            r = b == string::npos ? "" : r.substr(b + 1);
+        }
+        pick_answer(a.substr(0, at), files);
+    } else if (c == "wait") g_script_next = SDL_GetTicks() + (Uint64)atoi(a.c_str());
     else if (c == "click" || c == "move") {
         sscanf(a.c_str(), "%f %f", &g_script_x, &g_script_y);
         e.type = SDL_EVENT_MOUSE_MOTION;
@@ -197,6 +207,20 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (string(argv[i]) == "--install") return wizard_headless(vector<string>(argv + 1, argv + argc));
     if (dir.empty()) dir = plat::exe_dir();
+    for (int i = 1; i < argc; i++)
+        if (string(argv[i]) == "--add-dlc") {   // --add-dlc --keys prod.keys FILE.nsp...: the DLC into this install, no window
+            vector<string> files;
+            string keys;
+            for (int k = i + 1; k < argc; k++) {
+                string v = argv[k];
+                if ((v == "--dir" || v == "--lang") && k + 1 < argc) k++;
+                else if (v == "--keys" && k + 1 < argc) keys = argv[++k];
+                else files.push_back(v);
+            }
+            if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }
+            if (files.empty() || keys.empty()) { fprintf(stderr, "usage: --add-dlc --keys prod.keys FILE.nsp...\n"); return 2; }
+            return dlc_cli(files, keys);
+        }
     for (int i = 1; i + 1 < argc; i++)   // --import-shaders FOLDER: an older install's shader cache into this one's, no window
         if (string(argv[i]) == "--import-shaders") {
             if (!load_install(dir)) { fprintf(stderr, "no install.json in %s\n", dir.c_str()); return 1; }

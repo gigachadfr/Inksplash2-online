@@ -152,7 +152,7 @@ Setup and variants: [`server/DEPLOY.md`](server/DEPLOY.md).
 | `windows/` | The older Windows install (`setup.bat` → `tools/install/setup.py`), updater (`update.bat`) and player guide |
 | `linux/` | Linux launcher |
 | `server/` | Online server (Go) and the `inksplash2-login` sign-in tool |
-| `tools/extract/` | `.nsp` extraction (ExeFS, RomFS, update, DLC) with LibHac |
+| `tools/extract/` | `.nsp` extraction (ExeFS, RomFS, update, DLC; `--dlc`: the DLC alone) with LibHac |
 | `tools/windows/` | Build of the Windows libraries (SDL3, Opus, libvpx, OpenSSL) |
 | `notes/` | Research and debugging notes (ink, lighting, network, Windows port…) |
 | `net/` | Research on Splatoon 2's network stack (Pia, NEX) |

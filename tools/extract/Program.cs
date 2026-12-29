@@ -1,5 +1,6 @@
 // inksplash2-extract --keys <prod.keys> [--title-keys <title.keys>] --out <output folder> <file>...
 // inksplash2-extract --keys <prod.keys> [--title-keys <title.keys>] --check <file>...
+// inksplash2-extract --keys <prod.keys> [--title-keys <title.keys>] --dlc <base title id | 0> --out <output folder> <file>...
 // inksplash2-extract <game folder> <output folder>          (older form: prod.keys and the .nsp / .xci files of a folder)
 //
 // Reads the player's own dump: prod.keys (and title.keys if given) plus the Splatoon 2 files (base game as .nsp or .xci,
@@ -10,6 +11,9 @@
 //   <output>/info.txt                          title ids, versions and the main module build id
 // --check only reads what each file holds, one line per title (for the installer's checks):
 //   @@file <tab> <path> <tab> base|update|dlc|other|error <tab> <title id> <tab> <version (u32)> <tab> <message>
+// --dlc writes only the add-on contents (<output>/aoc/...), without the base game: a DLC added to an install that has
+// none (the launcher's settings). They must be those of this base game (0: of Splatoon 2, any region); one file that has
+// none stops it before anything is written. One "@@dlc <tab> <title id>" line for each.
 // During the extraction, "@@progress <done> <total>" lines (bytes) for the installer's progress bar.
 // No key material is printed or written.
 
@@ -41,6 +45,7 @@ static class Extract {
         ["no_files"] = new[] { "erreur : aucun fichier .nsp ou .xci dans {0}", "error: no .nsp or .xci file in {0}", "Fehler: keine .nsp- oder .xci-Datei in {0}", "errore: nessun file .nsp o .xci in {0}", "error: ningún archivo .nsp o .xci en {0}", "fout: geen .nsp- of .xci-bestand in {0}", "ошибка: нет файлов .nsp или .xci в {0}", "エラー：{0} に .nsp / .xci ファイルがありません" },
         ["keys_file"] = new[] { "fichier de clés introuvable : {0}", "keys file not found: {0}", "Schlüsseldatei nicht gefunden: {0}", "file delle chiavi non trovato: {0}", "archivo de claves no encontrado: {0}", "sleutelbestand niet gevonden: {0}", "файл ключей не найден: {0}", "鍵ファイルが見つかりません：{0}" },
         ["error"] = new[] { "erreur : {0}", "error: {0}", "Fehler: {0}", "errore: {0}", "error: {0}", "fout: {0}", "ошибка: {0}", "エラー：{0}" },
+        ["no_file"] = new[] { "fichier introuvable : {0}", "file not found: {0}", "Datei nicht gefunden: {0}", "file non trovato: {0}", "archivo no encontrado: {0}", "bestand niet gevonden: {0}", "файл не найден: {0}", "ファイルが見つかりません：{0}" },
         ["no_content"] = new[] { "aucun contenu reconnu dans ce fichier", "no known content in this file", "kein bekannter Inhalt in dieser Datei", "nessun contenuto riconosciuto in questo file", "ningún contenido reconocido en este archivo", "geen bekende inhoud in dit bestand", "в этом файле нет известного содержимого", "このファイルに認識できる内容がありません" },
         ["bad_keys"] = new[] { "clés manquantes ou incorrectes (prod.keys de ta console ?) : {0}", "missing or wrong keys (your console's prod.keys?): {0}", "fehlende oder falsche Schlüssel (prod.keys deiner Konsole?): {0}", "chiavi mancanti o errate (prod.keys della tua console?): {0}", "claves que faltan o incorrectas (¿prod.keys de tu consola?): {0}", "ontbrekende of verkeerde sleutels (prod.keys van je console?): {0}", "ключей нет или они неверны (prod.keys твоей консоли?): {0}", "鍵がないか正しくありません（本体の prod.keys？）：{0}" },
         ["no_base"] = new[] { "jeu de base introuvable (NSP ou XCI du jeu Splatoon 2)", "base game not found (NSP or XCI of Splatoon 2)", "Basisspiel nicht gefunden (NSP oder XCI von Splatoon 2)", "gioco base non trovato (NSP o XCI di Splatoon 2)", "juego base no encontrado (NSP o XCI de Splatoon 2)", "basisgame niet gevonden (NSP of XCI van Splatoon 2)", "основная игра не найдена (NSP или XCI Splatoon 2)", "本体ゲームが見つかりません（Splatoon 2 の NSP / XCI）" },
@@ -50,6 +55,8 @@ static class Extract {
         ["done"] = new[] { "extraction terminée", "extraction done", "Entpacken abgeschlossen", "estrazione completata", "extracción terminada", "uitpakken klaar", "извлечение завершено", "展開が完了しました" },
         ["dumped"] = new[] { "{0} : {1} fichiers, {2} Mo", "{0}: {1} files, {2} MB", "{0}: {1} Dateien, {2} MB", "{0}: {1} file, {2} MB", "{0}: {1} archivos, {2} MB", "{0}: {1} bestanden, {2} MB", "{0}: файлов: {1}, {2} МБ", "{0}：{1} ファイル、{2} MB" },
         ["xci"] = new[] { "XCI sans partition sécurisée", "XCI without a secure partition", "XCI ohne sichere Partition", "XCI senza partizione sicura", "XCI sin partición segura", "XCI zonder beveiligde partitie", "XCI без защищённого раздела", "セキュア領域のない XCI" },
+        ["not_dlc"] = new[] { "{0} n'est pas un DLC de Splatoon 2", "{0} is not a Splatoon 2 DLC", "{0} ist kein DLC von Splatoon 2", "{0} non è un DLC di Splatoon 2", "{0} no es un DLC de Splatoon 2", "{0} is geen DLC van Splatoon 2", "{0} — не DLC для Splatoon 2", "{0} は Splatoon 2 のDLCではありません" },
+        ["dlc_region"] = new[] { "{0} est le DLC d'une autre région que ton jeu : il ne marcherait pas avec", "{0} is the DLC of another region than your game: it would not work with it", "{0} ist der DLC einer anderen Region als dein Spiel: Er würde damit nicht funktionieren", "{0} è il DLC di una regione diversa dal tuo gioco: non funzionerebbe", "{0} es el DLC de una región distinta a la de tu juego: no funcionaría", "{0} is de DLC van een andere regio dan je game: die zou niet werken", "{0} — DLC другого региона, не твоей игры: он не будет работать", "{0} はお使いのゲームと地域が違うDLCのため、動作しません" },
         ["short_read"] = new[] { "lecture incomplète : {0}", "incomplete read: {0}", "unvollständiges Lesen: {0}", "lettura incompleta: {0}", "lectura incompleta: {0}", "onvolledig gelezen: {0}", "неполное чтение: {0}", "読み込みが不完全です：{0}" },
     };
     static readonly int Col = Array.IndexOf(new[] { "fr", "en", "de", "it", "es", "nl", "ru", "ja" },
@@ -60,6 +67,7 @@ static class Extract {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string keys = null, titleKeys = null, outDir = null;
         bool check = false;
+        string dlcOf = null;
         var files = new List<string>();
         if (a.Length == 2 && !a[0].StartsWith("--")) {   // older form: a folder
             string dir = a[0];
@@ -78,19 +86,24 @@ static class Extract {
                     case "--title-keys": titleKeys = a[++i]; break;
                     case "--out": outDir = a[++i]; break;
                     case "--check": check = true; break;
+                    case "--dlc": dlcOf = a[++i]; break;
                     default: files.Add(a[i]); break;
                 }
             }
             if (keys == null || files.Count == 0 || (outDir == null && !check)) {
-                Console.Error.WriteLine("usage: inksplash2-extract --keys prod.keys [--title-keys title.keys] (--out DIR | --check) FILE...");
+                Console.Error.WriteLine("usage: inksplash2-extract --keys prod.keys [--title-keys title.keys] ([--dlc BASE_ID] --out DIR | --check) FILE...");
                 return 2;
             }
         }
         try {
             if (!File.Exists(keys)) throw new Exception(M("keys_file", keys));
             KeySet ks = ExternalKeyReader.ReadKeyFile(keys, titleKeys != null && File.Exists(titleKeys) ? titleKeys : null);
-            return check ? Check(ks, files) : Run(ks, files, outDir);
+            return check ? Check(ks, files) : dlcOf != null ? Dlc(ks, files, Convert.ToUInt64(dlcOf, 16), outDir) : Run(ks, files, outDir);
         } catch (Exception e) {
+            if (dlcOf != null) {
+                Console.WriteLine($"@@error {KeyError(e)}");
+                return 1;
+            }
             Console.Error.WriteLine(M("error", e.Message));
             return 1;
         }
@@ -140,7 +153,7 @@ static class Extract {
         foreach (string path in files) {
             var keep = new List<object>();
             try {
-                if (!File.Exists(path)) throw new Exception("fichier introuvable");
+                if (!File.Exists(path)) throw new Exception(M("no_file", path));
                 var contents = ReadContents(ks, path, keep);
                 string disp = DisplayVersion(contents);
                 int n = 0;
@@ -162,13 +175,17 @@ static class Extract {
                 }
                 if (n == 0) Console.WriteLine($"@@file\t{path}\terror\t\t\t{M("no_content")}");
             } catch (Exception e) {
-                string msg = e.Message.Replace('\t', ' ').Replace('\n', ' ');
-                if (msg.Contains("key", StringComparison.OrdinalIgnoreCase)) msg = M("bad_keys", msg);
-                Console.WriteLine($"@@file\t{path}\terror\t\t\t{msg}");
+                Console.WriteLine($"@@file\t{path}\terror\t\t\t{KeyError(e)}");
             }
             GC.KeepAlive(keep);
         }
         return 0;
+    }
+
+    static string KeyError(Exception e) {
+        string msg = e.Message.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+        string known = M("bad_keys", "");
+        return msg.Contains("key", StringComparison.OrdinalIgnoreCase) && !msg.StartsWith(known) ? M("bad_keys", msg) : msg;
     }
 
     // the version shown to players ("5.5.2"): control.nacp's display version (0x3060, 16 bytes) of the file's control NCA
@@ -210,9 +227,7 @@ static class Extract {
         IFileSystem romfs = patchPrg != null
             ? basePrg.Nca.OpenFileSystemWithPatch(patchPrg.Nca, NcaSectionType.Data, IntegrityCheckLevel.None)
             : basePrg.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
-        // DLC: data NCAs whose title id belongs to this game's add-on range (base & ~0x1FFF | 0x1000 ...)
-        var dlcs = contents.Where(c => (c.Nca.Header.ContentType == NcaContentType.PublicData || c.Nca.Header.ContentType == NcaContentType.Data) &&
-                                       (c.Nca.Header.TitleId & ~0xFFFUL) == ((baseId & ~0x1FFFUL) | 0x1000UL)).ToList();
+        var dlcs = contents.Where(c => IsDlcOf(c.Nca, baseId)).ToList();
         g_total = Size(exefs) + Size(romfs);
         var dlcFs = dlcs.Select(c => c.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None)).ToList();
         foreach (var d in dlcFs) g_total += Size(d);
@@ -234,6 +249,49 @@ static class Extract {
         GC.KeepAlive(keep);
         return 0;
     }
+
+    static readonly ulong[] Splatoon2 = { 0x0100F8F0000A2000, 0x01003BC0000A0000, 0x01003C700009C000 };   // Europe, America, Japan
+
+    // --dlc: the add-on contents alone
+    static int Dlc(KeySet ks, List<string> files, ulong baseId, string outDir) {
+        var keep = new List<object>();
+        var dlcs = new SortedDictionary<ulong, IFileSystem>();
+        foreach (string f in files) {
+            if (!File.Exists(f)) throw new Exception(M("no_file", f));
+            string name = Path.GetFileName(f);
+            List<Content> contents;
+            try { contents = ReadContents(ks, f, keep); }
+            catch (Exception e) when (e is not IOException && !e.Message.Contains("key", StringComparison.OrdinalIgnoreCase)) {
+                throw new Exception($"{M("not_dlc", name)} ({e.Message})");
+            }
+            var any = contents.Where(c => Splatoon2.Any(b => IsDlcOf(c.Nca, b))).ToList();
+            var mine = baseId == 0 ? any : contents.Where(c => IsDlcOf(c.Nca, baseId)).ToList();
+            if (mine.Count == 0) throw new Exception(M(any.Count > 0 ? "dlc_region" : "not_dlc", name));
+            foreach (var c in mine) {
+                try {   // (its header is right: what does not open now has been decrypted with a wrong key)
+                    IFileSystem fs = c.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
+                    long size = Size(fs);
+                    if (!dlcs.ContainsKey(c.Nca.Header.TitleId)) g_total += size;
+                    dlcs[c.Nca.Header.TitleId] = fs;
+                } catch (Exception e) when (e is not IOException) {
+                    throw new Exception(M("bad_keys", $"{name}: {e.Message}"));
+                }
+            }
+        }
+        foreach (var d in dlcs) {
+            Dump(d.Value, Path.Combine(outDir, "aoc", $"{d.Key:X16}", "romfs"), $"DLC {d.Key:X16}");
+            Console.WriteLine($"@@dlc\t{d.Key:X16}");
+        }
+        Console.WriteLine($"@@progress {g_total} {g_total}");
+        Console.WriteLine(M("done"));
+        GC.KeepAlive(keep);
+        return 0;
+    }
+
+    // DLC: data NCAs whose title id belongs to this game's add-on range (base & ~0x1FFF | 0x1000 ...)
+    static bool IsDlcOf(Nca n, ulong baseId) =>
+        (n.Header.ContentType == NcaContentType.PublicData || n.Header.ContentType == NcaContentType.Data) &&
+        (n.Header.TitleId & ~0xFFFUL) == ((baseId & ~0x1FFFUL) | 0x1000UL);
 
     static bool IsPatch(Nca n) {
         for (int i = 0; i < 4; i++)

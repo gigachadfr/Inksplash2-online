@@ -78,6 +78,9 @@ void phone_frame();                  // takes it up again; no sending while the 
 void phone_leave();
 void phone_card();                   // (tools page)
 
+// ---------------------------------------------------------------- dlc.cpp: the DLC added after the install
+void dlc_card();                     // (tools page)
+
 // ---------------------------------------------------------------- accounts.cpp
 struct Acct {
     string id;            // "": the first one (userdata/ and online/), else accounts/<id>/

@@ -8,6 +8,16 @@
 #include <mutex>
 #include <thread>
 
+// a rename; on Windows an antivirus or the search indexer can hold a file for a moment
+bool rename_patient(const fs::path& a, const fs::path& b, std::error_code& ec) {
+    for (int i = 0;; i++) {
+        fs::rename(a, b, ec);
+        if (!ec) return true;
+        if (!plat::is_windows() || i >= 20) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+}
+
 namespace {
 // In the new folder while a move is under way. "copy": what is there are copies, a new try deletes them and starts over.
 // "rename": the parts there are the install's only ones (power cut in the middle): never deleted, a new try goes on.
@@ -57,16 +67,6 @@ bool remove_parts(const fs::path& dir) {
     }
     fs::remove(dir, ec);   // (only an empty folder)
     return ok;
-}
-
-// a rename; on Windows an antivirus or the search indexer can hold a file for a moment
-bool rename_patient(const fs::path& a, const fs::path& b, std::error_code& ec) {
-    for (int i = 0;; i++) {
-        fs::rename(a, b, ec);
-        if (!ec) return true;
-        if (!plat::is_windows() || i >= 20) return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-    }
 }
 
 struct Item {

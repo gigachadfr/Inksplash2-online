@@ -497,6 +497,12 @@ void pick_save(const string& id, const char* filter_name, const char* patterns, 
     filt[0] = {fn.c_str(), pt.c_str()};
     SDL_ShowSaveFileDialog(pick_cb, new PickCtx{id}, g_win, filt, 1, start.empty() ? nullptr : start.c_str());
 }
+#ifdef INKSPLASH_DEV_BUILD
+void pick_answer(const string& id, const vector<string>& files) {   // (--script: as if chosen in the dialog)
+    std::lock_guard<std::mutex> g(g_pick_mu);
+    g_picks[id] = files;
+}
+#endif
 bool picked(const string& id, vector<string>& out) {
     std::lock_guard<std::mutex> g(g_pick_mu);
     auto it = g_picks.find(id);
