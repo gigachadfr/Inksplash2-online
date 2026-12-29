@@ -1,3 +1,9 @@
+{{define "title"}}
+  {{- if eq .Nav "profil"}}{{if not .Data.IsMe}}<a class="round" href="/amis" data-back aria-label="{{t "nav.friends"}}">{{icon "arrow-left"}}</a>{{end}}<p class="title">{{t "nav.profile"}}</p>
+  {{- else if eq .Nav "replay"}}<a class="round" href="/profil" data-back aria-label="{{t "nav.profile"}}">{{icon "arrow-left"}}</a><p class="title">{{.Title}}</p>
+  {{- else if ne .Nav "home"}}<h1 class="title">{{.Title}}</h1>{{end -}}
+{{end}}
+
 {{define "tab"}}<a href="{{.To}}" title="{{.Text}}"{{with .Class}} class="{{.}}"{{end}}{{if .On}} aria-current="page"{{end}}>{{icon .Icon}}<span>{{.Text}}</span>{{with .N}}<b class="badge">{{.}}</b>{{end}}</a>{{end}}
 
 {{define "face"}}{{if .AvatarURL}}<img class="av" src="{{.AvatarURL}}" alt="" width="48" height="48" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}{{end}}

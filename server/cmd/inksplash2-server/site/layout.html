@@ -18,9 +18,10 @@
 <body{{if eq .Nav "home"}} class="home"{{end}}>
 {{icons}}
 <div class="bg" aria-hidden="true"></div>
-{{/* the tabs: a bar on the left as in the launcher; on a phone, icons alone at the bottom of the screen (style.css) */}}
-<div class="side">
+{{/* the bar at the top; on a phone its tabs are icons alone at the bottom of the screen (style.css) */}}
+<header class="head">
   <a class="brand" href="/" aria-label="Inksplash2"><img src="/static/logo.png" alt="" width="48" height="48"><span>Inksplash<b>2</b></span></a>
+  <div class="head-title">{{template "title" .}}</div>
   <nav class="nav" aria-label="Navigation">
     {{template "tab" dict "To" "/" "Icon" "house" "Text" (t "nav.home") "On" (eq .Nav "home")}}
     {{template "tab" dict "To" "/rotations" "Icon" "map-trifold" "Text" (t "nav.rotations") "On" (eq .Nav "rotations")}}
@@ -32,13 +33,6 @@
     {{template "tab" dict "To" "/statut" "Icon" "pulse" "Text" (t "nav.status") "On" (eq .Nav "statut")}}
     {{if .Admin}}{{template "tab" dict "To" "/admin/festivals" "Icon" "gear-six" "Text" "Admin" "On" (eq .Nav "admin") "Class" "wide-only"}}{{end}}
   </nav>
-  <p class="online" data-live-status><i class="dot"></i><span>{{tpre "home.n_online"}}<b data-k="online">{{.Online}}</b>{{tsuf "home.n_online"}}</span></p>
-</div>
-<header class="top">
-  {{if eq .Nav "home"}}<a class="brand" href="/" aria-label="Inksplash2"><img src="/static/logo.png" alt="" width="40" height="40"><span>Inksplash<b>2</b></span></a>
-  {{else if eq .Nav "profil"}}{{if not .Data.IsMe}}<a class="round" href="/amis" data-back aria-label="{{t "nav.friends"}}">{{icon "arrow-left"}}</a>{{end}}<p class="title">{{t "nav.profile"}}</p>
-  {{else if eq .Nav "replay"}}<a class="round" href="/profil" data-back aria-label="{{t "nav.profile"}}">{{icon "arrow-left"}}</a><p class="title">{{.Title}}</p>
-  {{else}}<h1 class="title">{{.Title}}</h1>{{end}}
   <div class="who">
     <details class="drop lang">
       <summary title="{{t "nav.language"}}" aria-label="{{t "nav.language"}} : {{curLang.Name}}">{{flag curLang.Flag}}</summary>
@@ -59,6 +53,7 @@
   </div>
 </header>
 <main{{if eq .Nav "rotations"}} class="wide"{{end}}>
+{{if or (eq .Nav "home") (eq .Nav "")}}{{else if and (eq .Nav "profil") .Data.IsMe}}{{else}}<div class="page-title">{{template "title" .}}</div>{{end}}
 {{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
 {{template "content" .}}
 </main>

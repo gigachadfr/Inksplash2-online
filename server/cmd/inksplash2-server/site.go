@@ -182,7 +182,6 @@ type sitePage struct {
 	Path       string // (the page's own path and query: the language menu comes back to it)
 	Me         *PlayerView
 	Admin      bool // (festadmin.go: INKSPLASH_ADMINS)
-	Online     int  // (players online: the side bar)
 	Requests   int  // (friend requests waiting for an answer)
 	CSRF       string
 	Flash      string
@@ -259,7 +258,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, name, title, nav s
 	if _, ok := catalog[title]; ok {
 		title = tr(lang, title)
 	}
-	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI(), Online: w.status().Online}
+	p := sitePage{Title: title, Nav: nav, Data: data, Site: w.baseURL, Lang: lang, Path: r.URL.RequestURI()}
 	if a, sess := w.sessionAccount(r); a != nil {
 		v := w.view(a, false)
 		p.Me, p.CSRF, p.Admin = &v, w.csrfToken(sess), w.isAdmin(a)
