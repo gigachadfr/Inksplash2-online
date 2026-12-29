@@ -36,6 +36,7 @@
 #endif
 
 struct FtabEnt { u64 off; GuestFn fn; };
+#ifndef __ANDROID__
 extern const FtabEnt g_ftab_init[];
 extern const u64 g_ftab_count;
 extern const char* const g_imp_names[];
@@ -46,6 +47,30 @@ extern const FtabEnt g_s_ftab_init[];
 extern const u64 g_s_ftab_count;
 extern const char* const g_s_imp_names[];
 extern const u64 g_s_imp_count;
+#else
+#include "../../../android/game/game_abi.h"
+// On a phone the runtime comes with the app and the game's code is a library of its own, libgame.so, made on the player's PC
+// (tools/install/android.py): the same tables, read from it.
+static const FtabEnt *g_ftab_init, *g_s_ftab_init;
+static const char* const *g_imp_names, * const *g_s_imp_names;
+static u64 g_ftab_count, g_imp_count, g_s_ftab_count, g_s_imp_count;
+extern void (*f_36e150_orig)(Ctx* __restrict);   // (hle_online.cpp: what its two hooks go on with)
+extern void (*f_f4448c_orig)(Ctx* __restrict);
+static const char* game_lib_load() {   // null, or what is wrong
+    const char* path = getenv("INKSPLASH_GAME_LIB");
+    void* h = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : nullptr;
+    if (!h) return path ? dlerror() : "INKSPLASH_GAME_LIB is not set";
+    const u32* abi = (const u32*)dlsym(h, "inksplash_game_abi");
+    if (!abi || abi[0] != GAME_ABI || abi[1] != sizeof(Ctx)) return "libgame.so was made for another version of the app: send it from the PC again";
+    auto get = [&](const char* n, auto& to) { void* p = dlsym(h, n); if (p) to = (std::remove_reference_t<decltype(to)>)p; return p != nullptr; };
+    const u64 *n0, *n1, *n2, *n3;
+    if (!get("g_ftab_init", g_ftab_init) || !get("g_ftab_count", n0) || !get("g_imp_names", g_imp_names) || !get("g_imp_count", n1) ||
+        !get("g_s_ftab_init", g_s_ftab_init) || !get("g_s_ftab_count", n2) || !get("g_s_imp_names", g_s_imp_names) || !get("g_s_imp_count", n3) ||
+        !get("_Z13f_36e150_origP3Ctx", f_36e150_orig) || !get("_Z13f_f4448c_origP3Ctx", f_f4448c_orig)) return dlerror();
+    g_ftab_count = *n0; g_imp_count = *n1; g_s_ftab_count = *n2; g_s_imp_count = *n3;
+    return nullptr;
+}
+#endif
 constexpr u64 kMaxSdkImports = 16384;
 GuestFn g_s_imp[kMaxSdkImports];
 static GuestFn* g_sftab; static u64 g_sftab_n;         // indexed by (addr - SDK_BASE) >> 2
@@ -938,6 +963,9 @@ int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : getenv("INKSPLASH_IMG") && *getenv("INKSPLASH_IMG") ? getenv("INKSPLASH_IMG") : std::string(rt_posix_exe_dir()) + "/data/img";
 #endif
     if (argc > 1 && !strcmp(argv[1], "--prepare-shaders")) { extern int prep_main(); return prep_main(); }
+#ifdef __ANDROID__
+    if (const char* e = game_lib_load()) die("[ld] %s", e);
+#endif
     if (g_imp_count > (u64)kMaxImports) die("too many imports %llu", g_imp_count);
     for (u32 i = 0; i < g_imp_count; i++) g_imp_index[g_imp_names[i]] = i;
 

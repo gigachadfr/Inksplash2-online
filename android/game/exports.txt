@@ -1,0 +1,14 @@
+g_ftab
+g_ftab_n
+g_imp
+g_s_imp
+g_ind_log
+_Z10frecpe_f32f
+_Z11frsqrte_f32f
+_Z10rt_tpidrroP3Ctx
+_Z11rt_ind_noteP3Ctxm
+_Z13hook_f_36e150P3Ctx
+_Z13hook_f_f4448cP3Ctx
+_Z16rt_call_indirectP3Ctxm
+_Z7rt_trapP3CtxmPKc
+_Z9rt_cntpctv

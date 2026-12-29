@@ -6,6 +6,7 @@
 // First run: Discord sign-in in the browser (device flow), the long-lived credential is kept in <state>/credential.
 // Every run: a fresh game token (<state>/account.txt, read by the runtime), the BCAT content (<state>/bcat) and the
 // network settings for the runtime (<state>/online.env: INKSPLASH_SERVER_IP, INKSPLASH_NAT_IP, INKSPLASH_TLS_PIN).
+// -send: the player's game to their phone (send.go).
 // -agent: stays open and carries the launcher's requests (agent.go).
 // -report: send these files (the game's log after a crash) to the server (POST /api/crash) and stop, no sign-in.
 package main
@@ -77,6 +78,10 @@ func main() {
 	if *agent {
 		client.Timeout = 90 * time.Second // (the feed answers after 50 s at most)
 		runAgent()
+		return
+	}
+	if *sendGame != "" {
+		runSend()
 		return
 	}
 	if len(reports) > 0 {

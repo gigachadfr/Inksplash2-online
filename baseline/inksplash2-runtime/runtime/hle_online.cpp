@@ -659,7 +659,11 @@ void ask_others() {
     }).detach();
 }
 }
+#ifdef __ANDROID__
+void (*f_36e150_orig)(Ctx* __restrict);   // (rt_main.cpp game_lib_load)
+#else
 void f_36e150_orig(Ctx* __restrict c) __attribute__((weak));
+#endif
 void hook_f_36e150(Ctx* __restrict c) {
     if (!f_36e150_orig) return;
     using clk = std::chrono::steady_clock;
@@ -929,7 +933,11 @@ void online_install_states() {
 // too, and no drawing was ever shown. Hooked (gen.py --hook f4448c): after the lists are built, the save's entries
 // for players with a downloaded post (the posts manager's lists 0-2, key at +0x160 of each) are dropped instead, so
 // those players come as post players, with their drawing.
+#ifdef __ANDROID__
+void (*f_f4448c_orig)(Ctx* __restrict);   // (rt_main.cpp game_lib_load)
+#else
 void f_f4448c_orig(Ctx* __restrict c) __attribute__((weak));
+#endif
 void hook_f_f4448c(Ctx* __restrict c) {
     if (!f_f4448c_orig) return;
     const u64 self = c->x[0];
