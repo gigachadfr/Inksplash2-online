@@ -7,6 +7,7 @@
 //	PC     u32 length, JSON manifest: every file, with its size and SHA-256
 //	phone  u32 length, JSON need: how much is missing; then for each file it asks for: u32 index, u64 offset; 0xffffffff ends the list
 //	PC     for each, in the same order: u32 index, u64 length, the bytes from the offset to the end. A length of 2^64-1: the file changed
+//	phone  meanwhile, now and then: 0xfffffffd, u64 how much it has (for the PC to show)
 //	phone  0xfffffffe when everything is in its place; the PC answers with the same
 //
 // A connection that breaks loses nothing: the next one starts with what the phone has, to the byte.
@@ -30,7 +31,7 @@ import (
 )
 
 const magic = "INKGET1\n"
-const endOfList, allDone = 0xffffffff, 0xfffffffe
+const endOfList, allDone, inPlace = 0xffffffff, 0xfffffffe, 0xfffffffd
 const maxJSON = 32 << 20
 
 var tick = 250 * time.Millisecond // between two reports of the progress
@@ -94,18 +95,22 @@ func Scan(game, lib, cache string, abi int, progress func(done, total int64)) (*
 	}
 	for _, sub := range []string{"romfs", "aoc", "img"} {
 		root := filepath.Join(game, "data", sub)
-		if _, err := os.Stat(root); err != nil && sub == "aoc" { // (no DLC)
-			continue
+		real, err := filepath.EvalSymlinks(root) // (a folder put on another disk)
+		if err != nil {
+			if sub == "aoc" { // (no DLC)
+				continue
+			}
+			return nil, err
 		}
-		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		err = filepath.WalkDir(real, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			r, err := filepath.Rel(game, p)
+			r, err := filepath.Rel(real, p)
 			if err != nil {
 				return err
 			}
-			if r = filepath.ToSlash(r); !allowed(r) {
+			if r = "data/" + sub + "/" + filepath.ToSlash(r); !allowed(r) {
 				return fmt.Errorf("unexpected file %s", r)
 			}
 			return add(r, p)
@@ -226,10 +231,11 @@ type Progress func(have, total int64)
 
 var ErrABI = errors.New("the app and the game do not fit together")
 var ErrChanged = errors.New("a file changed on the PC")
+var ErrReplaced = errors.New("another PC of this player shows a code")
 var ErrSpace = errors.New("not enough free space")
 
 // Serve: the PC's side, on one connection. nil: the phone has everything.
-func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Progress) error {
+func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Progress, hold func()) error {
 	in, out := bufio.NewReader(conn), bufio.NewWriterSize(conn, 1<<18)
 	head := make([]byte, len(magic))
 	if _, err := io.ReadFull(in, head); err != nil {
@@ -256,8 +262,7 @@ func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Pr
 	if !n.ABI {
 		return ErrABI
 	}
-	have := n.Have
-	progress(have, n.Total)
+	progress(n.Have, n.Total)
 	type ask struct {
 		k  uint32
 		at uint64
@@ -279,8 +284,37 @@ func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Pr
 		}
 		list = append(list, a)
 	}
+	// the phone says what it has: what left the PC may still be on its way, or lost (a paused phone behind a cable)
+	end := make(chan error, 1)
+	var mu sync.Mutex
+	over := false
+	defer func() { mu.Lock(); over = true; mu.Unlock() }()
+	go func() {
+		for {
+			var a ask
+			err := binary.Read(in, binary.BigEndian, &a.k)
+			if err == nil && a.k == allDone {
+				end <- nil
+				return
+			}
+			if err == nil && a.k != inPlace {
+				err = errors.New("bad end")
+			}
+			if err == nil {
+				err = binary.Read(in, binary.BigEndian, &a.at)
+			}
+			if err != nil {
+				end <- err
+				return
+			}
+			mu.Lock()
+			if !over {
+				progress(int64(min(a.at, uint64(m.Total()))), m.Total())
+			}
+			mu.Unlock()
+		}
+	}()
 	buf := make([]byte, 1<<18)
-	last := time.Now()
 	one := func(a ask) error {
 		f := m.Files[a.k]
 		n := f.Size - int64(a.at)
@@ -309,17 +343,15 @@ func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Pr
 			return fmt.Errorf("%s: %w", f.Path, ErrChanged)
 		}
 		for n > 0 {
+			if hold != nil {
+				hold()
+			}
 			k, err := src.Read(buf[:min(int64(len(buf)), n)])
 			if k > 0 {
 				if _, e := out.Write(buf[:k]); e != nil {
 					return e
 				}
 				n -= int64(k)
-				have += int64(k)
-				if time.Since(last) > tick {
-					last = time.Now()
-					progress(have, m.Total())
-				}
 			} else if err != nil {
 				return fmt.Errorf("%s: %w", f.Path, err)
 			}
@@ -334,12 +366,8 @@ func Serve(conn io.ReadWriter, m *Manifest, greet func(name string), progress Pr
 	if err := out.Flush(); err != nil {
 		return err
 	}
-	var e uint32
-	if err := binary.Read(in, binary.BigEndian, &e); err != nil {
+	if err := <-end; err != nil {
 		return err
-	}
-	if e != allDone {
-		return errors.New("bad end")
 	}
 	progress(m.Total(), m.Total())
 	return binary.Write(conn, binary.BigEndian, uint32(allDone))

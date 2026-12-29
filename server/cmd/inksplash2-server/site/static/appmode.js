@@ -6,7 +6,7 @@
   if (!A) { // (a browser that says it is the app: the tests)
     var kept = {};
     A = { ui: function () { return JSON.stringify({ t: 0, r: 0, b: 0, l: 0, w: innerWidth, land: innerWidth > innerHeight }); }, get: function (k) { return kept[k] || ""; }, set: function (k, v) { kept[k] = v; },
-      device: function () { return "{}"; }, notesAllowed: function () { return true; }, askNotes: function () {}, menu: function () {}, tick: function () {}, share: function () {}, signOut: function () {}, copy: function () {}, play: function () { return "none"; } };
+      device: function () { return "{}"; }, notesAllowed: function () { return true; }, askNotes: function () {}, menu: function () {}, tick: function () {}, share: function () {}, signOut: function () {}, copy: function () {}, play: function () { return "none"; }, install: function () {} };
     window.addEventListener("resize", function () { ui(); });
   }
 
@@ -38,6 +38,7 @@
     each("[data-set]", function (i) { var v = A.get(i.dataset.set); if (i.type === "radio") i.checked = i.value === v; else i.checked = v === "1"; });
     var here = !!A.game && A.game(); // (an app from before the game: it is not there)
     each("[data-game]", function (e) { e.hidden = (e.dataset.game === "yes") !== here; });
+    each("[data-install-row]", function (e) { e.hidden = !A.install; }); // (an app that cannot receive the game)
     each("[data-notes-off]", function (e) { e.hidden = A.notesAllowed(); });
     window.dispatchEvent(new Event("resize")); // (the ink of the choices, app.js)
   }
@@ -82,7 +83,8 @@
     } else if (t.hasAttribute("data-play")) {
       A.tick();
       if (A.play() !== "started") { D.getElementById("play").showModal(); menus(); }
-    } else if (t.hasAttribute("data-allow")) A.askNotes();
+    } else if (t.hasAttribute("data-install")) A.install();
+    else if (t.hasAttribute("data-allow")) A.askNotes();
     else if (t.hasAttribute("data-share")) A.share(location.origin + location.pathname, t.dataset.share);
   });
 

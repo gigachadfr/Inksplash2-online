@@ -301,6 +301,7 @@ func langFuncs(lang string) template.FuncMap {
 		"curLang": func() siteLang { return *langInfo(lang) },
 		"status":  func(s string) string { return tr(lang, "status."+s) },
 		// a rule's name in the game's words (Turf War...), the catalog's when names.json has none
+		"apk": func() string { return appDownload },
 		"rule": func(code, key string) string {
 			if n := siteNames(lang).Rules[code]; n != "" {
 				return n

@@ -272,6 +272,7 @@ void tools_page() {
         if (!g_tool_msg.empty()) label_dim(g_tool_msg);
     }
     card_end();
+    phone_card();
     prep_card();
     if (card_begin("t_sh")) {
         sticker(T("tools.shaders"), COL_PINK);

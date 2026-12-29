@@ -5,11 +5,11 @@
 # usage: NDK=... LIBS=(build_libs.sh's OUT) GEN=(<install>/work/gen) OUT=... build_game.sh arm64-v8a|x86_64 [rt|gen|link|game|all]   (link: the runtime; game: libgame.so)
 # (EXTRA: more objects for the link, for tests)
 set -uo pipefail
-ABI=$1; WHAT=${2:-all}; HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); export R=$HERE/../../baseline/inksplash2-runtime/runtime
+ABI=$1; WHAT=${2:-all}; HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); export R=$(cd "$HERE/../../baseline/inksplash2-runtime/runtime" && pwd)
 : "${NDK:?}" "${LIBS:?}" "${GEN:?}" "${OUT:?}"; export GEN; J=${JOBS:-5}; HDR=${HDR:-$HOME/Documents/splat/work/deps/vulkan-headers/include}
 case $ABI in arm64-v8a) T=aarch64-linux-android; M=-march=armv8.2-a;; x86_64) T=x86_64-linux-android; M=-march=x86-64-v3;; *) echo "abi?"; exit 1;; esac
 export TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin L=$LIBS/$ABI; export O=$OUT/$ABI; export CXX=$TC/${T}33-clang++ CC=$TC/${T}33-clang; mkdir -p "$O/gen" "$O/sdk" "$O/rt"
-BASE="-O2 $M -fPIC -Wno-everything -pthread -I$L/include"
+BASE="-O2 $M -fPIC -Wno-everything -pthread -ffile-prefix-map=${R%/*}/= -I$L/include"
 A=; [ $ABI = arm64-v8a ] && A="-include $HERE/rt_arm64.h"   # (the generated code only)
 export CXXF="-std=c++20 -fno-exceptions $BASE -I$R/linux -I$R" GENF="$A" CF="-std=gnu17 $BASE -I$R/linux -I$R/nvn"; export VKF="$CF -I$HDR -I$R/linux/vmashim -include $R/linux/compat_posix.h"
 one() { f=$1; o=$2; [ "$o" -nt "$f" ] && [ -z "${FORCE:-}" ] && exit 0

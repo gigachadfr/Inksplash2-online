@@ -450,4 +450,6 @@ func (s *session) identity() (*identity, error) {
 }
 
 // ForTests: nothing is asked outside this program, and the progress is told at every step
-func ForTests() { stunServers, tick, noRouter = nil, 0, true }
+func ForTests() { forTests.Do(func() { stunServers, tick, noRouter = nil, 0, true }) }
+
+var forTests sync.Once

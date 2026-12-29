@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(i);
         String page = pageOf(i);
         if (page != null) show(page);
+        if (i.getBooleanExtra("play", false) && Game.here(this)) play();   // (Install: the game has come)
     }
     /** The page an intent asks for: a notification's, or a link of the site; null: none (the app is only brought in front). */
     private static String pageOf(Intent i) {
@@ -331,6 +332,7 @@ public class MainActivity extends Activity {
         }).start();
     }
     private void stopAsking() {
+        App.kept().edit().remove("then_install").apply();
         asking = false;
         Account.stopWaiting();
         cover.setVisibility(View.GONE);
@@ -356,12 +358,26 @@ public class MainActivity extends Activity {
                 if (!front) startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP));   // (over the browser)
                 show(next);
                 thenNotes = true;
-                if (front) firstNotes();
+                boolean install = App.kept().getBoolean("then_install", false);
+                App.kept().edit().remove("then_install").apply();
+                if (install) startActivity(new Intent(this, Install.class));
+                else if (front) firstNotes();
             });
         }).start();
     }
 
     // ---------------------------------------------------------------- the game
+    /** The screen that receives the game from the PC; the two find each other by the account. */
+    void install() {
+        android.content.Context t = Notes.spoken(this);
+        if (!Game.runtime(this).exists()) { Ask.show(this, t.getString(R.string.get_title), t.getString(R.string.get_cant), new String[] {t.getString(android.R.string.ok)}, 0, i -> { }, null); return; }
+        if (!Account.credential().isEmpty()) { startActivity(new Intent(this, Install.class)); return; }
+        Ask.show(this, t.getString(R.string.get_title), t.getString(R.string.get_same), new String[] {t.getString(R.string.sign_in_go), t.getString(android.R.string.cancel)}, 0, i -> {
+            if (i != 0) return;
+            App.kept().edit().putBoolean("then_install", true).apply();
+            signIn(here());
+        }, null);
+    }
     /** Play: the save, the server, the game; what the PC launcher does (launcher/game.cpp game_start). */
     void play() {
         if (Game.running(this)) { startActivity(new Intent(this, GameActivity.class)); return; }   // (still open: back in front)

@@ -348,7 +348,7 @@ void job_strip(float x, float y, float w, float h) {
         link = g_job.link;
     }
     bool login = login_running();
-    if (paused) title = T(!strcmp(paused_what(), "prepare") ? "prep.paused" : "job.paused"), step = T("job.paused_h");
+    if (paused) title = T(!strcmp(paused_what(), "prepare") ? "prep.paused" : !strcmp(paused_what(), "phone") ? "phone.title" : "job.paused"), step = T("job.paused_h");
     else if (login) step = T("job.login_h");
     else if (!run) step = T(g_job.cancelled ? "job.stopped" : bad ? "job.failed_h" : "c.done");
     if (size_t o = step.find(" ("); o != string::npos && !bad) step.resize(o);   // (what is in brackets: in the details)
@@ -726,6 +726,7 @@ string launcher_relaunch_target() {
     return p.size() > 4 && p.compare(p.size() - 4, 4, ".old") == 0 ? p.substr(0, p.size() - 4) : p;
 }
 void launcher_end() {
+    phone_leave();
     plat::tray_hide();
     if (G.report == REPORT_SENDING) {   // (closed right after "Send": a report has ten seconds to leave)
         SDL_HideWindow(g_win);

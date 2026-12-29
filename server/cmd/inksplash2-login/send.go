@@ -5,16 +5,16 @@ package main
 //	@@scan DONE TOTAL      reading the files (only what changed since the last time)
 //	@@code ABC234          to give on the phone; another one follows when it expires
 //	@@phone NAME, @@way cable|direct|relay, @@progress HAVE TOTAL, @@wait phone|server, @@cable on|off|refused
-//	@@done, or @@error abi|changed|account|TEXT
+//	@@done, or @@error abi|changed|replaced|account|TEXT
 //
-// The end of the standard input stops it.
+// On the standard input: "hold" (nothing is sent for a while: the PC plays), "go". Its end stops it.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 
@@ -32,14 +32,20 @@ var (
 
 func runSend() {
 	ctx, stop := context.WithCancel(context.Background())
-	go func() { io.Copy(io.Discard, os.Stdin); stop() }()
+	h := &send.Host{}
+	go func() {
+		for in := bufio.NewScanner(os.Stdin); in.Scan(); {
+			h.Hold.Store(in.Text() == "hold")
+		}
+		stop()
+	}()
 	m, err := send.Scan(*sendGame, *sendLib, *sendHashes, *sendABI, func(a, b int64) { fmt.Printf("@@scan %d %d\n", a, b) })
 	if err == nil {
 		t := client.Transport.(*http.Transport)
-		h := &send.Host{API: send.API{Base: *server, Cred: agentCredential, HTTP: &http.Client{Transport: t}, TLS: t.TLSClientConfig, Dial: t.DialContext},
-			Name: *sendName, Files: m, ADB: *sendADB,
-			Event:    func(k, v string) { fmt.Printf("@@%s %s\n", k, v) },
-			Progress: func(a, b int64) { fmt.Printf("@@progress %d %d\n", a, b) }}
+		h.API = send.API{Base: *server, Cred: agentCredential, HTTP: &http.Client{Transport: t}, TLS: t.TLSClientConfig, Dial: t.DialContext}
+		h.Name, h.Files, h.ADB = *sendName, m, *sendADB
+		h.Event = func(k, v string) { fmt.Printf("@@%s %s\n", k, v) }
+		h.Progress = func(a, b int64) { fmt.Printf("@@progress %d %d\n", a, b) }
 		err = h.Run(ctx)
 	}
 	var e *send.StatusError
@@ -51,6 +57,8 @@ func runSend() {
 		return
 	case errors.Is(err, send.ErrABI):
 		fmt.Println("@@error abi")
+	case errors.Is(err, send.ErrReplaced):
+		fmt.Println("@@error replaced")
 	case errors.Is(err, send.ErrChanged):
 		fmt.Println("@@error changed")
 	case errors.As(err, &e) && e.Code == 401:

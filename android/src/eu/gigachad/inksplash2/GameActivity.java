@@ -23,7 +23,7 @@ import java.util.Locale;
 import org.libsdl.app.SDL;
 import org.libsdl.app.SDLActivity;
 
-/** The game's screen: SDL's activity around the library made from the player's files (Game), in a process of its own. */
+/** The game's screen: SDL's activity around the runtime, which opens the code made from the player's files (Game), in a process of its own. */
 public final class GameActivity extends SDLActivity {
     private File lib;
     private TouchPad pad;
@@ -64,7 +64,8 @@ public final class GameActivity extends SDLActivity {
             FileDescriptor f = Os.open(log.getPath(), OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC, 0600);
             Os.dup2(f, 1);
             Os.dup2(f, 2);
-            lib = Game.library(this);
+            Os.setenv("INKSPLASH_GAME_LIB", Game.library(this).getPath(), true);
+            lib = Game.runtime(this);
         } catch (ErrnoException | IOException e) {
             Log.e("Inksplash2", "game: " + e);
             super.onCreate(null);
@@ -136,7 +137,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override public void loadLibraries() {
         SDL.loadLibrary("SDL3", this);
-        if (lib == null) throw new UnsatisfiedLinkError("no game");
+        if (lib == null || !lib.exists()) throw new UnsatisfiedLinkError("no game");
         System.load(lib.getPath());
     }
     @Override protected String getMainSharedObject() { return lib.getPath(); }

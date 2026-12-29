@@ -2,12 +2,14 @@
 # build.sh [debug] : the Android app, without Gradle: Android's own tools and nothing else (README.md).
 #   SDK    a folder with build-tools/ and platform-36/android.jar;  OUT  where the app goes (default out/)
 #   LIBS   what game/build_libs.sh made: SDL3, for the game's screen (its Java side, and libSDL3.so of each processor)
+#   GAME   what game/build_game.sh made: <processor>/libinksplash2.so, the runtime (none for a processor: an app without the game there)
+#   GET    <processor>/libinkget.so: server/cmd/inksplash2-get, which receives the game from the PC (README.md)
 #   debug  a second app beside the real one ("Inksplash2 dev"), for a server of one's own at BASE (default http://127.0.0.1:8444)
 # The signing key lives outside the repository, in ~/.local/share/inksplash2-android: whoever has it can replace the app on every
 # phone, and without it no update installs. Back it up.
 set -euo pipefail
 cd "$(dirname "$0")"
-SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} LIBS=${LIBS:?the OUT of game/build_libs.sh} KIND=${1:-release} OUT=${OUT:-$PWD/out}
+SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} LIBS=${LIBS:?the OUT of game/build_libs.sh} GAME=${GAME:-} GET=${GET:-} KIND=${1:-release} OUT=${OUT:-$PWD/out}
 T=$SDK/build-tools J=$SDK/platform-36/android.jar KEYS=$HOME/.local/share/inksplash2-android
 VERSION=1.0 CODE=$(git rev-list --count HEAD)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -22,6 +24,7 @@ package eu.gigachad.inksplash2;
 final class Cfg {
     static final String BASE = "$BASE_", VERSION = "$VERSION", AGENT = "InksplashApp/$VERSION (Android)";
     static final boolean DEBUG = $DEBUG;
+    static final int GAME_ABI = $(sed -n 's/^#define GAME_ABI \([0-9]*\).*/\1/p' game/game_abi.h);
     static String AGENT_OF(String web) { return web + " InksplashApp/$VERSION"; }
 }
 J
@@ -38,7 +41,13 @@ JH=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
 "$JH/bin/javac" -Xlint:-deprecation,-options -Xlint:-removal -source 17 -target 17 -classpath "$J" -d "$W/classes" $(find src "$W/gen" "$LIBS/java" -name '*.java')
 PATH="$JH/bin:$PATH" "$T/d8" --release --min-api 29 --lib "$J" --output "$W" $(find "$W/classes" -name '*.class')
 (cd "$W" && python3 -c "import zipfile; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); z.write('classes.dex')")
-for a in ${ABIS:-arm64-v8a x86_64}; do [ -f "$LIBS/$a/lib/libSDL3.so" ] && mkdir -p "$W/lib/$a" && cp "$LIBS/$a/lib/libSDL3.so" "$W/lib/$a/"; done
+STRIP=$(ls -d "${NDK:-/nowhere}"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null || true)
+for a in ${ABIS:-arm64-v8a x86_64}; do
+    mkdir -p "$W/lib/$a"; cp "$LIBS/$a/lib/libSDL3.so" "$W/lib/$a/"
+    [ -f "$GAME/$a/libinksplash2.so" ] && "${STRIP:?NDK: the folder of the Android NDK}" --strip-all -o "$W/lib/$a/libinksplash2.so" "$GAME/$a/libinksplash2.so"
+    [ -f "$GET/$a/libinkget.so" ] && cp "$GET/$a/libinkget.so" "$W/lib/$a/"
+done
+! grep -al -e "$HOME/" -e "$(cd "$LIBS/.." && pwd)/" "$W"/lib/*/*.so || { echo "a folder of this PC in a library"; exit 1; }
 (cd "$W" && python3 -c "import zipfile, glob; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); [z.write(f) for f in glob.glob('lib/*/*.so')]")
 "$T/zipalign" -f -p 4 "$W/app.apk" "$W/aligned.apk"
 if [ ! -f "$KEYS/release.jks" ]; then

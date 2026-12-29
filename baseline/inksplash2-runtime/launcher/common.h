@@ -35,7 +35,7 @@ extern string g_shot_tab, g_shot_menu;
 string trim(string s);
 string read_file(const string& p, size_t max = 1 << 20);
 bool write_file(const string& p, const string& data);   // (via a temporary file, then renamed)
-string human(double bytes);
+string human(double bytes, double k = 1024);   // (k = 1000: as phones count)
 string fmt_dec(double v, int digits);   // 45,3 (fmt.cpp)
 string now_stamp(const char* fmt = "%Y%m%d-%H%M%S");
 bool starts_with(const string& s, const string& p);

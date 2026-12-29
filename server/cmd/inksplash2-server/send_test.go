@@ -92,13 +92,15 @@ func (r *sendRun) host() {
 		r.t.Fatal(err)
 	}
 	r.code, r.done = make(chan string, 9), make(chan error, 1)
-	h := &send.Host{API: send.API{Base: r.srv.URL, Cred: func() string { return r.cred }, HTTP: r.srv.Client()}, Name: "PC", Files: m,
+	cred := r.cred // (r.cred is another player's for a moment)
+	h := &send.Host{API: send.API{Base: r.srv.URL, Cred: func() string { return cred }, HTTP: r.srv.Client()}, Name: "PC", Files: m,
 		Event: func(k, v string) {
 			if k == "code" {
 				r.code <- v
 			}
 		}, Progress: func(a, b int64) {}}
-	go func() { r.done <- h.Run(ctx) }()
+	done := r.done
+	go func() { done <- h.Run(ctx) }()
 }
 
 func (r *sendRun) phone(dir string, direct bool, abi int, progress send.Progress) (*send.Get, *atomic.Value) {
@@ -213,6 +215,20 @@ func TestSendGame(t *testing.T) {
 		}
 		if err := <-r.done; !errors.Is(err, send.ErrABI) {
 			t.Fatalf("PC, other version: %v", err)
+		}
+		// a second PC: the first one stops, and says why
+		r.host()
+		one := r.done
+		<-r.code
+		r.host()
+		<-r.code
+		if err := <-one; !errors.Is(err, send.ErrReplaced) {
+			t.Fatalf("a second PC: %v", err)
+		}
+		select {
+		case err := <-r.done:
+			t.Fatalf("the second PC stopped too: %v", err)
+		case <-time.After(300 * time.Millisecond):
 		}
 		r.stop()
 	}

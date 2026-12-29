@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type Host struct {
 	ADB      string // the program, "": no cable
 	Event    func(kind, value string)
 	Progress Progress
+	Hold     atomic.Bool // (the PC plays: nothing is sent meanwhile, the connection stays)
 
 	id       *identity
 	mu       sync.Mutex
@@ -36,6 +38,7 @@ type Host struct {
 	current  io.Closer
 	finished chan error
 	cable    string // the phone's address of the cable, while it is there
+	behind   string // that phone, for adb
 	changed  chan struct{}
 }
 
@@ -78,6 +81,19 @@ func (h *Host) Run(ctx context.Context) (err error) {
 		if l, err := net.Listen("tcp4", "127.0.0.1:0"); err == nil {
 			defer l.Close()
 			go h.listenCable(ctx, l, conf)
+			if c, err := net.DialTimeout("tcp4", "127.0.0.1:5037", time.Second); err == nil {
+				c.Close() // (adb's own server already runs: someone else's. The phone does not keep our door)
+				defer func() {
+					h.mu.Lock()
+					s := h.behind
+					h.mu.Unlock()
+					if s != "" {
+						h.adb(context.Background(), "-s", s, "reverse", "--remove", "tcp:"+strconv.Itoa(cablePort))
+					}
+				}()
+			} else {
+				defer func() { h.adb(context.Background(), "kill-server") }()
+			}
 			go h.watchCable(ctx, l.Addr().(*net.TCPAddr).Port)
 		}
 	}
@@ -186,7 +202,15 @@ func (h *Host) meet(ctx context.Context, id string, socks []*socket, open *route
 			}
 		case a := <-answers:
 			var e *StatusError
-			if errors.As(a.err, &e) && (e.Code == 404 || e.Code == 410) {
+			select { // (over for another reason, at the same moment)
+			case err := <-h.finished:
+				return err, false
+			default:
+			}
+			if errors.As(a.err, &e) && e.Code == 410 {
+				return ErrReplaced, false // (not a new code: the two would take each other's place without end)
+			}
+			if errors.As(a.err, &e) && e.Code == 404 {
 				h.mu.Lock()
 				h.phone = side{}
 				h.mu.Unlock()
@@ -275,7 +299,10 @@ func (h *Host) serve(ctx context.Context, c io.ReadWriteCloser, way string) {
 	h.mu.Unlock()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	err := Serve(c, h.Files, func(name string) { h.Event("phone", name); h.Event("way", way) }, h.Progress)
+	err := Serve(c, h.Files, func(name string) { h.Event("phone", name); h.Event("way", way) }, h.Progress, func() {
+		for h.Hold.Load() && pause(ctx, 200*time.Millisecond) {
+		}
+	})
 	if err == nil || errors.Is(err, ErrABI) || errors.Is(err, ErrChanged) {
 		if err == nil { // (the phone closes once it has the last word)
 			go func() { pause(ctx, 3*time.Second); c.Close() }()
@@ -327,7 +354,7 @@ func (h *Host) adb(ctx context.Context, args ...string) string {
 func (h *Host) watchCable(ctx context.Context, port int) {
 	was := ""
 	for {
-		state := "off"
+		state, phone := "off", ""
 		for _, m := range serial.FindAllStringSubmatch(h.adb(ctx, "devices"), -1) {
 			if m[2] == "unauthorized" {
 				state = "refused"
@@ -337,14 +364,14 @@ func (h *Host) watchCable(ctx context.Context, port int) {
 				h.adb(ctx, "-s", m[1], "reverse", "tcp:"+strconv.Itoa(cablePort), "tcp:"+strconv.Itoa(port))
 			}
 			if strings.Contains(h.adb(ctx, "-s", m[1], "reverse", "--list"), "tcp:"+strconv.Itoa(port)) {
-				state = "on"
+				state, phone = "on", m[1]
 				break
 			}
 		}
 		if state != was {
 			h.Event("cable", state)
 			h.mu.Lock()
-			if h.cable = ""; state == "on" {
+			if h.cable, h.behind = "", phone; state == "on" {
 				h.cable = "t:" + netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), cablePort).String()
 			}
 			h.mu.Unlock()

@@ -27,7 +27,13 @@ var appCertificates = []string{"9E:E9:5D:73:C3:DC:96:75:F9:2C:96:5C:DC:80:93:82:
 
 const appPackage = "eu.gigachad.inksplash2"
 
+// appDownload: the APK, with the rest of the release (tools/release)
+const appDownload = "https://github.com/gigachadfr/Inksplash2-online/releases/download/v2/Inksplash2.apk"
+
 func (w *Web) appModeRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /android", func(rw http.ResponseWriter, r *http.Request) { // (short: the launcher shows it, to type on the phone)
+		http.Redirect(rw, r, appDownload, http.StatusFound)
+	})
 	mux.HandleFunc("GET /app", func(rw http.ResponseWriter, r *http.Request) {
 		if appVersion(r) == "" { // (its settings are the app's: nothing to show in a browser)
 			http.Redirect(rw, r, "/", http.StatusSeeOther)

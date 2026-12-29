@@ -29,12 +29,28 @@ no update installs over the app. The server lists its certificate (`appCertifica
 
 ## The game
 
-`GameActivity` (SDL's activity, in its own process) loads `libinksplash2.so` from the app's folder on the phone, `files/game/`: the
-player's code, translated and compiled on their PC like on Windows and Linux, beside `data/img`, `data/romfs` and `env.txt` (settings, one
-`NAME=value` per line). Nothing of the game is in the repository or in the APK.
+Two libraries. `libinksplash2.so`, the runtime, is ours and comes in the APK. `libgame.so` is the player's: their own game's code, translated
+and compiled on their PC like on Windows and Linux, in the app's folder on the phone (`files/game/`) beside `data/img`, `data/romfs` and,
+for tests, `env.txt` (settings, one `NAME=value` per line). `GameActivity` (SDL's activity, in its own process) loads the first, which opens
+the second and checks that they fit (`GAME_ABI`, `game/game_abi.h`: to raise when the runtime and older code no longer go together; players
+then have to make their phone version again). Nothing of the game is in the repository or in the APK.
+
+### From the PC to the phone
+
+The launcher's Settings > Installation > Play on a phone (`launcher/phone.cpp`):
+
+- `tools/install/android.py` compiles `libgame.so` with the compiler the install already uses (the few Android headers it needs
+  come in `game/headers.zip`): about 6 minutes on 20 cores, then only what changed.
+- `inksplash2-login -send` (`server/send`) shows a code. The phone gives it (`Install`), and `libinkget.so`, a program run by the service
+  `Receive`, brings the files: through the USB cable when there is one, else straight from the PC (QUIC), else through our server, which only
+  relays what it cannot read. Both have to be signed in to the same account. A cut or a pause loses nothing, and an update only sends what changed.
+- What is said on the connection: `server/send/proto.go`.
 
 - `game/build_libs.sh`: SDL3, OpenSSL, Opus, libvpx and shaderc for arm64-v8a and x86_64. `game/build_game.sh`: the runtime and the
-  translated code, for either. `build.sh` needs `LIBS=` (the first script's output) for SDL's activity.
+  translated code, for either. `build_get.sh`: `libinkget.so`.
+- `build.sh` puts them in the APK: `LIBS=` (the first script's output: SDL), `GAME=` (a folder with `arm64-v8a/libinksplash2.so`), `GET=` (the
+  same with `libinkget.so`) and `NDK=` (its `llvm-strip`). It refuses libraries that carry a path of this PC. Without `GAME=` and `GET=`, the
+  app is the launcher alone.
 - `game/rt_arm64.h`: the game's arithmetic with the phone's own instructions (it is ARM code: what the PC imitates exists here).
   It is not in `rt.h`, because a change there makes every player compile the whole game again.
 - Measured on a Galaxy S26 (Exynos 2600, Xclipse 960), 2026-12-29: Octo Canyon 60 fps in 720p with the GPU at 76 % of 456 MHz; in

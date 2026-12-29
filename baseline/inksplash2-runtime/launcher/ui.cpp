@@ -59,7 +59,7 @@ bool write_file(const string& p, const string& data) {
     fs::rename(u8path(tmp), u8path(p), ec);
     return !ec;
 }
-string human(double b) {
+string human(double b, double k) {
     vector<string> u;   // (o Ko Mo Go To, B KB MB GB TB...: i18n.txt "units")
     string all = T("units");
     for (size_t a = 0; a < all.size();) {
@@ -70,7 +70,7 @@ string human(double b) {
     }
     while (u.size() < 5) u.push_back("?");
     int i = 0;
-    while (b >= 1024 && i < 4) { b /= 1024; i++; }
+    while (b >= k && i < 4) { b /= k; i++; }
     return fmt_dec(b, i ? 1 : 0) + " " + u[i];
 }
 string now_stamp(const char* fmt) {

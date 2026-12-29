@@ -20,6 +20,10 @@
         "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-x86_64.zip",
         "sha256": "552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f"
       },
+      "adb": {
+        "url": "https://dl.google.com/android/repository/platform-tools_r37.0.0-win.zip",
+        "sha256": "4fe305812db074cea32903a489d061eb4454cbc90a49e8fea677f4b7af764918"
+      },
       "ninja": {
         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
         "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
@@ -51,6 +55,10 @@
       "capstone": {
         "url": "https://files.pythonhosted.org/packages/d1/39/17747862222bb062e86b501f1f148d5ff589b77908b080d30f7f085cbfb7/capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
         "sha256": "273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e"
+      },
+      "adb": {
+        "url": "https://dl.google.com/android/repository/platform-tools_r37.0.0-linux.zip",
+        "sha256": "198ae156ab285fa555987219af237b31102fefe8b9d2bc274708a8d4f2865a07"
       },
       "ninja": {
         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",

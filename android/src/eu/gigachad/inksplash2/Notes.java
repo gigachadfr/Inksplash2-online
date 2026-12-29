@@ -29,6 +29,7 @@ final class Notes {
         String[] ids = {"request", "accepted", "online", "order", "fest", "news"};
         for (int i = 0; i < ids.length; i++)
             m.createNotificationChannel(new NotificationChannel(ids[i], c.getString(names[i]), NotificationManager.IMPORTANCE_DEFAULT));
+        m.createNotificationChannel(new NotificationChannel("receive", c.getString(R.string.get_receiving), NotificationManager.IMPORTANCE_LOW));   // (no sound: Receive)
     }
 
     static boolean allowed(Context c) { return c.getSystemService(NotificationManager.class).areNotificationsEnabled(); }

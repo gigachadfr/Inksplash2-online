@@ -501,7 +501,7 @@ void page_play() {
         }
     }
     bool rebuild = job_is_rebuild(), pause = rebuild || job_yields(), can = !busy && (!g_job.running || pause);
-    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : !busy && pause ? T("prep.paused_s") : "", ICO_PLAY, can, busy)) {
+    if (play_button(ImVec2(o.x, y0), ImVec2(bw, bh), T(busy ? (stopped ? "game.preparing" : "game.playing") : "home.play"), !busy && rebuild ? T("job.paused_s") : !busy && pause ? T(phone_making() ? "job.paused_s" : "prep.paused_s") : "", ICO_PLAY, can, busy)) {
         G.ended = false;
         if (pause) rebuild_pause_for_game(online);
         else play_game(online);

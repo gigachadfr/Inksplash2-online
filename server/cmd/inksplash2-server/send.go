@@ -59,6 +59,7 @@ type sendStore struct {
 	mu     sync.Mutex
 	byID   map[string]*sendSession
 	wrong  map[uint64][]time.Time // codes that were not, per player
+	old    map[string]time.Time   // sessions that a newer one of the same player took the place of
 	relays int
 	rate   struct {
 		sync.Mutex
@@ -70,6 +71,11 @@ func (s *sendStore) clean() { // (mu held)
 	for id, x := range s.byID {
 		if life := time.Since(x.born); life > sendLife || x.side[1].Pub == "" && life > sendCodeLife {
 			s.drop(id)
+		}
+	}
+	for id, t := range s.old {
+		if time.Since(t) > time.Hour {
+			delete(s.old, id)
 		}
 	}
 	for p, l := range s.wrong {
@@ -108,7 +114,7 @@ func shortName(s string) string {
 }
 
 func (w *Web) sendRoutes(mux *http.ServeMux) {
-	s := &sendStore{byID: map[string]*sendSession{}, wrong: map[uint64][]time.Time{}}
+	s := &sendStore{byID: map[string]*sendSession{}, wrong: map[uint64][]time.Time{}, old: map[string]time.Time{}}
 	mine := func(pattern string, f func(r *http.Request, me *Account) (any, error)) {
 		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
 			me, err := w.appAccount(r)
@@ -139,6 +145,7 @@ func (w *Web) sendRoutes(mux *http.ServeMux) {
 		for id, o := range s.byID {
 			if o.owner == me.PID {
 				s.drop(id)
+				s.old[id] = time.Now()
 			}
 		}
 		s.byID[x.id] = x
@@ -199,7 +206,11 @@ func (w *Web) sendRoutes(mux *http.ServeMux) {
 			s.mu.Lock()
 			x, k := whose(r.PathValue("id"), q.Pub, me)
 			if x == nil {
+				_, old := s.old[r.PathValue("id")]
 				s.mu.Unlock()
+				if old {
+					return nil, appError{410, "replaced"}
+				}
 				return nil, appError{404, "over"}
 			}
 			if v := &x.side[k]; first && (strings.Join(v.Addrs, " ") != strings.Join(q.Addrs, " ") || v.Relay != q.Relay || v.Try != q.Try || v.Done != q.Done) {

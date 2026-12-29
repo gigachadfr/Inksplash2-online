@@ -13,11 +13,12 @@ import java.io.RandomAccessFile;
 import java.util.List;
 
 /**
- * The game's files on this phone. None of them comes with the app: the PC launcher builds libinksplash2.so from the player's own copy
- * of the game and sends it here with that copy's data, in the app's folder of the shared storage (Android/data/.../files/game).
+ * The game's files on this phone. The app only has the runtime (libinksplash2.so): the PC launcher makes the game's code, libgame.so, from
+ * the player's own copy and sends it here with that copy's data (Receive), in the app's folder of the shared storage
+ * (Android/data/.../files/game).
  */
 final class Game {
-    static final String LIB = "libinksplash2.so";
+    static final String LIB = "libgame.so";
 
     static File dir(Context c) {
         File own = new File(c.getFilesDir(), "game");   // (inside the app: where a test build is put with adb)
@@ -27,13 +28,23 @@ final class Game {
     static File state(Context c) { File f = new File(c.getFilesDir(), "state"); f.mkdirs(); return f; }
     static File log(Context c) { return new File(state(c), "splat2.log"); }
 
+    /** The runtime, in the app: only for the processors the game is made for. */
+    static File runtime(Context c) { return new File(c.getApplicationInfo().nativeLibraryDir, "libinksplash2.so"); }
+
+    /** Is a whole game here, one this app can use? (an app that changed too much asks for its code again: game/game_abi.h) */
     static boolean here(Context c) {
         File d = dir(c);
-        return new File(d, LIB).exists() && new File(d, "data/img/main.bin").exists() && new File(d, "data/romfs").isDirectory();
+        return !App.kept().getBoolean("get_part", false) && App.kept().getInt("game_abi", Cfg.GAME_ABI) == Cfg.GAME_ABI && new File(d, LIB).exists() && new File(d, "data/img/main.bin").exists() && new File(d, "data/romfs").isDirectory();
     }
 
     /** The folder the PC sends the game to: made by the app, or Android would not let it read what is put there. */
     static void folder(Context c) { File d = c.getExternalFilesDir("game"); if (d != null) d.mkdirs(); }
+
+    /** Everything has come: what the first version kept elsewhere goes. */
+    static void received(Context c) {
+        new File(dir(c), "libinksplash2.so").delete();
+        new File(c.getDir("game", Context.MODE_PRIVATE), "libinksplash2.so").delete();
+    }
 
     /** Shaders already made for this phone, sent with the game (cache/): taken once, never over newer ones. */
     static void seed(Context c) {

@@ -71,6 +71,13 @@ bool prep_missing();                 // not ready and not asked for: the game wo
 bool prep_offer();                   // to propose on the Play page: never answered
 void prep_card();                    // (tools page)
 
+// ---------------------------------------------------------------- phone.cpp: the Android version of the player's game, sent to their phone
+bool phone_making();                 // it is being compiled: gives way like the shaders
+void phone_pause(bool online);
+void phone_frame();                  // takes it up again; no sending while the player is in a game
+void phone_leave();
+void phone_card();                   // (tools page)
+
 // ---------------------------------------------------------------- accounts.cpp
 struct Acct {
     string id;            // "": the first one (userdata/ and online/), else accounts/<id>/

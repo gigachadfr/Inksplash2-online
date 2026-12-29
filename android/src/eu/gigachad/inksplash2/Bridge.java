@@ -23,10 +23,11 @@ final class Bridge {
     @JavascriptInterface public void signOut() { Account.forget(); }
     /** Are the game's files on this phone? (what the Play button says) */
     @JavascriptInterface public boolean game() { return Game.here(a); }
-    /** "started", or "none": the game's files are not on this phone. */
+    /** Starts the game, or what brings it here. */
     @JavascriptInterface public String play() {
-        if (!Game.here(a)) return "none";
-        a.runOnUiThread(a::play);
+        a.runOnUiThread(Game.here(a) ? a::play : a::install);
         return "started";
     }
+    /** The game from the PC, again: only what changed is sent. */
+    @JavascriptInterface public void install() { a.runOnUiThread(a::install); }
 }

@@ -132,7 +132,7 @@ void prep_start() {
     }, true)) g_open = false;
 }
 void prep_pause(bool online) {
-    if (!job_yields()) return;
+    if (!job_yields() || phone_making()) return;
     g_play = online ? 1 : 0;
     job_cancel();
 }
@@ -161,7 +161,7 @@ void prep_card() {
         sticker(T("prep.card"), COL_ORANGE);
         label_dim(T("prep.help"));
         gap(2);
-        bool run = job_yields(), paused = rebuild_paused() && !strcmp(paused_what(), "prepare");
+        bool run = job_yields() && !phone_making(), paused = rebuild_paused() && !strcmp(paused_what(), "prepare");
         int ready = run ? g_ready.load() : s.ready, total = run ? g_total.load() : s.total;
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2(px(24), px(24)));

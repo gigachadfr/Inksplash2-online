@@ -132,7 +132,7 @@ func (p *Phone) Fetch(conn io.ReadWriter, checking func(done, total int64), prog
 		return err
 	}
 	progress(have, total)
-	asked := make(chan error, 1)
+	asked, listed := make(chan error, 1), false
 	go func() { // (thousands of requests: written while the answers already come)
 		for _, w := range list {
 			b := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(nil, uint32(w.k)), uint64(w.at))
@@ -150,6 +150,18 @@ func (p *Phone) Fetch(conn io.ReadWriter, checking func(done, total int64), prog
 			if have += n; time.Since(last) > tick {
 				last = time.Now()
 				progress(have, total)
+				if !listed {
+					select {
+					case err := <-asked:
+						asked <- err
+						listed = err == nil
+					default:
+					}
+				}
+				if listed { // (the PC shows it; a dead connection is seen by the reads)
+					out.Write(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(nil, inPlace), uint64(have)))
+					out.Flush()
+				}
 			}
 		}); err != nil {
 			p.save(true)

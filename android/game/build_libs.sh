@@ -23,7 +23,7 @@ if [ ! -f "$P/lib/libSDL3.so" ]; then echo "== SDL3"
 [ -d "$OUT/java" ] || cp -r "$B/sdl/android-project/app/src/main/java" "$OUT/java"   # (SDL's side of the activity: ../build.sh)
 if [ ! -f "$P/lib/libopus.a" ]; then echo "== Opus"
   src opus "$WORK/windeps/src/opus-1.5.2.tar.gz"
-  $CM -S "$B/opus" -B "$B/opus/b" -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF > "$B/opus.log" 2>&1
+  $CM -DCMAKE_C_FLAGS="-ffile-prefix-map=$B/=" -S "$B/opus" -B "$B/opus/b" -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF > "$B/opus.log" 2>&1
   ninja -C "$B/opus/b" -j$J install >> "$B/opus.log" 2>&1; fi
 if [ ! -f "$P/lib/libvpx.a" ]; then echo "== libvpx"
   src vpx "$WORK/windeps/src/libvpx-1.14.1.tar.gz"
@@ -32,7 +32,8 @@ if [ ! -f "$P/lib/libvpx.a" ]; then echo "== libvpx"
      --disable-unit-tests --enable-vp9 --disable-vp8-encoder --disable-vp9-encoder --disable-webm-io --disable-runtime-cpu-detect && make -j$J && make install) > "$B/vpx.log" 2>&1; fi
 if [ ! -f "$P/lib/libssl.a" ]; then echo "== OpenSSL"
   src ossl "$WORK/windeps/src/openssl-3.0.15.tar.gz"
-  (cd "$B/ossl" && export ANDROID_NDK_ROOT=$NDK PATH="$TC:$PATH" && ./Configure $OSSL -D__ANDROID_API__=$API --prefix="$P" --libdir=lib no-shared no-tests && make -j$J build_libs && make install_dev) > "$B/ossl.log" 2>&1; fi
+  (cd "$B/ossl" && export ANDROID_NDK_ROOT=$NDK PATH="$TC:$PATH" && ./Configure $OSSL -D__ANDROID_API__=$API --prefix=/inksplash2 --openssldir=/inksplash2 --libdir=lib no-shared no-tests && make -j$J build_libs &&
+     make install_dev DESTDIR="$B/ossl-out" && cp -r "$B/ossl-out/inksplash2/." "$P/") > "$B/ossl.log" 2>&1; fi   # (these folders end up in the library: none of this PC)
 if [ ! -f "$P/lib/libshaderc_combined.a" ]; then echo "== shaderc"
   $CM -S "$WORK/windeps/src/shaderc" -B "$B/shaderc" -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON > "$B/shaderc.log" 2>&1
   ninja -C "$B/shaderc" -j$J libshaderc/libshaderc_combined.a >> "$B/shaderc.log" 2>&1; cp "$B/shaderc/libshaderc/libshaderc_combined.a" "$P/lib/"

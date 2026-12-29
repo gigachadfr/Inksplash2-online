@@ -110,6 +110,7 @@ void start_rebuild(bool update) {
 }
 
 void rebuild_pause_for_game(bool online) {
+    if (phone_making()) { phone_pause(online); return; }
     if (job_yields()) { prep_pause(online); return; }
     if (!job_is_rebuild()) return;
     g_play_online = online;
@@ -141,6 +142,7 @@ void start_move(const string& to) {
 
 void updates_frame() {
     if (g_shot_page >= 0) return;
+    phone_frame();
     static int seen = 0;
     static bool first = true;
     if (first) {   // (what the launcher was asked to do before it was replaced, or closed)
@@ -168,7 +170,7 @@ void updates_frame() {
     if (G.running || G.starting) return;
     if (g_paused && !g_job.running) {   // (the game has ended: the build goes on)
         g_paused = false;
-        if (g_kind != "prepare") {
+        if (g_kind != "prepare" && g_kind != "phone") {
             start_rebuild(g_kind == "update");
             return;
         }

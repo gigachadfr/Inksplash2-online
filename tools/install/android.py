@@ -2,7 +2,9 @@
 Android with the compiler already installed for the PC's version. Nothing else is needed: the rest of the game on the phone, the
 runtime, comes with the app (android/), and the data is the PC's.
 
-  android.py --install DIR [--progress]     -> DIR/work/android/libgame.so
+  android.py --install DIR [--progress] [--cable]     -> DIR/work/android/libgame.so
+
+--cable: also adb, Google's tool for the USB cable (the one of the PATH, else downloaded): "@@adb PATH".
 
 Run by the launcher ("Play on a phone"), which then sends it with game/data (inksplash2-login -send). Like the PC's game, it is for
 this player only.
@@ -16,12 +18,12 @@ import setup as S
 APP = os.path.join(S.ROOT, 'android', 'game')     # game_abi.h, rt_arm64.h, exports.txt, headers.zip
 RT = os.path.join(S.TR, 'runtime')
 TARGET = '--target=aarch64-linux-android33'
-STEPS = 2
 
 
-def step(n, key):
-    S.say(f'[{n}/{STEPS}] {S.T(key)}')
-    S.emit(f'step {n} {STEPS} {S.T(key)}')
+def step(key):
+    t = S.T(key)
+    S.say(t)
+    S.emit(f'step 0 0 {t[:1].upper()}{t[1:]}')   # (not counted: the first one is nothing when the PC's game was made here)
 
 
 def esc(p):
@@ -93,10 +95,20 @@ def ninja_file(t, out, pool):
         f.write(f'build libgame.so: link {" ".join(objs)} abi.o | libinksplash2.so libm.so game.map\n  libs = libinksplash2.so libm.so\ndefault libgame.so\n')
 
 
+def adb():
+    """Google's platform-tools; what this PC has already is preferred (two versions of adb stop each other's server)."""
+    p = S.shutil.which('adb')
+    if p:
+        return p
+    d = os.path.join(S.unpack(S.fetch('adb'), os.path.join(S.CACHE, 'adb')), 'platform-tools')
+    return S.make_exec(os.path.join(d, 'adb' + S.EXE))
+
+
 def main():
-    S.parse_args(sys.argv[1:])
+    args = sys.argv[1:]
+    S.parse_args([a for a in args if a != '--cable'])
     S.LOG = open(os.path.join(S.CACHE, 'android.log'), 'w', encoding='utf-8')
-    step(1, 'phone_step1')
+    step('phone_step1')
     gen = os.path.join(S.WORK, 'gen')
     if not (S.done('gen', S.recomp_stamp()) and all(os.path.isfile(os.path.join(gen, m, 'ftab.cpp')) for m in ('main', 'sdk'))):
         S.die(S.T('phone_update'))   # (the PC's game itself has to be made or updated first)
@@ -113,7 +125,7 @@ def main():
         kit = S.unpack(S.fetch('linuxkit'), os.path.join(S.CACHE, 'linuxkit'))
         inner = [d for d in os.listdir(kit) if os.path.isdir(os.path.join(kit, d, 'toolchain'))]
         t['kit'] = os.path.join(kit, inner[0]) if inner else kit
-    step(2, 'phone_step2')
+    step('phone_step2')
     ram, cores = S.ram_gb(), os.cpu_count() or 4
     pool = max(1, min(cores // 2, int((ram - 4) // 1.2)))   # (750 MB each at most)
     S.say('  ' + S.T('jobs', ram=f'{ram:.0f}', cores=cores, pool=pool))
@@ -132,6 +144,8 @@ def main():
     if p.returncode != 0:
         S.say(open(log, encoding='utf-8', errors='replace').read()[-3000:])
         S.die(S.T('build_failed', log=log))
+    if '--cable' in args:
+        S.emit('adb ' + adb())
     S.emit('done')
 
 
