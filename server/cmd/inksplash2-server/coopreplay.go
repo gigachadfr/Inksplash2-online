@@ -524,10 +524,16 @@ func (w *Web) coopReplay(id uint64, lang string) *replayView {
 			id := uint32(p.Coop.Weapons[0][1])
 			p.Main, p.Weapon, p.Image = &id, nameOr(n.Weapons, id, fmt.Sprint("#", id)), p.Coop.Images[0]
 		}
-		for i, st := range t.State {
+		down := false
+		for _, st := range t.State {
 			if st[1] == 2 {
+				if st[0] < d.Waves[0].Start { // (left there by the shift before)
+					continue
+				}
+				down = true
 				v.Events = append(v.Events, replayEventView{F: st[0], Type: "death", Slot: s, Other: -1})
-			} else if i > 0 && t.State[i-1][1] == 2 {
+			} else if down {
+				down = false
 				v.Events = append(v.Events, replayEventView{F: st[0], Type: "spawn", Slot: s, Other: -1})
 			}
 		}
