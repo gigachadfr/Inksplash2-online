@@ -47,6 +47,19 @@ func TestAppMode(t *testing.T) {
 		t.Errorf("/app in a browser: %d %s", c, h.Get("Location"))
 	}
 
+	// what the installed apps ask, and the APK: both in the release
+	for _, base := range []string{"", "http://127.0.0.1:1/files"} {
+		t.Setenv("INKSPLASH_APP_RELEASE", base)
+		for path, file := range map[string]string{"/android": "/Inksplash2.apk", "/android/version": "/Inksplash2-android.json"} {
+			if base == "" {
+				base = "https://github.com/gigachadfr/Inksplash2-online/releases/download/v2"
+			}
+			if c, _, h := get(path, "InksplashApp/1.0 (Android)", ""); c != 302 || h.Get("Location") != base+file {
+				t.Errorf("%s: %d %s", path, c, h.Get("Location"))
+			}
+		}
+	}
+
 	// the credential -> the website's session
 	if c, _, h := ask(t, s, "", "POST", "/api/app/session", ""); c != 401 || h.Get("Set-Cookie") != "" {
 		t.Fatalf("session without a credential: %d", c)

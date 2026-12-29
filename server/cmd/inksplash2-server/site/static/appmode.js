@@ -40,6 +40,14 @@
     each("[data-game]", function (e) { e.hidden = (e.dataset.game === "yes") !== here; });
     each("[data-install-row]", function (e) { e.hidden = !A.install; }); // (an app that cannot receive the game)
     each("[data-notes-off]", function (e) { e.hidden = A.notesAllowed(); });
+    each("[data-version-card]", function (c) { // (the app's own version; an app from before its updates has none of this)
+      c.hidden = !A.version;
+      if (c.hidden) return;
+      var v = JSON.parse(A.version()), b = c.querySelector("[data-update]");
+      c.querySelector("[data-version]").textContent = v.version;
+      c.querySelector("[data-version-text]").textContent = v.text;
+      b.textContent = v.button; b.hidden = !v.button;
+    });
     window.dispatchEvent(new Event("resize")); // (the ink of the choices, app.js)
   }
 
@@ -84,6 +92,7 @@
       A.tick();
       if (A.play() !== "started") { D.getElementById("play").showModal(); menus(); }
     } else if (t.hasAttribute("data-install")) A.install();
+    else if (t.hasAttribute("data-update")) A.update();
     else if (t.hasAttribute("data-allow")) A.askNotes();
     else if (t.hasAttribute("data-share")) A.share(location.origin + location.pathname, t.dataset.share);
   });

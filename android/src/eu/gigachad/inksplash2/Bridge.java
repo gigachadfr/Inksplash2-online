@@ -30,4 +30,7 @@ final class Bridge {
     }
     /** The game from the PC, again: only what changed is sent. */
     @JavascriptInterface public void install() { a.runOnUiThread(a::install); }
+    /** The app's own version: {"version", "text": where the next one stands, "button"}. */
+    @JavascriptInterface public String version() { return Update.json(a); }
+    @JavascriptInterface public void update() { a.runOnUiThread(() -> Update.button(a)); }
 }

@@ -4,6 +4,7 @@
 #   LIBS   what game/build_libs.sh made: SDL3, for the game's screen (its Java side, and libSDL3.so of each processor)
 #   GAME   what game/build_game.sh made: <processor>/libinksplash2.so, the runtime (none for a processor: an app without the game there)
 #   GET    <processor>/libinkget.so: server/cmd/inksplash2-get, which receives the game from the PC (README.md)
+#   CODE   the version's number, which only ever goes up (default: how many commits there are)
 #   debug  a second app beside the real one ("Inksplash2 dev"), for a server of one's own at BASE (default http://127.0.0.1:8444)
 # The signing key lives outside the repository, in ~/.local/share/inksplash2-android: whoever has it can replace the app on every
 # phone, and without it no update installs. Back it up.
@@ -11,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} LIBS=${LIBS:?the OUT of game/build_libs.sh} GAME=${GAME:-} GET=${GET:-} KIND=${1:-release} OUT=${OUT:-$PWD/out}
 T=$SDK/build-tools J=$SDK/platform-36/android.jar KEYS=$HOME/.local/share/inksplash2-android
-VERSION=1.0 CODE=$(git rev-list --count HEAD)
+VERSION=1.0 CODE=${CODE:-$(git rev-list --count HEAD)} ABI=$(sed -n 's/^#define GAME_ABI \([0-9]*\).*/\1/p' game/game_abi.h) MIN=29
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$OUT" "$W/res" "$W/gen/eu/gigachad/inksplash2" "$W/classes"
 cp -r res/. "$W/res"
@@ -24,7 +25,7 @@ package eu.gigachad.inksplash2;
 final class Cfg {
     static final String BASE = "$BASE_", VERSION = "$VERSION", AGENT = "InksplashApp/$VERSION (Android)";
     static final boolean DEBUG = $DEBUG;
-    static final int GAME_ABI = $(sed -n 's/^#define GAME_ABI \([0-9]*\).*/\1/p' game/game_abi.h);
+    static final int CODE = $CODE, GAME_ABI = $ABI;
     static String AGENT_OF(String web) { return web + " InksplashApp/$VERSION"; }
 }
 J
@@ -35,11 +36,11 @@ EXTRA=(); [ "$KIND" = debug ] && EXTRA=(--rename-manifest-package "$PKG" --debug
 import sys; p = sys.argv[1]; s = open(p).read(); a = 'android:name=".GameActivity"\n            android:exported="false"'
 assert a in s; open(p, 'w').write(s.replace(a, a.replace('false', 'true')))
 P
-"$T/aapt2" link -I "$J" --manifest "$W/AndroidManifest.xml" --java "$W/gen" --min-sdk-version 29 --target-sdk-version 36 \
+"$T/aapt2" link -I "$J" --manifest "$W/AndroidManifest.xml" --java "$W/gen" --min-sdk-version $MIN --target-sdk-version 36 \
     --version-code "$CODE" --version-name "$VERSION" "${EXTRA[@]}" -o "$W/app.apk" "$W/res.zip"
 JH=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
 "$JH/bin/javac" -Xlint:-deprecation,-options -Xlint:-removal -source 17 -target 17 -classpath "$J" -d "$W/classes" $(find src "$W/gen" "$LIBS/java" -name '*.java')
-PATH="$JH/bin:$PATH" "$T/d8" --release --min-api 29 --lib "$J" --output "$W" $(find "$W/classes" -name '*.class')
+PATH="$JH/bin:$PATH" "$T/d8" --release --min-api $MIN --lib "$J" --output "$W" $(find "$W/classes" -name '*.class')
 (cd "$W" && python3 -c "import zipfile; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); z.write('classes.dex')")
 STRIP=$(ls -d "${NDK:-/nowhere}"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null || true)
 for a in ${ABIS:-arm64-v8a x86_64}; do
@@ -60,5 +61,7 @@ fi
 F=$OUT/Inksplash2$([ "$KIND" = debug ] && echo -dev || true).apk
 PATH="$JH/bin:$PATH" "$T/apksigner" sign --ks "$KEYS/release.jks" --ks-pass "file:$KEYS/password" --ks-key-alias inksplash2 --v1-signing-enabled false --out "$F" "$W/aligned.apk"
 rm -f "$F.idsig"
+# what the installed apps ask the release (Update.java): uploaded with the APK, after it
+printf '{"code":%d,"name":"%s","size":%d,"sha256":"%s","abi":%d,"min":%d}\n' "$CODE" "$VERSION" "$(stat -c %s "$F")" "$(sha256sum "$F" | cut -d' ' -f1)" "$ABI" $MIN > "${F%.apk}-android.json"
 echo "$F $(stat -c %s "$F") bytes, version $VERSION ($CODE)"
 [ "$KIND" = debug ] || PATH="$JH/bin:$PATH" "$T/apksigner" verify --print-certs "$F" | sed -n 's/.*SHA-256 digest: /certificate SHA-256 /p'

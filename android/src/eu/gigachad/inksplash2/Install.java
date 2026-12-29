@@ -73,6 +73,7 @@ public final class Install extends Activity {
         Receive.seen = this::tell;
         getSystemService(android.app.NotificationManager.class).cancel(8);   // (how it ended: read here)
         tell();
+        Update.opened(this);
     }
     @Override protected void onPause() { Receive.seen = null; super.onPause(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); t = Notes.spoken(this); draw(); }
@@ -211,6 +212,7 @@ public final class Install extends Activity {
             button(t.getString(R.string.get_data_go), false, () -> { Receive.allowData(); go(""); });
             break;
         default:
+            if (shown == Receive.FAILED && Receive.why.equals("abi")) button(t.getString(R.string.up_go), true, () -> Update.want(this));
             boolean more = Receive.unfinished(this);
             if (more) button(t.getString(R.string.get_resume), true, () -> go(""));
             button(t.getString(R.string.get_other), !more, () -> { another = true; Receive.is = Receive.IDLE; draw(); });

@@ -22,6 +22,8 @@ public class Watch extends JobService {
         new Thread(() -> {
             try { Notes.check(this); } catch (Exception e) { /* (no network, or the server restarts: next time) */ }
             if (App.kept().getLong("played", 0) != 0 && !Game.running(this) && Save.sync(this).is <= Save.OUT) App.kept().edit().remove("played").apply();   // (a game nobody came back from)
+            Update.check(getApplicationContext(), false);
+            Update.quiet(getApplicationContext());
             jobFinished(p, false);
         }, "watch").start();
         return true;

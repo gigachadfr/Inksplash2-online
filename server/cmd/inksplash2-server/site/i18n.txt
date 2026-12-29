@@ -282,6 +282,8 @@ app.get | Télécharger l'appli | Download the app | App herunterladen | Scarica
 app.update | Mettre le jeu à jour | Update the game | Spiel aktualisieren | Aggiorna il gioco | Actualizar el juego | Het spel bijwerken | Обновить игру | ゲームを更新
 app.update_h | Après une mise à jour sur ton PC. Seul ce qui a changé est envoyé. | After an update on your PC. Only what changed is sent. | Nach einem Update auf deinem PC. Nur Geändertes wird gesendet. | Dopo un aggiornamento sul PC. Si invia solo ciò che è cambiato. | Después de una actualización en tu PC. Solo se envía lo que cambió. | Na een update op je pc. Alleen wat veranderd is, wordt verstuurd. | После обновления на ПК. Отправляется только изменившееся. | PCでアップデートしたあとに。変わった分だけ送られます。
 app.receive | Recevoir | Receive | Empfangen | Ricevi | Recibir | Ontvangen | Получить | 受信する
+app.auto | Mise à jour automatique | Automatic updates | Automatische Updates | Aggiornamenti automatici | Actualizaciones automáticas | Automatische updates | Автообновление | 自動アップデート
+app.auto_h | L'appli s'installe toute seule quand ton téléphone est en veille. Téléchargée en Wi-Fi, ou en données mobiles quand l'appli est ouverte (environ 14 Mo). | The app installs its new version while your phone is asleep. Downloaded over Wi-Fi, or over mobile data while the app is open (about 14 MB). | Die App installiert ihre neue Version, wenn dein Handy im Ruhezustand ist. Geladen wird über WLAN oder mobil, während die App offen ist (etwa 14 MB). | L'app installa la nuova versione quando il telefono è in standby. Scaricata in Wi-Fi, o con i dati mobili mentre l'app è aperta (circa 14 MB). | La aplicación instala su nueva versión cuando el teléfono está en reposo. Se descarga por wifi, o con datos móviles mientras está abierta (unos 14 MB). | De app installeert zijn nieuwe versie als je telefoon in slaapstand staat. Gedownload via wifi, of via mobiele data terwijl de app open is (ongeveer 14 MB). | Приложение ставит новую версию, когда телефон в режиме сна. Скачивается по Wi-Fi или через мобильный интернет, пока приложение открыто (около 14 МБ). | スマホのスリープ中に新しいバージョンをインストールします。Wi-Fi、またはアプリを開いている間はモバイルデータでダウンロードします（約14 MB）。
 app.play_here | Sur ce téléphone | On this phone | Auf diesem Handy | Su questo telefono | En este teléfono | Op deze telefoon | На этом телефоне | このスマホで
 app.game | Le jeu | The game | Das Spiel | Il gioco | El juego | Het spel | Игра | ゲーム
 app.cloud | Garder ma sauvegarde en ligne | Keep my save online | Meinen Spielstand online sichern | Tieni il mio salvataggio online | Guardar mi partida en línea | Mijn savegame online bewaren | Хранить моё сохранение онлайн | セーブデータをオンラインに保存する
@@ -309,9 +311,9 @@ ntype.news | Nouveautés | News | Neuigkeiten | Novità | Novedades | Nieuws | �
 ntype.news_h | Les annonces d'Inksplash2. | Inksplash2 announcements. | Ankündigungen von Inksplash2. | Gli annunci di Inksplash2. | Los anuncios de Inksplash2. | Aankondigingen van Inksplash2. | Объявления Inksplash2. | Inksplash2 からのお知らせ。
 app.display | Affichage | Display | Anzeige | Schermo | Pantalla | Weergave | Экран | 表示
 app.turn | Orientation | Orientation | Ausrichtung | Orientamento | Orientación | Oriëntatie | Ориентация | 画面の向き
-app.turn_auto | Automatique | Automatic | Automatisch | Automatico | Automática | Automatisch | Автоматически | 自動
-app.turn_up | Portrait | Portrait | Hochformat | Verticale | Vertical | Staand | Вертикально | 縦
-app.turn_side | Paysage | Landscape | Querformat | Orizzontale | Horizontal | Liggend | Горизонтально | 横
+app.turn_auto | Auto | Auto | Auto | Auto | Auto | Auto | Авто | 自動
+app.turn_up | Portrait | Portrait | Hochformat | Verticale | Vertical | Staand | Книжная | 縦
+app.turn_side | Paysage | Landscape | Querformat | Orizzontale | Horizontal | Liggend | Альбомная | 横
 app.buzz | Vibrations | Vibration | Vibration | Vibrazione | Vibración | Trillen | Вибрация | 振動
 app.buzz_h | Une petite vibration quand tu changes d'onglet. | A small tick when you change tabs. | Ein kurzes Ticken beim Wechseln der Tabs. | Un piccolo tocco quando cambi scheda. | Un pequeño toque al cambiar de pestaña. | Een klein tikje als je van tabblad wisselt. | Лёгкий отклик при смене вкладки. | タブを切り替えたときに軽く振動します。
 app.device | Cet appareil | This device | Dieses Gerät | Questo dispositivo | Este dispositivo | Dit apparaat | Это устройство | この端末

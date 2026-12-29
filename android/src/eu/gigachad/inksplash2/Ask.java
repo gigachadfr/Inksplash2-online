@@ -24,6 +24,9 @@ import java.util.function.IntConsumer;
 
 /** A question in the launcher's look: a title, a text, and one button for each answer (a second line in it is smaller). */
 final class Ask {
+    private static Dialog now;
+    static boolean open() { return now != null && now.isShowing(); }
+
     /** `main`: the answer in the ink's colours (-1: none). `none`: closed without an answer. */
     static Dialog show(Activity a, String title, String text, String[] answers, int main, IntConsumer pick, Runnable none) {
         float d = a.getResources().getDisplayMetrics().density;
@@ -64,6 +67,7 @@ final class Ask {
         v.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         v.setDimAmount(0.6f);
         w.show();
+        now = w;
         v.setLayout(Math.min(Math.round(420 * d), a.getResources().getDisplayMetrics().widthPixels - Math.round(32 * d)), ViewGroup.LayoutParams.WRAP_CONTENT);
         return w;
     }

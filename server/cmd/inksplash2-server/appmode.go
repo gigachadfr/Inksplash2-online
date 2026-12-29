@@ -7,7 +7,9 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -27,12 +29,22 @@ var appCertificates = []string{"9E:E9:5D:73:C3:DC:96:75:F9:2C:96:5C:DC:80:93:82:
 
 const appPackage = "eu.gigachad.inksplash2"
 
-// appDownload: the APK, with the rest of the release (tools/release)
-const appDownload = "https://github.com/gigachadfr/Inksplash2-online/releases/download/v2/Inksplash2.apk"
+// appRelease: where the APK and what describes it are, with the rest of the release (tools/release); INKSPLASH_APP_RELEASE: elsewhere,
+// for tests
+func appRelease() string {
+	if s := os.Getenv("INKSPLASH_APP_RELEASE"); s != "" {
+		return strings.TrimSuffix(s, "/") + "/"
+	}
+	return "https://github.com/gigachadfr/Inksplash2-online/releases/download/v2/"
+}
 
 func (w *Web) appModeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /android", func(rw http.ResponseWriter, r *http.Request) { // (short: the launcher shows it, to type on the phone)
-		http.Redirect(rw, r, appDownload, http.StatusFound)
+		http.Redirect(rw, r, appRelease()+"Inksplash2.apk", http.StatusFound)
+	})
+	// the installed apps ask it for their newest version (android/ Update.java): the file android/build.sh makes beside the APK
+	mux.HandleFunc("GET /android/version", func(rw http.ResponseWriter, r *http.Request) {
+		http.Redirect(rw, r, appRelease()+"Inksplash2-android.json", http.StatusFound)
 	})
 	mux.HandleFunc("GET /app", func(rw http.ResponseWriter, r *http.Request) {
 		if appVersion(r) == "" { // (its settings are the app's: nothing to show in a browser)

@@ -1,8 +1,10 @@
 package eu.gigachad.inksplash2;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 
 /** What the whole app shares: its settings (the "set" preferences), kept while it is closed. */
 public class App extends Application {
@@ -15,6 +17,16 @@ public class App extends Application {
         Notes.channels(this);
         Watch.plan(this);
         Game.folder(this);
+        Update.begin(this);
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {   // (is the app looked at? Update)
+            @Override public void onActivityStarted(Activity a) { Update.visible++; }
+            @Override public void onActivityResumed(Activity a) { Update.top = a; }
+            @Override public void onActivityPaused(Activity a) { if (Update.top == a) Update.top = null; }
+            @Override public void onActivityStopped(Activity a) { Update.visible--; }
+            @Override public void onActivityCreated(Activity a, Bundle b) { }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
     }
 
     static SharedPreferences kept() { return me.getSharedPreferences("app", Context.MODE_PRIVATE); }

@@ -25,8 +25,8 @@ final class Notes {
     static void channels(Context c) {
         c = spoken(c);
         NotificationManager m = c.getSystemService(NotificationManager.class);
-        int[] names = {R.string.ntype_request, R.string.ntype_accepted, R.string.ntype_online, R.string.ntype_order, R.string.ntype_fest, R.string.ntype_news};
-        String[] ids = {"request", "accepted", "online", "order", "fest", "news"};
+        int[] names = {R.string.ntype_request, R.string.ntype_accepted, R.string.ntype_online, R.string.ntype_order, R.string.ntype_fest, R.string.ntype_news, R.string.ntype_update};
+        String[] ids = {"request", "accepted", "online", "order", "fest", "news", "update"};
         for (int i = 0; i < ids.length; i++)
             m.createNotificationChannel(new NotificationChannel(ids[i], c.getString(names[i]), NotificationManager.IMPORTANCE_DEFAULT));
         m.createNotificationChannel(new NotificationChannel("receive", c.getString(R.string.get_receiving), NotificationManager.IMPORTANCE_LOW));   // (no sound: Receive)
@@ -55,7 +55,7 @@ final class Notes {
         return c.createConfigurationContext(f);
     }
 
-    private static void tell(Context c, String type, String tag, String title, String text, String page) {
+    static void tell(Context c, String type, String tag, String title, String text, String page) {
         if (!App.on("note_" + type) || !allowed(c)) return;
         Intent open = new Intent(c, MainActivity.class).setAction("page:" + page).putExtra("page", page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent p = PendingIntent.getActivity(c, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

@@ -123,14 +123,23 @@ public class MainActivity extends Activity {
         super.onResume();
         front = true;
         web.onResume();
-        web.evaluateJavascript("window.inkApp&&inkApp.settings()", null);   // (the notifications may have been allowed in Android's settings)
+        settings();   // (the notifications may have been allowed in Android's settings)
         if (Account.waiting()) wait(0);
         else played();
         firstNotes();
-        new Thread(() -> { try { Notes.check(this); } catch (Exception e) { /* (the next time) */ } }).start();
+        Update.seen = this::settings;
+        Update.opened(this);
+        new Thread(() -> {
+            try { Notes.check(this); } catch (Exception e) { /* (the next time) */ }
+            Update.check(getApplicationContext(), false);
+        }).start();
     }
+    /** Nothing going on that a question would disturb (Update). */
+    boolean free() { return front && !asking && !going && !menuOpen && !Ask.open(); }
+    private void settings() { web.evaluateJavascript("window.inkApp&&inkApp.settings()", null); }
     @Override protected void onPause() {
         front = false;
+        Update.seen = null;
         CookieManager.getInstance().flush();
         web.onPause();
         super.onPause();
@@ -496,7 +505,7 @@ public class MainActivity extends Activity {
         } else if (here)
             startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
     }
-    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { web.evaluateJavascript("window.inkApp&&inkApp.settings()", null); }
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { settings(); }
     @Override protected void onActivityResult(int code, int result, Intent data) {
         if (code != FILES || files == null) return;
         files.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));

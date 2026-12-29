@@ -27,6 +27,22 @@ no update installs over the app. The server lists its certificate (`appCertifica
 - `strings.py`: the texts, in the launcher's 8 languages (`strings.txt` for the few that are only here).
 - `icons.py`: the icon and the splash screen, from the site's logo.
 
+## Its own updates
+
+`build.sh` also writes `Inksplash2-android.json` (the version's number, its size, its SHA-256, its `GAME_ABI`). Both files go to the
+release, with `publish.sh`; the server sends `/android` and `/android/version` on to them, so a new version needs no change on the server.
+
+- `Update` asks for that file when the app opens (once an hour at most) and from `Watch` (every six hours), and fetches a newer APK: on
+  Wi-Fi at any time, on mobile data only while the app is open. A cut goes on from where it stopped.
+- It installs by itself while the phone sleeps, never during a game, a reception or a sign-in. Android closes an app it replaces and lets
+  none open again by itself. The settings page (`/app`) says where it stands, installs at once, and can turn all this off.
+- Android asks the player once to let the app install apps; before Android 12, a yes for each version.
+- **Play Protect** shows its own window for a file Google has never seen ("Scan app"), whatever the app does: over the screen when the
+  player pressed the button, else when they unlock the phone. A no there is kept: the app then only asks when it is opened.
+- A version with another `GAME_ABI` is never installed without a yes: the game has to come from the PC again.
+- `versionCode` is the number of commits (`CODE=` for tests). To try it: two debug builds with two numbers, a folder with the newer one as
+  `Inksplash2.apk` and `Inksplash2-android.json` behind any web server, and `INKSPLASH_APP_RELEASE=<its address>` for ours.
+
 ## The game
 
 Two libraries. `libinksplash2.so`, the runtime, is ours and comes in the APK. `libgame.so` is the player's: their own game's code, translated
