@@ -112,7 +112,12 @@ static void apply_requests(void) {
 bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
     apply_requests();
     static bool named;
-    if (!named) named = true, key_prompts_keymap();
+    if (!named) {
+        named = true, key_prompts_keymap();
+#ifdef __ANDROID__   // SDL 3.2: every wait posts its end-of-poll marker, and the marker wakes the wait: this thread took a whole core
+        SDL_SetEventEnabled(SDL_EVENT_POLL_SENTINEL, false);
+#endif
+    }
     Uint64 end = ms < 0 ? 0 : SDL_GetTicks() + (Uint64)ms;
     for (;;) {
         SDL_Event e;

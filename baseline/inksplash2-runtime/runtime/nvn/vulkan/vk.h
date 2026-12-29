@@ -88,6 +88,8 @@ typedef struct TexBackend {
     void *pending_rgba;  // host-produced pixels (video) waiting to be uploaded on the render thread
     uint32_t pending_w, pending_h, pending_stride;
     uint8_t astc_bw, astc_bh;  // ASTC without GPU support: decoded to RGBA8 on upload (runtime/nvn/astc.c)
+    uint8_t same_n;            // whole hashes in a row that found the same contents (255: that many or more)
+    uint8_t bc_dec;            // BC4 to BC7 without GPU support: the same, astc_bw = astc_bh = 4 (runtime/nvn/bcdec.h, BcDecKind)
     bool astc_srgb;
     int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
     uint32_t tp_gen;     // texpatch_generation() it was last uploaded with

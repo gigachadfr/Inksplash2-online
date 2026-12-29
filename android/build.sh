@@ -1,12 +1,13 @@
 #!/bin/bash
 # build.sh [debug] : the Android app, without Gradle: Android's own tools and nothing else (README.md).
 #   SDK    a folder with build-tools/ and platform-36/android.jar;  OUT  where the app goes (default out/)
+#   LIBS   what game/build_libs.sh made: SDL3, for the game's screen (its Java side, and libSDL3.so of each processor)
 #   debug  a second app beside the real one ("Inksplash2 dev"), for a server of one's own at BASE (default http://127.0.0.1:8444)
 # The signing key lives outside the repository, in ~/.local/share/inksplash2-android: whoever has it can replace the app on every
 # phone, and without it no update installs. Back it up.
 set -euo pipefail
 cd "$(dirname "$0")"
-SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} KIND=${1:-release} OUT=${OUT:-$PWD/out}
+SDK=${SDK:?a folder with build-tools/ and platform-36/android.jar} LIBS=${LIBS:?the OUT of game/build_libs.sh} KIND=${1:-release} OUT=${OUT:-$PWD/out}
 T=$SDK/build-tools J=$SDK/platform-36/android.jar KEYS=$HOME/.local/share/inksplash2-android
 VERSION=1.0 CODE=$(git rev-list --count HEAD)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -25,13 +26,20 @@ final class Cfg {
 }
 J
 "$T/aapt2" compile --dir "$W/res" -o "$W/res.zip"
-EXTRA=(); [ "$KIND" = debug ] && EXTRA=(--rename-manifest-package "$PKG" --debug-mode)
-"$T/aapt2" link -I "$J" --manifest AndroidManifest.xml --java "$W/gen" --min-sdk-version 29 --target-sdk-version 36 \
+cp AndroidManifest.xml "$W/"
+EXTRA=(); [ "$KIND" = debug ] && EXTRA=(--rename-manifest-package "$PKG" --debug-mode) &&
+    python3 - "$W/AndroidManifest.xml" <<'P'   # (a test build's game can be started with adb: am start -n .../.GameActivity)
+import sys; p = sys.argv[1]; s = open(p).read(); a = 'android:name=".GameActivity"\n            android:exported="false"'
+assert a in s; open(p, 'w').write(s.replace(a, a.replace('false', 'true')))
+P
+"$T/aapt2" link -I "$J" --manifest "$W/AndroidManifest.xml" --java "$W/gen" --min-sdk-version 29 --target-sdk-version 36 \
     --version-code "$CODE" --version-name "$VERSION" "${EXTRA[@]}" -o "$W/app.apk" "$W/res.zip"
 JH=${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}
-"$JH/bin/javac" -Xlint:all,-deprecation,-options,-serial,-this-escape -source 17 -target 17 -classpath "$J" -d "$W/classes" $(find src "$W/gen" -name '*.java')
+"$JH/bin/javac" -Xlint:-deprecation,-options -Xlint:-removal -source 17 -target 17 -classpath "$J" -d "$W/classes" $(find src "$W/gen" "$LIBS/java" -name '*.java')
 PATH="$JH/bin:$PATH" "$T/d8" --release --min-api 29 --lib "$J" --output "$W" $(find "$W/classes" -name '*.class')
 (cd "$W" && python3 -c "import zipfile; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); z.write('classes.dex')")
+for a in ${ABIS:-arm64-v8a x86_64}; do [ -f "$LIBS/$a/lib/libSDL3.so" ] && mkdir -p "$W/lib/$a" && cp "$LIBS/$a/lib/libSDL3.so" "$W/lib/$a/"; done
+(cd "$W" && python3 -c "import zipfile, glob; z = zipfile.ZipFile('app.apk', 'a', zipfile.ZIP_DEFLATED); [z.write(f) for f in glob.glob('lib/*/*.so')]")
 "$T/zipalign" -f -p 4 "$W/app.apk" "$W/aligned.apk"
 if [ ! -f "$KEYS/release.jks" ]; then
     mkdir -p "$KEYS"; chmod 700 "$KEYS"

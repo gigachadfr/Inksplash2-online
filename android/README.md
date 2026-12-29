@@ -1,7 +1,7 @@
 # The Android app
 
 Inksplash2's launcher on a phone: schedules, Splatfest, profiles, friends, rankings, plaza, 2D replays, notifications, and the Play
-button. **The game itself does not run on Android**: the button says so, and `Bridge.play()` is where it will start from.
+button, which starts the game when the player's own copy of it is on the phone (see "The game" below).
 
 - **Upright**: the website's phone layout. **Sideways**: the PC launcher's (tabs on the left, Play, the cards beside it).
 - The pages come from the server, which knows the app by its User-Agent (`InksplashApp/<version>`) and adds `app.css`, `appmode.js`
@@ -26,3 +26,18 @@ no update installs over the app. The server lists its certificate (`appCertifica
 
 - `strings.py`: the texts, in the launcher's 8 languages (`strings.txt` for the few that are only here).
 - `icons.py`: the icon and the splash screen, from the site's logo.
+
+## The game
+
+`GameActivity` (SDL's activity, in its own process) loads `libinksplash2.so` from the app's folder on the phone, `files/game/`: the
+player's code, translated and compiled on their PC like on Windows and Linux, beside `data/img`, `data/romfs` and `env.txt` (settings, one
+`NAME=value` per line). Nothing of the game is in the repository or in the APK.
+
+- `game/build_libs.sh`: SDL3, OpenSSL, Opus, libvpx and shaderc for arm64-v8a and x86_64. `game/build_game.sh`: the runtime and the
+  translated code, for either. `build.sh` needs `LIBS=` (the first script's output) for SDL's activity.
+- `game/rt_arm64.h`: the game's arithmetic with the phone's own instructions (it is ARM code: what the PC imitates exists here).
+  It is not in `rt.h`, because a change there makes every player compile the whole game again.
+- Measured on a Galaxy S26 (Exynos 2600, Xclipse 960), 2026-12-29: Octo Canyon 60 fps in 720p with the GPU at 76 % of 456 MHz; in
+  1080p it is at 100 % and the phone heats. Vertices are read in place (`guest_direct`), the copies cost 20 fps.
+- Slower there, do not turn on: the write watch of the guest heap (`INKSPLASH_HEAP_WW`), by signals (Square 22 fps instead of 30) or by
+  the kernel (54 instead of 60).

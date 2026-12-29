@@ -21,6 +21,10 @@ final class Bridge {
     @JavascriptInterface public void copy(String text) { a.runOnUiThread(() -> a.copy(text)); }
     @JavascriptInterface public void share(String url, String title) { a.runOnUiThread(() -> a.share(url, title)); }
     @JavascriptInterface public void signOut() { Account.forget(); }
-    /** "started", or "none": the game is not on Android. */
-    @JavascriptInterface public String play() { return "none"; }
+    /** "started", or "none": the game's files are not on this phone. */
+    @JavascriptInterface public String play() {
+        if (!Game.here(a)) return "none";
+        a.runOnUiThread(() -> a.startActivity(new android.content.Intent(a, GameActivity.class)));
+        return "started";
+    }
 }

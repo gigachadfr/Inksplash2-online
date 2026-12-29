@@ -908,6 +908,9 @@ __attribute__((constructor(101))) static void inksplash_old_env_names() {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
+#ifdef __ANDROID__   // (GameActivity.java: Java cannot change the folder where cache/ is)
+    if (const char* d = getenv("INKSPLASH_CWD")) (void)!chdir(d);
+#endif
     // Normal priority by default (players); INKSPLASH_PRIORITY=idle for background test runs (the idle class made a test
     // share the PC with video playback without crackles, user 2026-10-14, but slows the game itself a lot on Windows 11).
 #ifdef _WIN32

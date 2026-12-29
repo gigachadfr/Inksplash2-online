@@ -11,6 +11,7 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         me = this;
+        if (getProcessName().endsWith(":game")) return;   // (the game's own process: nothing of the launcher's)
         Notes.channels(this);
         Watch.plan(this);
     }

@@ -1,6 +1,11 @@
 // HLE: nn::os threads, TLS slots, synchronisation primitives, ticks.
 // Host state lives in maps keyed by the guest object's address (not inside the guest struct), so objects the game
 // set up with static initializers (never passed to Initialize*) still work; Initialize* (re)creates the state.
+#ifdef __ANDROID__
+#include <errno.h>
+#include <sys/prctl.h>
+#include <time.h>
+#endif
 #include "hle.h"
 #include <windows.h>
 #include <cstdio>
@@ -236,6 +241,13 @@ static void hw_note(int k, bool blocked, s64 lat) {
 static void guest_sleep_ns(s64 ns) {
     static const bool off = getenv("INKSPLASH_SLEEP_PRECISE") && !strcmp(getenv("INKSPLASH_SLEEP_PRECISE"), "0");
     if (off) { std::this_thread::sleep_for(std::chrono::nanoseconds(ns)); return; }
+#ifdef __ANDROID__   // (yielding until the deadline is a core kept busy for nothing: heat. The kernel's own timer, without its 50 us of slack)
+    static thread_local const int slack = prctl(PR_SET_TIMERSLACK, 1000);
+    (void)slack;
+    timespec left = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+    return;
+#endif
     if (ns < 1000000) {
         s64 end = now_ns() + ns;
         do SwitchToThread(); while (now_ns() < end);

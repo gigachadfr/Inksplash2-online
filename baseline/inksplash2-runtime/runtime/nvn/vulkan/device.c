@@ -813,6 +813,15 @@ static VkPresentModeKHR present_mode(void) {
     return VK_PRESENT_MODE_FIFO_KHR;
 }
 
+// A phone's screen is upright and the game lies on its side: the image is given as it is, and Android turns it (its display chip
+// does, for free). "Suboptimal" is then its answer to every picture, and means nothing.
+#ifdef __ANDROID__
+#define SC_TRANSFORM(caps) ((caps).supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : (caps).currentTransform)
+#define SC_STALE(r) false
+#else
+#define SC_TRANSFORM(caps) ((caps).currentTransform)
+#define SC_STALE(r) ((r) == VK_ERROR_OUT_OF_DATE_KHR || (r) == VK_SUBOPTIMAL_KHR)
+#endif
 static void create_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.phys, g_vk.surface, &caps));
@@ -837,7 +846,7 @@ static void create_swapchain(void) {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_vk.surface, .minImageCount = count,
         .imageFormat = sf.format, .imageColorSpace = sf.colorSpace, .imageExtent = ext, .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
+        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = SC_TRANSFORM(caps),
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(), .clipped = VK_TRUE,
         .oldSwapchain = old};
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_vk.swapchain));
@@ -859,6 +868,42 @@ static void recreate_swapchain(void) {
     vkDeviceWaitIdle(g_vk.dev);
     create_swapchain();
 }
+
+#ifdef __ANDROID__
+// The player leaves the game (home, a call): Android takes the window's surface away. The render thread waits here until they are
+// back, and the game stands still with it; then a new surface and a new swapchain.
+static atomic_bool g_away, g_surface_lost;
+static bool SDLCALL away_watch(void *u, SDL_Event *e) {
+    (void)u;
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) atomic_store(&g_away, true);
+    else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) atomic_store(&g_surface_lost, true), atomic_store(&g_away, false);
+    return true;
+}
+static void surface_wait(void) {
+    if (!atomic_load(&g_away) && !atomic_load(&g_surface_lost)) return;
+    vkDeviceWaitIdle(g_vk.dev);
+    for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
+    g_vk.sc_count = 0;
+    if (g_vk.swapchain) vkDestroySwapchainKHR(g_vk.dev, g_vk.swapchain, NULL);
+    if (g_vk.surface) vkDestroySurfaceKHR(g_vk.inst, g_vk.surface, NULL);
+    g_vk.swapchain = VK_NULL_HANDLE; g_vk.surface = VK_NULL_HANDLE;
+    LOG("[win] in the background: the game waits\n");
+    for (;;) {
+        atomic_store(&g_last_frame_ns, SDL_GetTicksNS());   // (not a hang)
+        if (!atomic_load(&g_away)) {
+            atomic_store(&g_surface_lost, false);
+            VkSurfaceCapabilitiesKHR caps;
+            if (SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface)) {
+                if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.phys, g_vk.surface, &caps) == VK_SUCCESS) { create_swapchain(); if (g_vk.swapchain) break; }
+                vkDestroySurfaceKHR(g_vk.inst, g_vk.surface, NULL);
+            }
+            g_vk.surface = VK_NULL_HANDLE;
+        }
+        SDL_Delay(15);
+    }
+    LOG("[win] back in front\n");
+}
+#endif
 
 // ================================================================== frames (start screen and game)
 // Acquire semaphores rotate per frame in flight; a slot is reused once the submission that waited on it is done.
@@ -900,6 +945,9 @@ static VkImageView cur_view(void) { return fg.on == 1 ? fg.s[cur_frame.image].vi
 // nothing to draw into (minimised window).
 bool vk_frame_begin(const float clear[4]) {
     cur_frame.ok = false;
+#ifdef __ANDROID__
+    surface_wait();
+#endif
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     if (!w || !h) { atomic_store(&g_last_frame_ns, SDL_GetTicksNS()); return false; }  // minimised (not a hang)
@@ -927,6 +975,9 @@ bool vk_frame_begin(const float clear[4]) {
         LOG("[hang] no window image from the compositor for %.0f s (vkAcquireNextImageKHR)\n", (SDL_GetTicksNS() - a0) / 1e9);
         fflush(stdout);
     }
+#ifdef __ANDROID__
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { atomic_store(&g_surface_lost, true); return false; }
+#endif
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         recreate_swapchain();
         r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, &cur_frame.image);
@@ -1042,7 +1093,10 @@ void vk_frame_end(const char *shot_path) {
     g_rt_op = "vkQueuePresentKHR", g_rt_op_ns = SDL_GetTicksNS();
     VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
     g_rt_op = NULL;
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) recreate_swapchain();
+#ifdef __ANDROID__
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) atomic_store(&g_surface_lost, true);
+#endif
+    if (SC_STALE(r)) recreate_swapchain();
     cur_frame.ok = false;
     if (shot_path) shot_save(shot_path, &shot, seq);
 }
@@ -1984,6 +2038,9 @@ void ui_window_init(void) {
     pick_device();
     create_device();
     create_swapchain();
+#ifdef __ANDROID__
+    SDL_AddEventWatch(away_watch, NULL);
+#endif
     vk_exec_init();
     vk_shaders_init();
 }

@@ -5,7 +5,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" /> <!-- (the check for news goes on after a restart) -->
+    <uses-permission android:name="android.permission.VIBRATE" /> <!-- (the game's rumble) -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="false" />
 
     <application
         android:name=".App"
@@ -17,6 +19,8 @@
         android:enableOnBackInvokedCallback="true"
         android:networkSecurityConfig="@xml/network"
         android:resizeableActivity="true"
+        android:extractNativeLibs="true"
+        android:allowNativeHeapPointerTagging="false"
         android:supportsRtl="false">
 
         <activity
@@ -45,6 +49,17 @@
                 <data android:scheme="https" android:host="splat.giga-chad.eu" android:pathPrefix="/profil/" />
             </intent-filter>
         </activity>
+
+        <!-- the game: a process of its own, so that its end, whatever it is, leaves the launcher alone -->
+        <activity
+            android:name=".GameActivity"
+            android:exported="false"
+            android:process=":game"
+            android:theme="@style/Game"
+            android:launchMode="singleTask"
+            android:taskAffinity=".game"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|layoutDirection|locale|colorMode|touchscreen" />
 
         <service android:name=".Watch" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>

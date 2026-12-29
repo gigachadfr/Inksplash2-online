@@ -6527,6 +6527,7 @@ static bool heap_mirror_bind(uint64_t addr, uint64_t size, VkBuffer *buf, VkDevi
     return heap_mirror(addr, size, buf, off);
 }
 
+#define VX_SMALL 4096
 static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
     static int copy = -1;
     if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
@@ -6542,6 +6543,11 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
     if (copy_heap < 0) {
         const char *e = getenv("LARECOMP_VK_COPY_HEAP_VERTICES");
         copy_heap = e ? strcmp(e, "0") != 0 : 1;
+#ifdef __ANDROID__
+        // A phone's GPU reads the same memory: the copies were 600 MB/s and an index scan per draw, 38 fps where in place gives 57
+        // (Galaxy S26, Octo Canyon, 2026-12-29). What the race above was about is small: up to 4 KB is still copied.
+        if (!e) copy_heap = 2;
+#endif
     }
     if (addr < HEAP_BASE) return false;
     if (addr + size > HEAP_BASE + gmem_size && kernel_heap_size() != gmem_tried) { gmem_tried = kernel_heap_size(); gmem_info(); }
@@ -6568,8 +6574,8 @@ static bool guest_direct(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSi
         *off = r->off + (addr - r->addr);
         return true;
     }
-    if (copy_heap && heap_mirror_bind(addr, size, buf, off)) return true;
-    if (copy_heap) {  // copied unless a submission still in flight writes it (the copy would read host memory too early)
+    if (copy_heap == 1 && heap_mirror_bind(addr, size, buf, off)) return true;
+    if (copy_heap == 1 || (copy_heap && size <= VX_SMALL)) {  // copied unless a submission still in flight writes it (the copy would read host memory too early)
         uint64_t done = 0;
         bool live = false;
         for (uint64_t bk = (addr - HEAP_BASE) >> GDEV_SH, be = (addr + size - 1 - HEAP_BASE) >> GDEV_SH; bk <= be && bk < GDEV_BLKS && !live; bk++)
@@ -8147,7 +8153,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 bind_vertex(cb, (uint32_t)s, dbuf, doff);
                 continue;
             }
-            if (scan_src) {  // copying after all: the index scan bounds the copy
+            if (scan_src && (v.size > VX_SMALL || !v.size)) {  // copying after all: the index scan bounds the copy
                 if (scan_isz == 2) { const uint16_t *q = scan_src; for (uint32_t i = 0; i < icount; i++) if (q[i] > max_index && q[i] != (uint16_t)scan_restart) max_index = q[i]; }
                 else { const uint32_t *q = scan_src; for (uint32_t i = 0; i < icount; i++) if (q[i] > max_index && q[i] != scan_restart) max_index = q[i]; }
                 max_index += 1;
@@ -8157,6 +8163,7 @@ static void draw_(CmdRec *r, bool indexed) {
             uint64_t stride = k.stride[s], need;
             if (!stride) need = 256;
             else if (k.divisor[s]) need = ((uint64_t)base_inst + inst + k.divisor[s] - 1) / k.divisor[s] * stride + 256;
+            else if (scan_src) need = v.size;   // (small: whole, cheaper than the scan)
             else need = (uint64_t)max_index * stride + 256;
             if (v.size && need > v.size) need = v.size;
             if (prof && v.addr) {  // why the direct (zero-copy) bind was refused: below the heap / past the import / window

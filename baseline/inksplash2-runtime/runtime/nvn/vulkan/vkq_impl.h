@@ -38,7 +38,11 @@ int vkq_enabled(void) {
         e = getenv("LARECOMP_VKQ_SPIN");
         q_spin = e ? atoi(e) : 0;   // (d51/d52: 0 vs 200 = same fps (58.1-58.8 both); 0 keeps the core idle when the frame is capped)
         e = getenv("LARECOMP_VKQ_BATCH");
+#ifdef __ANDROID__
+        q_batch = e && atoi(e) > 0 ? atoi(e) : 512;   // (a wake-up costs far more on a phone's cores)
+#else
         q_batch = e && atoi(e) > 0 ? atoi(e) : 64;
+#endif
         if (q_state) {
             e = getenv("LARECOMP_VKQ_RING_MB");
             if (e && atoi(e) > 0) { q_size = 1ull << 20; while (q_size < (uint64_t)atoi(e) << 20) q_size <<= 1; }
@@ -88,6 +92,7 @@ static void *q_alloc(uint32_t op, VkCommandBuffer cb, size_t payload) {
 static void q_wake(void) {
     q_stat_wakes++;
     pthread_mutex_lock(&q_mu);
+    atomic_store(&q_sleeping, 0);   // (woken from here on: until it runs, tens of us later, every record was one more futex call)
     pthread_cond_signal(&q_cv);
     pthread_mutex_unlock(&q_mu);
 }
@@ -450,8 +455,11 @@ static void *q_main(void *arg) {
             for (int i = 0; i < q_spin && atomic_load(&q_w) == r; i++) q_pause();
             if (atomic_load(&q_w) == r) {
                 pthread_mutex_lock(&q_mu);
-                atomic_store(&q_sleeping, 1);
-                while (atomic_load(&q_w) == r) pthread_cond_wait(&q_cv, &q_mu);
+                do {   // (sleeping before the check, and again after a wake-up for nothing)
+                    atomic_store(&q_sleeping, 1);
+                    if (atomic_load(&q_w) != r) break;
+                    pthread_cond_wait(&q_cv, &q_mu);
+                } while (atomic_load(&q_w) == r);
                 atomic_store(&q_sleeping, 0);
                 pthread_mutex_unlock(&q_mu);
             }

@@ -117,11 +117,11 @@ bool uffd_open() {
     static std::once_flag once;
     std::call_once(once, [] {
         int fd = (int)syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
-        if (fd < 0) return;
+        if (fd < 0) { printf("[os] page write tracking: userfaultfd refused (%s)\n", strerror(errno)); return; }
         struct uffdio_api api = {};
         api.api = UFFD_API; api.features = UFFD_FEATURE_WP_ASYNC;
         int pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
-        if (ioctl(fd, UFFDIO_API, &api) != 0 || pm < 0) { close(fd); if (pm >= 0) close(pm); return; }
+        if (ioctl(fd, UFFDIO_API, &api) != 0 || pm < 0) { printf("[os] page write tracking: refused (%s, pagemap %d)\n", strerror(errno), pm); close(fd); if (pm >= 0) close(pm); return; }
         g_uffd = fd; g_pagemap = pm;
     });
     return g_uffd >= 0;
@@ -129,7 +129,10 @@ bool uffd_open() {
 bool uffd_track(uintptr_t a, size_t n) {
     struct uffdio_register r = {};
     r.range.start = a; r.range.len = n; r.mode = UFFDIO_REGISTER_MODE_WP;
-    return uffd_open() && ioctl(g_uffd, UFFDIO_REGISTER, &r) == 0;
+    if (!uffd_open()) return false;
+    if (ioctl(g_uffd, UFFDIO_REGISTER, &r) == 0) return true;
+    printf("[os] page write tracking: %zx bytes refused (%s)\n", n, strerror(errno));
+    return false;
 }
 // Written pages of [lo, hi), protected again when `reset`; addrs null: only the reset. False: the scan failed.
 bool uffd_scan(uintptr_t lo, uintptr_t hi, bool reset, PVOID* addrs, size_t cap, size_t* n) {
@@ -699,6 +702,9 @@ void rt_posix_install_signals(RtCrashFn cb) {
 
 const char* rt_posix_exe_dir(void) {
     static std::string dir = [] {
+#ifdef __ANDROID__   // (a library inside the app: the program is Android's; GameActivity.java names the game's folder)
+        if (const char* d = getenv("INKSPLASH_DIR"); d && *d) return std::string(d);
+#endif
         char b[4096]; ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
         if (n <= 0) return std::string(".");
         b[n] = 0;
