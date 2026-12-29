@@ -33,6 +33,9 @@ const char* kEuBase = "0100F8F0000A2000";   // Splatoon 2 (Europe): the only tes
 const char* kUsBase = "01003BC0000A0000";
 const char* kJpBase = "01003C700009C000";
 
+string g_demo;   // (the pictures of the website's install guide, server/tools/guide.py: "windows" or "linux", else empty)
+bool on_windows() { return g_demo.empty() ? plat::is_windows() : g_demo == "windows"; }
+
 string dir_s() { return trim(S.dir); }
 string cache_dir() { return dir_s() + "/cache"; }
 bool extracted() {
@@ -42,7 +45,8 @@ bool extracted() {
 
 // install folder checks: "" when fine
 string folder_problem(bool* hard) {
-    *hard = true;
+    *hard = g_demo.empty();
+    if (!*hard) return "";
     string d = dir_s();
     if (d.empty()) return T("fold.choose");
     for (unsigned char c : d)
@@ -389,7 +393,7 @@ void page_done() {
     label_dim(TF("done.folder", dir_s().c_str()));
     gap(12);
     check(T("done.desktop"), &S.sc_desktop);
-    check(plat::is_windows() ? T("done.menu_win") : T("done.menu_linux"), &S.sc_menu);
+    check(on_windows() ? T("done.menu_win") : T("done.menu_linux"), &S.sc_menu);
     if (!S.shortcut_msg.empty()) label_dim(S.shortcut_msg);
 }
 
@@ -451,9 +455,23 @@ int wizard_headless(const vector<string>& a) {
     return rc;
 }
 
+// the files chosen and checked, an install under way: nothing is read or written
+static void demo_state() {
+    snprintf(S.dir, sizeof S.dir, "%s", on_windows() ? "C:\\Inksplash2" : "/home/player/Games/Inksplash2");
+    S.base = "Splatoon 2.nsp", S.update = "Splatoon 2 - 5.5.2.nsp", S.dlc = {"Octo Expansion.nsp"}, S.keys = "prod.keys";
+    S.info[S.base] = {"base", kEuBase, "0", "1.0.0"}, S.info[S.update] = {"update", "", "", "5.5.2"}, S.info[S.dlc[0]] = {"dlc", "", "", ""};
+    S.checked = true;
+    if (S.page != P_INSTALL) return;
+    for (int i = 1; i <= 4; i++) g_job.push("@@step " + std::to_string(i) + " 5 " + T(("setup.step" + std::to_string(i)).c_str()));
+    g_job.push("@@progress 612 1480");
+    g_job.running = true;
+}
+
 void wizard_init() {
     snprintf(S.dir, sizeof S.dir, "%s", plat::default_install_dir().c_str());
-    if (g_shot_page >= 0) S.page = (Page)g_shot_page;   // (tests: --shot --page N)
+    if (g_shot_page < 0) return;
+    S.page = (Page)g_shot_page;   // (tests: --shot --page N)
+    if (const char* d = getenv("INKSPLASH_SHOT_WIZARD")) g_demo = d, demo_state();
 }
 
 bool wizard_finished(string& launcher_path) {
@@ -497,7 +515,7 @@ void wizard_frame() {
       float tw = ImGui::CalcTextSize("Inksplash").x;
       text_at(dl, ImVec2(a.x + px(84), a.y + px(28)), U(COL_TEXT), "Inksplash");
       text_at(dl, ImVec2(a.x + px(85) + tw, a.y + px(28)), U(theme().a), "2"); }
-    { Font f(T_TINY); string t = TF("wiz.subtitle", kVersion); dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + px(85), a.y + px(57)), U(COL_DIM), t.c_str(), nullptr, sw - px(94)); }
+    { Font f(T_TINY); string t = TF("wiz.subtitle", g_demo.empty() ? kVersion : "V2"); dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + px(85), a.y + px(57)), U(COL_DIM), t.c_str(), nullptr, sw - px(94)); }
     float y0 = a.y + px(126), step = px(62);
     dl->AddRectFilled(ImVec2(a.x + px(41), y0), ImVec2(a.x + px(44), y0 + step * 4), U(ImVec4(1, 1, 1, 0.14f)), px(2));
     float done = anim::to(ImGui::GetID("steps"), (float)S.page, 8);

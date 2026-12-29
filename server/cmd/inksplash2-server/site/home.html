@@ -8,7 +8,7 @@
     <span class="pill">{{tpre "home.n_playing"}}<b data-k="playing">{{.Status.Playing}}</b>{{tsuf "home.n_playing"}}</span>
   </p>
   {{if $.App}}<button class="play" type="button" data-play><i>{{icon "play"}}</i><span><b>{{t "app.play"}}</b><small data-game="no">{{t "app.play_not"}}</small><small data-game="yes" hidden>{{t "app.play_here"}}</small></span></button>{{end}}
-  {{if not $.Me}}<p class="hero-login"><a class="btn discord big" href="/connexion">{{icon "discord-logo"}}{{t "login.discord"}}</a> <span class="muted">{{t "home.login_hint"}}</span></p>{{end}}
+  {{if not $.Me}}<p class="hero-login">{{if not $.App}}<a class="btn big" href="/installer">{{icon "download-simple"}}{{t "inst.title"}}</a> {{end}}<a class="btn discord big" href="/connexion">{{icon "discord-logo"}}{{t "login.discord"}}</a> <span class="muted">{{t "home.login_hint"}}</span></p>{{end}}
   {{if has "bg-play.webp"}}<p class="credit">{{tpre "home.credit"}}<a href="https://jisuart.com" target="_blank" rel="noopener noreferrer">JISUART</a>{{tsuf "home.credit"}}</p>{{end}}
 </section>
 

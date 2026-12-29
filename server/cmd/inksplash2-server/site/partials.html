@@ -6,6 +6,9 @@
 
 {{define "tab"}}<a href="{{.To}}" title="{{.Text}}"{{with .Class}} class="{{.}}"{{end}}{{if .On}} aria-current="page"{{end}}>{{icon .Icon}}<span>{{.Text}}</span>{{with .N}}<b class="badge">{{.}}</b>{{end}}</a>{{end}}
 
+{{/* a picture of the install guide with its numbers (installguide.go) */}}
+{{define "pic"}}<div class="gpic"><img src="{{.Src}}" width="{{.W}}" height="{{.H}}" alt="" loading="lazy">{{range .Marks}}<b class="n" style="left:{{.X}}%;top:{{.Y}}%">{{.N}}</b>{{end}}</div>{{end}}
+
 {{define "face"}}{{if .AvatarURL}}<img class="av" src="{{.AvatarURL}}" alt="" width="48" height="48" loading="lazy">{{else}}<span class="av" style="--h:{{hue .PID}}">{{initials .Name}}</span>{{end}}{{end}}
 
 {{define "stage"}}<div class="stage{{with stageImg .ID}} pic{{end}}" style="--h:{{hue .ID}}{{with stageImg .ID}};background-image:url({{.}}){{end}}"><span>{{.Name}}</span></div>{{end}}

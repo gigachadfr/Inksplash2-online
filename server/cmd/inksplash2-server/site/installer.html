@@ -1,0 +1,109 @@
+{{define "step"}}<span class="stepn" aria-hidden="true">{{icon "splat0"}}<b>{{.}}</b></span>{{end}}
+{{define "mark"}}<li><b class="n">{{.N}}</b><span>{{.Text}}</span></li>{{end}}
+
+{{/* the steps 3 to 7, the same on both PCs */}}
+{{define "pcsteps"}}
+<li class="card step"><div><h3>{{template "step" 3}}{{t "inst.s3"}}</h3>
+  <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.s3_1")}}{{template "mark" dict "N" 2 "Text" (t "inst.click" (t "ui.next"))}}</ol></div>
+  {{template "pic" (guidePic (printf "folder-%s" .))}}</li>
+<li class="card step"><div><h3>{{template "step" 4}}{{t "inst.s4"}}</h3>
+  <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.s4_1")}}{{template "mark" dict "N" 2 "Text" (t "inst.s4_2")}}{{template "mark" dict "N" 3 "Text" (t "inst.s4_3")}}{{template "mark" dict "N" 4 "Text" (t "inst.s4_4")}}{{template "mark" dict "N" 5 "Text" (t "inst.s4_5" (t "ui.next"))}}</ol></div>
+  {{template "pic" (guidePic "files")}}</li>
+<li class="card step"><div><h3>{{template "step" 5}}{{t "inst.s5"}}</h3><p>{{t "inst.s5_x"}}</p></div>
+  {{template "pic" (guidePic "install")}}</li>
+<li class="card step"><div><h3>{{template "step" 6}}{{t "inst.s6"}}</h3>
+  <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.s6_1")}}{{template "mark" dict "N" 2 "Text" (t "inst.click" (t "ui.open"))}}</ol></div>
+  {{template "pic" (guidePic (printf "done-%s" .))}}</li>
+<li class="card step"><div><h3>{{template "step" 7}}{{t "inst.s7"}}</h3>
+  <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.s7_1" (t "app.play"))}}</ol>
+  <p class="muted">{{t "inst.s7_x"}}</p></div>
+  {{template "pic" (guidePic "play")}}</li>
+{{end}}
+
+{{define "content"}}{{with .Data}}
+<section class="card law" role="note">
+  {{icon "warning-circle"}}
+  <div><h2>{{t "inst.law"}}</h2><p>{{t "inst.law_x"}}</p></div>
+</section>
+
+<div class="grid2">
+  <section class="card">
+    <h2 class="sticker">{{t "inst.need"}}</h2>
+    <ul class="need">
+      <li>{{icon "puzzle-piece"}}<span>{{t "inst.n_game"}}</span></li>
+      <li>{{icon "file-text"}}<span>{{t "inst.n_update"}}</span></li>
+      <li>{{icon "lock"}}<span>{{t "inst.n_keys"}}</span></li>
+      <li>{{icon "desktop"}}<span>{{t "inst.n_pc"}}</span></li>
+      <li>{{icon "hard-drives"}}<span>{{t "inst.n_space"}}</span></li>
+      <li>{{icon "clock"}}<span>{{t "inst.n_time"}}</span></li>
+    </ul>
+  </section>
+  <section class="card dl">
+    <h2 class="sticker pink">{{t "inst.dl"}}</h2>
+    {{if .Device}}<p><a class="btn big" href="/telecharger">{{icon "download-simple"}}{{t "inst.get" .Name}}</a></p>
+    <p class="muted">{{t "inst.auto"}}</p>{{else}}<p>{{t "inst.none"}}</p>{{end}}
+    <p class="lk">{{t "inst.link"}}</p>
+    <p class="code"><code data-copy>{{.Site}}/telecharger</code> <button class="btn ghost" type="button" data-copy-btn data-done="{{t "friends.copied"}}" title="{{t "friends.copy"}}">{{icon "copy"}}<span>{{t "friends.copy"}}</span></button></p>
+    <p class="muted">{{t "inst.stuck"}} <a href="{{.Discord}}" target="_blank" rel="noopener noreferrer">{{t "inst.join"}}</a></p>
+  </section>
+</div>
+
+<div class="views guide">
+<div class="seg text" role="radiogroup" aria-label="{{t "inst.dl"}}">
+  {{template "seg" dict "Name" "sys" "On" (eq .Tab "windows") "Icon" "windows-logo" "Text" "Windows"}}
+  {{template "seg" dict "Name" "sys" "On" (eq .Tab "linux") "Icon" "linux-logo" "Text" "Linux"}}
+  {{template "seg" dict "Name" "sys" "On" (eq .Tab "android") "Icon" "android-logo" "Text" "Android"}}
+</div>
+<div class="panes">
+
+<ol class="steps-list" id="windows">
+  <li class="card step alone"><div><h3>{{template "step" 1}}{{t "inst.s1"}}</h3><p>{{t "inst.s1_w" (index .File "windows")}}</p></div>
+    <a class="btn" href="/telecharger/windows">{{icon "windows-logo"}}{{t "inst.get" "Windows"}}</a></li>
+  <li class="card step"><div><h3>{{template "step" 2}}{{t "inst.s2_w"}}</h3><p>{{t "inst.s2_wx"}}</p>
+    <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.click" (t "win.more"))}}{{template "mark" dict "N" 2 "Text" (t "inst.click" (t "win.run"))}}</ol></div>
+    <div class="drawn" aria-hidden="true">
+      <div class="mswin"><strong>{{t "win.title"}}</strong><p><u><b class="n">1</b>{{t "win.more"}}</u></p><p class="end"><i>{{t "win.not"}}</i></p></div>
+      <div class="mswin"><strong>{{t "win.title"}}</strong><p><small>{{index .File "windows"}}</small></p><p class="end"><i><b class="n">2</b>{{t "win.run"}}</i><i>{{t "win.not"}}</i></p></div>
+    </div></li>
+  {{template "pcsteps" "windows"}}
+</ol>
+
+<ol class="steps-list" id="linux">
+  <li class="card step alone"><div><h3>{{template "step" 1}}{{t "inst.s1"}}</h3><p>{{t "inst.s1_l"}}</p></div>
+    <a class="btn" href="/telecharger/linux">{{icon "linux-logo"}}{{t "inst.get" "Linux"}}</a></li>
+  <li class="card step"><div><h3>{{template "step" 2}}{{t "inst.s2_l"}}</h3><p>{{t "inst.s2_lx"}}</p></div>
+    <div class="term"><code data-copy>chmod +x {{index .File "linux"}}<br>./{{index .File "linux"}}</code>
+      <button class="btn ghost small" type="button" data-copy-btn data-done="{{t "friends.copied"}}">{{icon "copy"}}<span>{{t "friends.copy"}}</span></button></div></li>
+  {{template "pcsteps" "linux"}}
+</ol>
+
+<ol class="steps-list" id="android">
+  <li class="card step alone"><div><h3>{{template "step" 1}}{{t "inst.a1"}}</h3><p>{{t "inst.a1_x"}}</p><p class="note">{{t "inst.a_test"}}</p></div></li>
+  <li class="card step alone"><div><h3>{{template "step" 2}}{{t "inst.a2"}}</h3><p>{{t "inst.a2_x"}}</p></div>
+    <a class="btn" href="/telecharger/android">{{icon "android-logo"}}{{t "inst.get" "Android"}}</a></li>
+  <li class="card step"><div><h3>{{template "step" 3}}{{t "inst.a3"}}</h3><p>{{t "inst.a3_x"}}</p>
+    <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.a3_1" (t "and.allow"))}}{{template "mark" dict "N" 2 "Text" (t "inst.a3_2")}}</ol>
+    <p class="muted">{{t "inst.a3_y"}}</p></div>
+    <div class="drawn" aria-hidden="true"><div class="tel droid"><em></em><strong>{{t "and.title"}}</strong>
+      <p class="site">{{icon "globe"}}<span>{{t "and.browser"}}</span></p><p class="sw"><span>{{t "and.allow"}}</span><b class="n">1</b><s></s></p></div></div></li>
+  <li class="card step alone"><div><h3>{{template "step" 4}}{{t "inst.a4"}}</h3><p>{{t "inst.a4_x"}}</p></div></li>
+  <li class="card step"><div><h3>{{template "step" 5}}{{t "inst.a5"}}</h3><p>{{t "inst.a5_x"}}</p>
+    <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.click" (t "ui.settings"))}}{{template "mark" dict "N" 2 "Text" (t "inst.click" (t "ui.install"))}}{{template "mark" dict "N" 3 "Text" (t "inst.click" (t "ui.make"))}}</ol>
+    <p class="muted">{{t "inst.a5_y"}}</p></div>
+    {{template "pic" (guidePic "make")}}</li>
+  <li class="card step"><div><h3>{{template "step" 6}}{{t "inst.a6"}}</h3>
+    <ol class="marks">{{template "mark" dict "N" 1 "Text" (t "inst.a6_1")}}{{template "mark" dict "N" 2 "Text" (t "inst.a6_2" (t "app.play"))}}{{template "mark" dict "N" 3 "Text" (t "inst.a6_3" (t "and.start"))}}</ol>
+    <p class="muted">{{t "inst.a6_y"}}</p></div>
+    <div class="drawn">{{template "pic" (guidePic "code")}}
+      <div class="tel" aria-hidden="true"><em></em><img src="/static/splat.png" alt="" width="54" height="54"><strong>{{t "and.game"}}</strong>
+        <p class="box"><b class="n">2</b>K7PXRW</p><p class="go"><b class="n">3</b>{{t "and.start"}}</p></div></div></li>
+</ol>
+</div>
+</div>
+
+<section class="card help">
+  {{icon "discord-logo"}}
+  <div><h2>{{t "inst.help"}}</h2><p>{{t "inst.help_x"}}</p></div>
+  <a class="btn discord big" href="{{.Discord}}" target="_blank" rel="noopener noreferrer">{{icon "discord-logo"}}{{t "inst.join"}}</a>
+</section>
+{{end}}{{end}}

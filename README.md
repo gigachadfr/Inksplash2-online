@@ -15,6 +15,9 @@ are rewritten in C++ (network, accounts, saves, sound…), and rendering goes th
 
 ## 🎮 Play
 
+Step by step, with pictures (Windows, Linux, Android): **[splat.giga-chad.eu/installer](https://splat.giga-chad.eu/installer)**.
+`splat.giga-chad.eu/telecharger` gives each device its own file.
+
 Download the **installer** from the [latest release](https://github.com/gigachadfr/Inksplash2-online/releases/latest):
 
 - **Windows 10/11:** `Inksplash2-Setup.exe`

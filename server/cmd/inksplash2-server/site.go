@@ -144,7 +144,7 @@ func assetURL(p string) string { return "/static/" + p + "?v=" + assetVersion }
 // assetVersion: a hash of the static files, in their URLs (a new release is never served from an old cache)
 var assetVersion = func() string {
 	h := sha256.New()
-	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js", "site/static/replay.js", "site/static/app.css", "site/static/appmode.js"} {
+	for _, f := range []string{"site/static/style.css", "site/static/app.js", "site/static/admin.js", "site/static/replay.js", "site/static/app.css", "site/static/appmode.js", "site/guide.txt"} {
 		b, _ := siteFS.ReadFile(f)
 		h.Write(b)
 	}
@@ -171,7 +171,7 @@ func init() {
 			if siteTemplates[l.Code] == nil {
 				siteTemplates[l.Code] = map[string]*template.Template{}
 			}
-			siteTemplates[l.Code][name] = template.Must(template.New("layout.html").Funcs(siteFuncs).Funcs(langFuncs(l.Code)).
+			siteTemplates[l.Code][name] = template.Must(template.New("layout.html").Funcs(siteFuncs).Funcs(langFuncs(l.Code)).Funcs(guideFuncs(l.Code)).
 				ParseFS(siteFS, "site/layout.html", "site/partials.html", p))
 		}
 	}
@@ -366,6 +366,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /profil/{pid}", w.pageProfile)
 	w.replayRoutes(mux)  // (replayview.go)
 	w.appModeRoutes(mux) // (appmode.go: the Android app)
+	w.installRoutes(mux) // (installguide.go: how to install the launcher and the app)
 	mux.HandleFunc("GET /plaza", w.pagePlaza)
 	mux.HandleFunc("GET /classements", w.pageRankings)
 	mux.HandleFunc("GET /admin/festivals", w.pageAdminFests)

@@ -227,7 +227,7 @@ void phone_card() {
             if (check(T("phone.cable"), &c)) C.set("phone_cable", c ? "1" : "0");
             if (c) label_dim(T("phone.cable_h"));
             gap(4);
-            if (!signed_in()) {
+            if (!signed_in() && !(g_shot_page >= 0 && getenv("INKSPLASH_SHOT_PHONE"))) {
                 text_col(COL_WARN, "%s", T("phone.login"));
                 ImGui::BeginDisabled(busy || login_running());
                 if (btn(T("login.discord"), ICO_DISCORD_LOGO, B_DISCORD)) start_login(false);

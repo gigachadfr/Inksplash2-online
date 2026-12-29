@@ -220,6 +220,7 @@ form.inline input { flex: 1 1 11rem; }
 .pill b { color: var(--ink); font-weight: 900; }
 .pill .dot { margin-right: 4px; }
 .hero-login { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 20px 0 0; }
+.hero .btn { text-shadow: none; }
 .hero-login .muted { color: #ddd3ee; }
 .credit { margin: 18px 0 0; font-size: .78rem; color: #c3b9d6; }
 .credit a { color: inherit; text-decoration: underline; }
@@ -620,6 +621,56 @@ table.perf { width: 100%; border-collapse: collapse; font-variant-numeric: tabul
 table.perf th, table.perf td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2), table.perf td:nth-child(2) { text-align: left; }
 
+/* ---- the install guide (installer.html): the steps, and over their pictures the numbers of the text beside them */
+.law { display: flex; gap: 16px; align-items: flex-start; border: 2px solid var(--orange); background: linear-gradient(180deg, rgba(84, 47, 24, .95), rgba(52, 30, 26, .96)); }
+.law > .i { width: 38px; height: 38px; color: var(--orange); }
+.law h2, .help h2 { margin: 0 0 5px; font-size: 1.32rem; font-weight: 900; } .law p, .help p { margin: 0; }
+.need { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; }
+.need li { display: flex; gap: 13px; align-items: flex-start; }
+.need .i { width: 22px; height: 22px; color: var(--ink2); margin-top: 1px; }
+.dl .btn.big { max-width: 100%; } .dl p { margin: 0 0 12px; } .dl .lk { margin-top: 20px; margin-bottom: 8px; }
+.dl .code code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.guide { margin-top: 22px; }
+.steps-list { list-style: none; margin: 0; padding: 0; }
+.card.step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 16px 28px; align-items: center; padding: 22px; }
+.card.step.alone { grid-template-columns: minmax(0, 1fr) auto; }
+.step h3 { display: flex; align-items: center; gap: 13px; margin: 0 0 12px; font-size: 1.32rem; font-weight: 900; }
+.step p { margin: 0 0 12px; } .step > div > :last-child { margin-bottom: 0; }
+.stepn { position: relative; display: grid; place-items: center; width: 46px; height: 46px; flex: none; color: var(--ink); }
+.stepn .i { position: absolute; width: 62px; height: 62px; } .stepn b { position: relative; color: var(--dark); font-size: 1.2rem; }
+.n { display: inline-grid; place-items: center; width: 27px; height: 27px; flex: none; border-radius: 50%; font-size: .95rem; font-weight: 900; line-height: 1; font-style: normal; color: #fff; background: var(--pink); box-shadow: 0 0 0 3px #fff, 0 3px 12px rgba(5, 3, 12, .7); }
+.marks { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 13px; }
+.marks li { display: flex; gap: 13px; align-items: flex-start; } .marks .n { width: 25px; height: 25px; box-shadow: none; }
+.gpic { position: relative; } .gpic img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 8px 26px rgba(5, 3, 12, .5); }
+.gpic .n { position: absolute; transform: translate(-50%, -50%); }
+.drawn { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: center; } .drawn .gpic { flex: 1 1 300px; }
+.mswin { flex: 1 1 260px; display: flex; flex-direction: column; min-height: 218px; padding: 20px 20px 16px; background: #0067b8; color: #fff; border: 1px solid #5aa7e4; box-shadow: 0 8px 26px rgba(5, 3, 12, .5); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+.mswin strong { font-size: 1.25rem; font-weight: 400; line-height: 1.25; margin-bottom: 14px; }
+.mswin p { margin: 0; } .mswin u, .mswin i { position: relative; } .mswin .n { position: absolute; left: -15px; top: -15px; } .mswin u .n { left: -33px; top: -3px; }
+.mswin .end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: auto; padding-top: 22px; }
+.mswin i { padding: 6px 14px; font-style: normal; border: 2px solid #fff; }
+.term { display: grid; gap: 12px; justify-items: end; padding: 18px; border-radius: 14px; background: #0c0815; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
+.term code { width: 100%; font: 500 .98rem/1.75 ui-monospace, Menlo, Consolas, monospace; color: var(--ink2); overflow-wrap: anywhere; }
+.tel { position: relative; display: grid; gap: 12px; align-content: start; justify-items: center; width: 250px; min-height: 330px; padding: 44px 17px 22px; border-radius: 34px; border: 5px solid #3b3350; background: #171023; text-align: center; box-shadow: 0 8px 26px rgba(5, 3, 12, .5); }
+.tel em { position: absolute; top: 13px; width: 13px; height: 13px; border-radius: 50%; background: #3b3350; }
+.tel p { position: relative; width: 100%; margin: 0; } .tel .n { position: absolute; left: -11px; top: -11px; }
+.tel strong { font-size: 1.12rem; line-height: 1.25; } .tel img { margin-top: 10px; }
+.tel .box { padding: 12px; border-radius: 13px; border: 1px solid rgba(198, 244, 50, .5); background: #0c0815; color: var(--ink); font-size: 1.35rem; font-weight: 700; letter-spacing: .22em; }
+.tel .go { padding: 11px; border-radius: 13px; background: var(--grad); color: var(--dark); font-weight: 700; }
+.droid { background: #f3f2f8; color: #1b1b20; justify-items: stretch; text-align: left; font-family: Roboto, system-ui, sans-serif; } .droid em { justify-self: center; } .droid strong { font-size: 1.4rem; font-weight: 400; margin: 12px 0 8px; }
+.droid p { display: flex; align-items: center; gap: 12px; } .droid .site .i { width: 34px; height: 34px; color: #4c6fe0; }
+.droid .sw { gap: 10px; padding: 14px 13px; border-radius: 20px; background: #dfe3fb; line-height: 1.3; } .droid .sw span { flex: 1; min-width: 0; }
+.droid s { position: relative; width: 46px; height: 26px; flex: none; border-radius: 13px; background: #3d5bd0; } .droid s::after { content: ""; position: absolute; right: 4px; top: 4px; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
+.droid .sw .n { left: auto; right: 44px; top: -13px; }
+.help { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 20px; align-items: center; padding: 22px; margin-top: 22px; border-color: rgba(122, 92, 255, .6); }
+.help > .i { width: 46px; height: 46px; color: #8d95ff; }
+@media (max-width: 860px) {
+  .card.step, .card.step.alone { grid-template-columns: minmax(0, 1fr); padding: 17px 15px; } .step.alone > .btn { justify-self: start; }
+  .step h3 { font-size: 1.2rem; }
+  .help { grid-template-columns: auto minmax(0, 1fr); } .help > .btn { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) { .gpic .n { width: 21px; height: 21px; font-size: .8rem; box-shadow: 0 0 0 2px #fff; } .law { gap: 11px; } .law > .i { width: 28px; height: 28px; } .step.alone > .btn, .dl .btn.big { width: 100%; justify-self: stretch; } }
+
 /* ---- a wide profile: the gear beside the battles, as in the launcher */
 @media (min-width: 1080px) {
   .has-gear > .panes { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 16px; align-items: start; }
@@ -633,6 +684,7 @@ table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2)
 /* ---- a smaller window: the tabs without their icons, then icons alone (bench: navfit.mjs measures the room left, by language) */
 @media (max-width: 1720px) { .nav .wide-only, .nav:lang(ru) .i { display: none; } } /* (Admin is in the account's menu too) */
 @media (min-width: 1200px) and (max-width: 1560px) { .nav .i { display: none; } .nav:lang(ru) a { padding: 0 9px; font-size: .94rem; } }
+@media (min-width: 1200px) and (max-width: 1279px) { .nav a { padding: 0 8px; } }
 @media (max-width: 1365px) { .me summary { padding: 0; width: 44px; justify-content: center; border: 0; background: none; } .me summary > span:not(.av), .me summary > .i { display: none; } .me .av { width: 40px; height: 40px; } }
 @media (max-width: 1199px) {
   :root { --pad: 18px; }
@@ -780,7 +832,7 @@ table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2)
   .savebar { background: #1c152b; } .savebar .btn { flex: 1; padding: 8px 10px; font-size: .92rem; } .savebar .btn.ghost { flex: 0 1 auto; padding: 8px 14px; }
 }
 @media (max-width: 480px) { .art { grid-template-columns: 1fr; } }
-@media (max-width: 350px) { .weapons { gap: 5px; } .weapons li { font-size: .68rem; } .nums { gap: 2px 7px; } .brand { font-size: 1.1rem; } .hero h1 { font-size: 1.8rem; } .pf-id .btn { font-size: .82rem; padding: 8px 9px; } .pf-id .btn .i { display: none; } }
+@media (max-width: 350px) { .who .btn { padding: 6px 11px; } .weapons { gap: 5px; } .weapons li { font-size: .68rem; } .nums { gap: 2px 7px; } .brand { font-size: 1.1rem; } .hero h1 { font-size: 1.8rem; } .pf-id .btn { font-size: .82rem; padding: 8px 9px; } .pf-id .btn .i { display: none; } }
 
 /* ---- from one page to the next, the ink slides to the new tab */
 @media (prefers-reduced-motion: no-preference) {

@@ -41,6 +41,7 @@ func TestLauncherHasTheWholeSite(t *testing.T) {
 		// done by the launcher itself: its own sign-in (inksplash2-login), language, pictures of the stages (the game's files)
 		"GET /connexion": "", "POST /deconnexion": "", "GET /langue": "", "GET /stage/{file}": "", "GET /stage/code/{code}": "",
 		"GET /app": "", "GET /android": "", "GET /android/version": "", "GET /.well-known/assetlinks.json": "", // (appmode.go: the Android app)
+		"GET /installer": "", "GET /telecharger": "", "GET /telecharger/{system}": "", "GET /download": "", // (installguide.go: how to get the launcher)
 		"GET /static/": "", "GET /favicon.ico": "", "GET /auth/discord/start": "", "GET /auth/discord/callback": "", "GET /auth/dev": "", "GET /login": "",
 	}
 	files, _ := filepath.Glob("*.go")

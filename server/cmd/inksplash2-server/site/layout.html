@@ -28,7 +28,7 @@
     {{template "tab" dict "To" "/" "Icon" "house" "Text" (t "nav.home") "On" (eq .Nav "home")}}
     {{template "tab" dict "To" "/rotations" "Icon" "map-trifold" "Text" (t "nav.rotations") "On" (eq .Nav "rotations")}}
     {{template "tab" dict "To" "/festival" "Icon" "confetti" "Text" (t "nav.festival") "On" (eq .Nav "festival")}}
-    {{if .Me}}{{template "tab" dict "To" "/profil" "Icon" "user-circle" "Text" (t "nav.profile") "On" (eq .Nav "profil")}}{{end}}
+    {{if .Me}}{{template "tab" dict "To" "/profil" "Icon" "user-circle" "Text" (t "nav.profile") "On" (eq .Nav "profil")}}{{else if not .App}}{{template "tab" dict "To" "/installer" "Icon" "download-simple" "Text" (t "nav.install") "On" (eq .Nav "installer")}}{{end}}
     {{template "tab" dict "To" "/amis" "Icon" "users-three" "Text" (t "nav.friends") "On" (eq .Nav "amis") "N" .Requests}}
     {{template "tab" dict "To" "/classements" "Icon" "trophy" "Text" (t "nav.rankings") "On" (eq .Nav "classements")}}
     {{template "tab" dict "To" "/plaza" "Icon" "paint-brush" "Text" (t "nav.plaza") "On" (eq .Nav "plaza")}}

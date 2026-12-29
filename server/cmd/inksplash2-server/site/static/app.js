@@ -64,11 +64,11 @@
 
   document.querySelectorAll("[data-copy-btn]").forEach(function (b) {
     b.addEventListener("click", function () {
-      var c = document.querySelector("[data-copy]");
+      var c = b.parentNode.querySelector("[data-copy]") || document.querySelector("[data-copy]"); // (its own, on a page with several)
       if (!c || !navigator.clipboard) return;
       var text = b.querySelector("span") || b, label = text.textContent;
       if (label === b.dataset.done) return;
-      navigator.clipboard.writeText(c.textContent.trim()).then(function () {
+      navigator.clipboard.writeText(c.innerText.trim()).then(function () {
         text.textContent = b.dataset.done || "✓";
         setTimeout(function () { text.textContent = label; }, 1500);
       });
