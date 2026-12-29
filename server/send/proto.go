@@ -96,6 +96,9 @@ func Scan(game, lib, cache string, abi int, progress func(done, total int64)) (*
 	for _, sub := range []string{"romfs", "aoc", "img"} {
 		root := filepath.Join(game, "data", sub)
 		real, err := filepath.EvalSymlinks(root) // (a folder put on another disk)
+		if i, e := os.Stat(root); err != nil && e == nil && i.IsDir() {
+			real, err = root, nil // (Windows cannot tell on every kind of disk)
+		}
 		if err != nil {
 			if sub == "aoc" { // (no DLC)
 				continue
