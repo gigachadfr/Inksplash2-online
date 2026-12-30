@@ -27,6 +27,10 @@ fi
 echo "ready: $code, $(stat -c %s "$APK") bytes"
 [ "${2:-}" = --upload ] || exit 0
 gh release upload "${base##*/}" "$APK" --repo "$repo" --clobber
-curl -sfL -m 120 -o "$W/back.apk" "$base/Inksplash2.apk"; cmp "$W/back.apk" "$APK" || no "the release does not give this APK back yet: try again in a moment"
+for try in $(seq 12); do   # (GitHub's address may answer 404, or the old file, for a minute or two)
+    curl -sfL -m 60 -o "$W/back.apk" "$base/Inksplash2.apk" && cmp -s "$W/back.apk" "$APK" && break
+    [ "$try" -lt 12 ] || no "the release does not give this APK back yet; the phones have not been told of it. Upload the .json by hand once it does"
+    sleep 10
+done
 gh release upload "${base##*/}" "$JSON" --repo "$repo" --clobber
 echo "published: $code"
