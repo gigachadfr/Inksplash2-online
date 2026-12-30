@@ -1079,9 +1079,6 @@ void vk_frame_end(const char *shot_path) {
         extern const uint32_t *chat_frame(int sw, int sh, int *w, int *h, float *x, float *y, float *alpha, uint32_t *gen);
         static uint32_t menu_gen, chat_gen;
         float x, y, a;
-        extern const uint32_t *osd_crew(int sw, int sh, const float rect[4], int *w, int *h, float *x, float *y, uint32_t *gen);
-        px = osd_crew(sw, sh, g_present_rect, &bw, &bh, &x, &y, &gen);   // (hle_greatwar.cpp: the players above slot four, top left)
-        if (px) vk_overlay_draw(4, px, bw, bh, gen, x, y, 1);
         px = chat_frame(sw, sh, &bw, &bh, &x, &y, &a, &chat_gen);   // (the text chat, right)
         if (px) vk_overlay_draw(3, px, bw, bh, chat_gen, x, y, a);
         px = osd_menu_frame(sw, sh, &bw, &bh, &x, &y, &a, &menu_gen);

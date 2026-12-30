@@ -26,3 +26,8 @@ _Z14gw_own_in_fourP3Ctxmb
 _Z16rt_call_indirectP3Ctxm
 _Z7rt_trapP3CtxmPKc
 _Z9rt_cntpctv
+_Z14hook_f_1299190P3Ctx
+_Z14hook_f_128e57cP3Ctx
+_Z13hook_f_73c6f4P3Ctx
+_Z14hook_f_1298b08P3Ctx
+_Z14hook_f_1298b1cP3Ctx
