@@ -28,4 +28,18 @@ bool renderer_texture_gpu_owned(NvnTexture *t) { (void)t; return false; }
 uint64_t renderer_present_count(void) { return 0; }
 void tex_watch_add(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 bool tex_watched(uint64_t addr) { (void)addr; return false; }
+// menus, window, shader preparation (added since): nothing to show, nothing to prepare
+struct SDL_Window;
+float g_present_rect[4] = {0, 0, 1, 1};
+bool vk_preparing;
+void shim_request_fullscreen(bool fs) { (void)fs; }
+bool shim_window_fullscreen(void) { return false; }
+void ui_window_init(void) {}
+struct SDL_Window *ui_window(void) { return 0; }
+double vk_display_rate(void) { return 60; }
+int vk_prepare_shaders(void) { return 1; }
+bool vk_redraw_possible(void) { return false; }
+void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) { (void)path; (void)rgba; (void)w; (void)h; }
+void vk_scene_skip_set(void *v) { (void)v; }
+int vk_shader_backlog(void) { return 0; }
 #endif

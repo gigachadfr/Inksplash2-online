@@ -449,3 +449,59 @@ void hook_f_36aa74(Ctx* __restrict c) {   // (the search is set up: +0 kind, +4 
     if (ours) { st32(what + 4, most); st32(what + 8, most); }
     f_36aa74_orig(c);
 }
+
+// INKSPLASH_TEST_GOTO=1: from the Square straight to the search for a Great War, without the menus (bench: many games at once).
+// Called by the game's controller reading (hle_hid.cpp), on its main thread.
+void gw_test_tick(Ctx* c) {
+    static const bool on = [] { const char* e = getenv("INKSPLASH_TEST_GOTO"); return e && *e == '1'; }();
+    static bool gone = false;
+    static int ticks = 0, scene = -1;
+    if (!on) return;
+    const u64 seq = ld64(ld64(0x7102cfeea0ull)), names = ld64(ld64(0x7102cfefc0ull)), all = ld64(ld64(0x7102cfcf88ull));
+    if (!seq || !names || !all) return;
+    const int now = (int)ld32(seq + 0x340);
+    const Ctx keep = *c;
+    if (now != scene) {
+        const u64 entry = vcall(c, names, 0x18, (u64)now), name = entry ? ld64(entry) : 0;
+        printf("[gwar] test: scene %d %s\n", now, name ? (const char*)name : "?");
+        scene = now; ticks = 0; *c = keep;
+    }
+    const char* e = getenv("INKSPLASH_TEST_GOTO_SCENE");
+    if (gone || now != (e ? atoi(e) : 16) || ++ticks < 1200) return;
+    gone = true;
+    for (u64 o : {0x3c8, 0x3cc, 0x3d0}) st32(all + o, ~0u);
+    for (u64 o : {0x794, 0x784, 0x778, 0x77c, 0x788, 0x78c, 0x790, 0x75c, 0x76c, 0x140c}) st32(all + o, 0);
+    st16(all + 0x798, 0); st8(all + 0x759, 0); st8(all + 0x792, 0); st32(all + 0x774, 1); st32(all + 0x738, 1);
+    g_great_war = true;
+    { Scratch m(c); st64(m.at, ld64(0x7102cfce28ull) + 0x10); st64(m.at + 8, 0x7100000000ull + 0x241b664ull); printf("[gwar] test: to the search\n"); call(c, 0x19f3f88, m.at, 0); }
+    *c = keep;
+}
+
+// The search, each frame, before the game's own work (0x36e150, hle_online.cpp). A machine says it is ready when its waiting screen shows
+// as many names as there are players (+0x9c, counted by the screen: its virtual function +0x260). This screen has four lines.
+void gw_waiting(Ctx* c, u64 me) {
+    if (!great_war() || ld32(me + 0x9c) != 4) return;
+    const u32 known = ld32(ld64(me + 0x60) + 0xd50);   // (players whose names have arrived)
+    if (known > 4 && known <= (u32)kSlots) st32(me + 0x9c, known);
+}
+
+// Why a crew does not start (the host's test, 0x36d574, step by step): every 3 s while INKSPLASH_TEST_GOTO=1. me: the search sequence.
+void gw_test_why(Ctx* c, u64 me) {
+    static const bool on = getenv("INKSPLASH_TEST_GOTO") != nullptr;
+    static int calls = 0;
+    if (!on || calls++ % 180) return;
+    const Ctx keep = *c;
+    const u32 here = (u32)call(c, 0x19f294c);
+    printf("[gwar] waiting: %u here, wants %u-%u, flags %#x, matched %d", here, ld32(me + 0x7c), ld32(me + 0x80), ld32(me + 0xb8), (int)(call(c, 0x1949650, ld64(ld64(ld64(0x7102cff338ull)) + 0x458)) & 1));
+    const u64 list = ld64(ld64(ld64(ld64(0x7102d01a60ull)) + 0x28) + 0xf0);
+    printf(", on the screen %u, counted %u, list of %u:", ld32(ld64(me + 0x60) + 0xd50), ld32(me + 0x9c), ld32(list + 0x58));
+    for (u64 i = 0; i < ld32(list + 0x58) && i < here; i++) {
+        const u64 who = ld64(ld64(list + 0x60) + 8 * i) + 0x10, info = call(c, 0x3995a4, who);
+        if (!info) { printf(" [%d none]", (int)i); continue; }
+        const int a = call(c, 0x3653a0, info) & 1, b = call(c, 0x3653ec, info) & 1, d = call(c, 0x365428, info) & 1, e = call(c, 0x370d9c, ld64(me + 0x58), who) & 1;
+        const int f = (int)call(c, 0x3650cc, info), g = (int)call(c, 0x365230, info);
+        printf(" [%d %d%d%d%d state %d sees %d]", (int)i, a, b, d, e, f, g);
+    }
+    printf(", last %d\n", (int)(call(c, 0x39954c) & 1));
+    *c = keep;
+}

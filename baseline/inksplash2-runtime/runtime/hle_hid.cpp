@@ -1327,7 +1327,9 @@ HLE_AS(hid_SetSupportedNpadIdType, "_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm") { 
 HLE_AS(hid_SetSupportedNpadStyleSet, "_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE") { }
 HLE_AS(hid_SetNpadJoyHoldType, "_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE") { }
 HLE_AS(hid_DisconnectNpad, "_ZN2nn3hid14DisconnectNpadERKj") { }
+void gw_test_tick(Ctx* c);   // hle_greatwar.cpp
 HLE_AS(hid_GetNpadStyleSet, "_ZN2nn3hid15GetNpadStyleSetERKj") {
+    gw_test_tick(c);
     c->x[0] = npad_connected(*(u32*)c->x[0]) ? StyleFullKey : 0;
 }
 // GetNpadStates(State* out, int count, const u32& id) -> void in the SDK; fill min(count,1) entries
