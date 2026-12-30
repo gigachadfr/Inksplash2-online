@@ -186,7 +186,7 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0);
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -211,7 +211,15 @@ void with_index(Ctx* c, void (*f)(Ctx* __restrict)) {   // (the argument is a po
 }
 }
 void hook_f_19f2c30(Ctx* __restrict c) { f_19f2c30_orig(c); if (g_swap && (u8)c->x[0] == 1) c->x[0] = (u8)g_swap; }   // own number
-void hook_f_19f2bd0(Ctx* __restrict c) { with_index(c, f_19f2bd0_orig); }                                       // is it connected?
+void hook_f_19f2bd0(Ctx* __restrict c) {   // has it left? (1354df0 asks for a player; the others go through all the machines: nobody is behind a dummy)
+    if (g_swap && c->x[30] != 0x7101354e2cull && (g_dummies >> (ld8(c->x[0]) & 31) & 1)) { c->x[0] = 1; return; }
+    with_index(c, f_19f2bd0_orig);
+}
+void hook_f_19f2c74(Ctx* __restrict c) { f_19f2c74_orig(c); if (g_swap && (int)c->x[0] <= g_swap && (int)c->x[0] > 1) c->x[0] = (u64)g_swap + 1; }   // how many machines
+void hook_f_19f32e0(Ctx* __restrict c) {
+    printf("[gwar] machine %d is thrown out, asked at %llx\n", (s8)ld8(c->x[0]), (unsigned long long)c->x[30]);
+    f_19f32e0_orig(c);
+}
 void hook_f_19f2bec(Ctx* __restrict c) { with_index(c, f_19f2bec_orig); }                                       // its machine
 
 // the channels of a shift: made, then each opened (own) or listened to (the machine of this slot)
