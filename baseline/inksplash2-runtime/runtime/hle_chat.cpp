@@ -5,7 +5,8 @@
 // closes. While it is open the keyboard and the mouse are the chat's; the controller stays the game's, unless it opened the chat.
 //
 // GIFs: searched on KLIPY and loaded from it directly, as it asks (docs.klipy.com); the key comes from our server. Favourites are
-// kept with the account, and can be made from links (KLIPY's, and Tenor's: where Discord's older favourites are).
+// kept with the account, and can be made from links (KLIPY's, and Tenor's: where Discord's older favourites are). A link to
+// a GIF of KLIPY, Tenor, Giphy or a Discord message, sent alone or in a message, shows as the GIF.
 //
 // Threads: the connection; two for GIFs (made when first needed); the painter, which draws the panel into a buffer. The render thread
 // only takes the finished picture (chat_frame), the input threads only change the state.
@@ -35,6 +36,7 @@ int inks_tls_read(InksTls* t, void* buf, int n, int wait_ms);
 bool inks_tls_write(InksTls* t, const std::string& s);
 void inks_tls_close(InksTls* t);
 std::string inks_account_token();                        // hle_account.cpp
+int inks_api(const char* method, const char* path, const std::string& token, const std::string& body, std::string* resp);   // hle_ssl.cpp
 std::string key_prompts_name(const char* action);        // key_prompts.cpp
 const char* osd_text(int t);                             // hle_menu.cpp
 extern "C" int inks_match_running(void);                 // hle_inkrec.cpp
@@ -53,7 +55,7 @@ struct Msg {
     std::vector<std::string> lines; float k = 0; bool head = true; float tall = 0;   // (layout)
 };
 struct Cell { Gif show, send; };                         // the same GIF: small for the picker, larger for the message
-struct Media { int state = 0; GifPlay gif; double due = 0, seen = 0; size_t bytes = 0; };   // 0 wanted, 1 loading, 2 ready, 3 cannot be read
+struct Media { int state = 0; GifPlay gif; double due = 0, seen = 0; size_t bytes = 0; int missed = 0; };   // 0 wanted, 1 loading, 2 ready, 3 cannot be read
 enum What { NONE, FIELD, SEND, GIFS, CLOSE, MSG, STAR, CELL, TAB, MUTE, DEL, SILENCE, FAVMSG, DOWN, MUTEDS, UNMUTE };
 struct Hit { float x0, y0, x1, y1; What what; long long id; bool operator==(const Hit& o) const { return what == o.what && id == o.id; } };
 struct Place { float x, y, w, h; };
@@ -102,7 +104,7 @@ float g_x = 0, g_y = 0, g_mx = -1, g_my = -1;            // where the panel is, 
 float g_page_tall = 100, g_field[4] = {0, 0, 1, 1};
 double g_seen_hint = 0;
 std::map<std::string, std::shared_ptr<Media>> g_media;
-struct Job { int kind; std::string a, b; int page; };
+struct Job { int kind; std::string a, b; int page; std::string c; };
 enum { J_LIST, J_LINK_FAV, J_LINK_SAY, J_SHARE };
 std::deque<Job> g_jobs;
 bool g_workers = false;
@@ -131,11 +133,37 @@ bool split(const std::string& url, std::string& host, std::string& path) {
     return true;
 }
 bool ends(const std::string& s, const char* e) { const size_t n = strlen(e); return s.size() >= n && !s.compare(s.size() - n, n, e); }
+std::vector<std::string> parts(const std::string& path) {  // "/a/b/c" -> a, b, c
+    std::vector<std::string> v;
+    for (size_t p = 1; p < path.size();) { const size_t e = std::min(path.find('/', p), path.size()); v.push_back(path.substr(p, e - p)); p = e + 1; }
+    return v;
+}
+bool made_of(const std::string& s, size_t least, size_t most, bool digits, const char* also = "") {
+    return s.size() >= least && s.size() <= most && std::all_of(s.begin(), s.end(), [&](unsigned char c) { return digits ? c >= '0' && c <= '9' : isalnum(c) || (c && strchr(also, c)); });
+}
+const char* const kDiscord = "cdn.discordapp.com";
 bool media_url(const std::string& url) {
     std::string h, p;
     if (!split(url, h, p) || p.find_first_of("?#") != std::string::npos) return false;
+    if (h == "media.giphy.com") { const auto v = parts(p); return v.size() == 3 && v[0] == "media" && made_of(v[1], 5, 40, false) && v[2] == "200.gif"; }
+    if (h == kDiscord) {                                 // (an attachment without its signature: worker())
+        const auto v = parts(p);
+        if (v.size() != 4 || v[0] != "attachments" || !made_of(v[1], 15, 22, true) || !made_of(v[2], 15, 22, true) || !made_of(v[3], 5, 300, false, "._%()~-")) return false;
+    }
     for (char& c : p) c = (char)tolower((unsigned char)c);
-    return ends(p, ".gif") && std::any_of(std::begin(kMedia), std::end(kMedia), [&](const char* m) { return h == m; });
+    return ends(p, ".gif") && (h == kDiscord || std::any_of(std::begin(kMedia), std::end(kMedia), [&](const char* m) { return h == m; }));
+}
+// Giphy's links hold the GIF's number: giphy.com/gifs/some-words-NUMBER, media2.giphy.com/media/v1.xyz/NUMBER/giphy.gif, i.giphy.com/NUMBER.gif.
+// The size 200 pixels high keeps every picture, for a fraction of the original's weight.
+std::string giphy(const std::string& h, const std::string& path) {
+    const auto v = parts(path);
+    std::string id;
+    if (h == "giphy.com") {
+        if (v.size() < 2 || (v[0] != "gifs" && v[0] != "stickers" && v[0] != "clips" && v[0] != "embed" && v[0] != "media")) return "";
+        id = v[1].substr(v[1].rfind('-') + 1);           // (no '-': all of it)
+    } else if (v.size() >= 3 && v[0] == "media") id = v[v.size() - 2];
+    else if (h == "i.giphy.com" && v.size() == 1) id = v[0].substr(0, v[0].find('.'));
+    return made_of(id, 5, 40, false) ? "https://media.giphy.com/media/" + id + "/200.gif" : "";
 }
 // A pasted link. 1: a GIF's own address, in g; 2: a page that leads to one (KLIPY, Tenor); 0: something else
 int link_kind(std::string url, Gif& g) {
@@ -143,11 +171,20 @@ int link_kind(std::string url, Gif& g) {
     if (const size_t q = url.find_first_of("?#"); q != std::string::npos) url.resize(q);
     std::string h, p;
     if (!split(url, h, p)) return 0;
-    if (media_url(url)) { g = Gif{url, "", "", 0, 0}; return 1; }
     if (!h.compare(0, 4, "www.")) h = h.substr(4);
+    if (h == "media.discordapp.net") url = std::string("https://") + kDiscord + p;
+    else if (h == "giphy.com" || ends(h, ".giphy.com")) url = giphy(h, p);
+    if (media_url(url)) { g = Gif{url, "", "", 0, 0}; return 1; }
     g.url = url;
     if (h == "klipy.com" && (p.find("/gifs/") != std::string::npos || p.find("/gif/") != std::string::npos)) return 2;
-    return h == "tenor.com" && p.find("/view/") != std::string::npos ? 2 : 0;
+    return h == "tenor.com" && (p.find("/view/") != std::string::npos || (parts(p).size() == 1 && ends(p, ".gif"))) ? 2 : 0;   // (the second: its short links)
+}
+// The next link of a text, from p: where it starts and ends. False: no more
+bool next_link(const std::string& s, size_t p, size_t& a, size_t& e) {
+    a = s.find("http", p);
+    if (a == std::string::npos) return false;
+    e = std::min(s.find_first_of(" \t\r\n\"'<>),;|", a), s.size());
+    return true;
 }
 std::string escaped(const std::string& s) {
     std::string o;
@@ -169,7 +206,7 @@ Gif gif_from(const Json& j) {
 // ---------------------------------------------------------------- HTTPS for the GIFs: one connection kept per thread
 struct Https {
     InksTls* t = nullptr;
-    std::string host, rest;
+    std::string host, rest, to;                          // (to: where the last answer sends)
     ~Https() { inks_tls_close(t); }
     void drop() { inks_tls_close(t); t = nullptr; rest.clear(); }
     bool more(double until) {
@@ -182,13 +219,13 @@ struct Https {
         return false;
     }
     // the answer's status (0: none) and body, of `most` bytes at the most
-    int ask(const std::string& h, const std::string& path, const std::string* post, size_t most, std::string& body) {
+    int ask(const std::string& h, const std::string& path, const std::string* post, size_t most, std::string& body, const char* also = "") {
         for (int turn = 0; turn < 2; turn++) {
             const bool old = t && host == h;
             if (!old) { drop(); host = h; t = inks_tls_open(h, nullptr); if (!t) return 0; }
             std::string rq = std::string(post ? "POST " : "GET ") + path + " HTTP/1.1\r\nHost: " + h + "\r\nUser-Agent: Inksplash2\r\nAccept: */*\r\nAccept-Encoding: identity\r\n";
             if (post) rq += "Content-Type: application/json\r\nContent-Length: " + std::to_string(post->size()) + "\r\n";
-            rq += "Connection: keep-alive\r\n\r\n";
+            rq += std::string(also) + "Connection: keep-alive\r\n\r\n";
             if (post) rq += *post;
             const double until = now_s() + 20;
             size_t e = std::string::npos;
@@ -197,10 +234,16 @@ struct Https {
             if (!ok) { const bool none = rest.empty(); drop(); if (old && none) continue; return 0; }   // (a kept connection the server had closed: once more)
             std::string head = rest.substr(0, e);
             rest.erase(0, e + 4);
+            const std::string as_is = head;
             for (char& c : head) c = (char)tolower((unsigned char)c);
             const size_t sp = head.find(' ');
             const int status = sp == std::string::npos ? 0 : atoi(head.c_str() + sp + 1);
             auto field = [&](const char* name) { const size_t a = head.find(std::string("\r\n") + name + ":"); return a == std::string::npos ? std::string() : head.substr(a + 3 + strlen(name), head.find("\r\n", a + 2) - a - 3 - strlen(name)); };
+            to.clear();
+            if (const size_t a = head.find("\r\nlocation:"); a != std::string::npos) {
+                const size_t b = as_is.find_first_not_of(' ', a + 11);
+                to = as_is.substr(b, as_is.find("\r\n", b) - b);
+            }
             body.clear();
             bool whole = true;
             if (field("transfer-encoding").find("chunked") != std::string::npos) {
@@ -262,7 +305,7 @@ void ask_list(bool from_start) {                         // g_mu held
     if (from_start) { g_cells.clear(); g_page = 0; g_more = true; g_gifs_down = 0; g_sel = g_pad ? 0 : -1; g_asked = q; g_failed = false; g_places.clear(); }
     if (g_asking || !g_more) { if (!from_start) return; }
     g_asking = true;
-    g_jobs.push_back({J_LIST, g_asked, "", g_page + 1});
+    g_jobs.push_back({J_LIST, g_asked, "", g_page + 1, ""});
     g_work_cv.notify_one();
 }
 bool add_fav(const Gif& g) {                             // g_mu held
@@ -276,11 +319,15 @@ void drop_fav(const std::string& url) {
     std::erase_if(g_favs, [&](const Gif& f) { return f.url == url; });
 }
 bool is_fav(const std::string& url) { return std::any_of(g_favs.begin(), g_favs.end(), [&](const Gif& f) { return f.url == url; }); }
-void say_gif(const Gif& g, const std::string& q) {       // g_mu held
+void say_gif(const Gif& g, const std::string& q, const std::string& text = "") {   // g_mu held
     if (!g_here) { note(osd_text(OT_CHAT_WAIT)); return; }
-    tell("{\"t\":\"say\",\"gif\":" + gif_json(g) + "}");
-    if (!g.slug.empty() && !g_key.empty()) { g_jobs.push_back({J_SHARE, g.slug, q, 0}); g_work_cv.notify_one(); }   // (KLIPY asks to be told)
+    tell("{\"t\":\"say\"," + (text.empty() ? "" : "\"text\":" + Json::quote(text) + ",") + "\"gif\":" + gif_json(g) + "}");
+    if (!g.slug.empty() && !g_key.empty()) { g_jobs.push_back({J_SHARE, g.slug, q, 0, ""}); g_work_cv.notify_one(); }   // (KLIPY asks to be told)
     g_up = 0;
+}
+void say_text(const std::string& s) {                    // g_mu held
+    if (!g_here) { note(osd_text(OT_CHAT_WAIT)); return; }
+    tell("{\"t\":\"say\",\"text\":" + Json::quote(s) + "}");
 }
 void work_list(Https& net, const Job& j, const std::string& key, const std::string& cid) {
     std::string path = "/api/v1/" + escaped(key) + "/gifs/" + (j.a.empty() ? "trending?" : "search?q=" + escaped(j.a) + "&") + "page=" + std::to_string(j.page) +
@@ -318,12 +365,36 @@ bool resolve(Https& net, const std::string& url, const std::string& key, const s
         g = c.send;
         return true;
     }
-    if (net.ask("tenor.com", path, nullptr, 6 << 20, body) != 200) return false;
+    int st = net.ask("tenor.com", path, nullptr, 6 << 20, body);
+    if ((st == 301 || st == 302 || st == 308) && split(net.to, host, path) && host == "tenor.com") st = net.ask(host, path, nullptr, 6 << 20, body);
+    if (st != 200) return false;
     for (size_t p = 0; (p = body.find("https://media", p)) != std::string::npos; p += 8) {
         const std::string u = body.substr(p, body.find_first_of("\"' )<>\\?&", p) - p);
         if (media_url(u)) { g = Gif{u, "", "", 0, 0}; return true; }
     }
     return false;
+}
+// A GIF's file. Discord's need an address signed for the day: our server asks Discord for it.
+bool fetch(Https& net, const std::string& url, std::string& body) {
+    std::string host, path;
+    if (!split(url, host, path)) return false;
+    if (host == kDiscord) {
+        std::string a;
+        const int st = inks_api("GET", ("/api/chat/media?u=" + escaped(url)).c_str(), inks_account_token(), "", &a);
+        const std::string to = st == 200 ? Json::parse(a)["url"].str : "";
+        if (to.compare(0, url.size() + 1, url + "?") || !split(to, host, path)) { printf("[chat] a Discord GIF without its address: answer %d\n", st); return false; }
+        // Discord makes it as small as it is shown, when it is told both sides (another shape would be cut): they are in the file's first bytes
+        const int st2 = net.ask(host, path, nullptr, 12 << 20, body, "Range: bytes=0-9\r\n");
+        if ((st2 == 206 || st2 == 200) && body.size() >= 10 && !body.compare(0, 4, "GIF8")) {
+            auto side = [&](size_t i) { return (float)((uint8_t)body[i] | (uint8_t)body[i + 1] << 8); };
+            const float w = side(6), h = side(8), k = std::min(400 / std::max(w, 1.0f), 260 / std::max(h, 1.0f));
+            if (k < 1) {
+                const std::string small = path + (path.back() == '&' ? "" : "&") + "width=" + std::to_string(std::max(1, (int)lroundf(w * k))) + "&height=" + std::to_string(std::max(1, (int)lroundf(h * k)));
+                if (net.ask("media.discordapp.net", small, nullptr, 12 << 20, body) == 200) return true;
+            }
+        }
+    }
+    return net.ask(host, path, nullptr, 12 << 20, body) == 200;
 }
 void worker() {
     Https net;
@@ -342,8 +413,8 @@ void worker() {
                 Gif g;
                 const bool ok = resolve(net, j.a, key, cid, g);
                 std::lock_guard<std::mutex> m(g_mu);
-                if (!ok) note(osd_text(OT_CHAT_BAD));
-                else if (j.kind == J_LINK_SAY) say_gif(g, "");
+                if (j.kind == J_LINK_SAY) { if (ok) say_gif(g, "", j.b); else say_text(j.c); }   // (no GIF there: the message as it was written)
+                else if (!ok) note(osd_text(OT_CHAT_BAD));
                 else if (add_fav(g)) note_added(1);
                 changed();
             }
@@ -358,15 +429,16 @@ void worker() {
         if (!m) { g_work_cv.wait_for(l, std::chrono::seconds(30)); continue; }
         m->state = 1;
         l.unlock();
-        std::string host, path, body;
+        std::string body;
         GifPlay g;
-        const bool ok = split(url, host, path) && net.ask(host, path, nullptr, 12 << 20, body) == 200;
+        const bool ok = fetch(net, url, body);
         const size_t bytes = body.size();
         const bool good = ok && g.open(std::move(body));
         l.lock();
         m->gif = std::move(g);
         m->bytes = bytes + m->gif.px.size() * 4;
         m->state = good ? 2 : 3;
+        m->missed = good ? 0 : ok ? 99 : m->missed + 1;
         m->due = now_s() + m->gif.delay_ms / 1000.0;
         // forget what nobody has looked at for the longest, past 96 MB
         size_t all = 0;
@@ -390,6 +462,7 @@ Media* media(const std::string& url) {                   // g_mu held: the paint
     auto& m = g_media[url];
     if (!m) m = std::make_shared<Media>();
     m->seen = now_s();
+    if (m->state == 3 && m->missed < 4 && m->seen - m->due > 30 * m->missed) m->state = 0;   // (it did not come: again, three times)
     if (!m->state) {
         need_workers();
         g_work_cv.notify_one();
@@ -463,7 +536,7 @@ int converse() {
     key[21] = "AQgw"[dice()() & 3];
     char b[16384];
     bool ok = inks_tls_write(t, "GET /api/chat HTTP/1.1\r\nHost: " + name + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " +
-                                key + "==\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: Inksplash2\r\n\r\n");
+                                key + "==\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: Inksplash2\r\nX-Inksplash-Chat: 2\r\n\r\n");
     size_t e = std::string::npos;
     for (double until = now_s() + 15; ok && now_s() < until && (e = in.find("\r\n\r\n")) == std::string::npos;) {
         const int n = inks_tls_read(t, b, sizeof b, 500);
@@ -562,7 +635,18 @@ Field& field() { return g_gifs ? g_find : g_say; }
 size_t before(const std::string& s, size_t i) { if (i) do i--; while (i && ((uint8_t)s[i] & 0xc0) == 0x80); return i; }
 size_t after(const std::string& s, size_t i) { if (i < s.size()) do i++; while (i < s.size() && ((uint8_t)s[i] & 0xc0) == 0x80); return i; }
 int count(const std::string& s) { int n = 0; for (unsigned char c : s) n += (c & 0xc0) != 0x80; return n; }
-void typed(const std::string& s) {
+// The GIFs' links of a text without what is not needed: Discord's, with their signature, are longer than a message
+std::string shorter(std::string s) {
+    size_t a, e;
+    for (size_t p = 0; next_link(s, p, a, e);) {
+        Gif g;
+        if (link_kind(s.substr(a, e - a), g) && g.url.size() < e - a) { s.replace(a, e - a, g.url); e = a + g.url.size(); }
+        p = std::max(e, a + 4);
+    }
+    return s;
+}
+void typed(const std::string& given) {
+    const std::string s = g_gifs ? given : shorter(given);
     Field& f = field();
     std::string t;
     const int most = g_gifs ? 100 : g_most;
@@ -585,15 +669,13 @@ void typed(const std::string& s) {
 // Links in a pasted text: favourites. False: none
 bool paste_links(const std::string& s) {
     int added = 0, links = 0;
-    for (size_t p = 0; p < s.size() && links < 100;) {
-        const size_t a = s.find("http", p);
-        if (a == std::string::npos) break;
-        const size_t e = std::min(s.find_first_of(" \t\r\n\"'<>),;|", a), s.size());
+    size_t a, e;
+    for (size_t p = 0; links < 100 && next_link(s, p, a, e);) {
         Gif g;
         const int k = link_kind(s.substr(a, e - a), g);
         if (k) links++;
         if (k == 1) added += add_fav(g);
-        else if (k == 2) { g_jobs.push_back({J_LINK_FAV, g.url, "", 0}); g_work_cv.notify_one(); need_workers(); }
+        else if (k == 2) { g_jobs.push_back({J_LINK_FAV, g.url, "", 0, ""}); g_work_cv.notify_one(); need_workers(); }
         p = std::max(e, a + 4);
     }
     if (added) note_added(added);
@@ -646,12 +728,21 @@ void send_text() {
     if (g_say.s.empty()) { close_chat(); return; }
     if (!g_here) { note(osd_text(OT_CHAT_WAIT)); return; }
     Gif g;
-    std::string s = g_say.s;
+    std::string s = g_say.s, text;                                    // (text: around the first link to a GIF)
     while (!s.empty() && s.back() == ' ') s.pop_back();
-    const int k = gifs_on() && s.find(' ') == std::string::npos ? link_kind(s, g) : 0;
-    if (k == 1) say_gif(g, "");
-    else if (k == 2) { need_workers(); g_jobs.push_back({J_LINK_SAY, g.url, "", 0}); g_work_cv.notify_one(); }
-    else if (!s.empty()) tell("{\"t\":\"say\",\"text\":" + Json::quote(s) + "}");
+    int k = 0;
+    size_t a, e;
+    for (size_t p = 0; gifs_on() && !k && next_link(s, p, a, e); p = std::max(e, a + 4))
+        if ((k = link_kind(s.substr(a, e - a), g))) {
+            text = s.substr(0, a);
+            while (!text.empty() && text.back() == ' ') text.pop_back();
+            e = std::min(s.find_first_not_of(' ', e), s.size());
+            if (!text.empty() && e < s.size()) text += ' ';
+            text += s.substr(e);
+        }
+    if (k == 1) say_gif(g, "", text);
+    else if (k == 2) { need_workers(); g_jobs.push_back({J_LINK_SAY, g.url, text, 0, s}); g_work_cv.notify_one(); }
+    else if (!s.empty()) say_text(s);
     g_say = {};
     g_up = 0;
     if (g_match) close_chat();
@@ -1365,7 +1456,7 @@ bool paint_last(Canvas& c, float k) {
         x.h = 16 * k + 20 * k + 19.5f * k * (float)x.lines.size();
         if (!m.gif.url.empty()) {
             if (gifs_on()) { x.gh = fit(m.gif, 190 * k, (kPhone ? 72 : 120) * k, x.gw); x.h += x.gh + 4 * k; x.w = std::max(x.w, x.gw); }
-            else { x.lines = {"[GIF]"}; x.h += 19.5f * k; }
+            else { x.lines.push_back("[GIF]"); x.w = std::max(x.w, osd_text_width(OF_REG, 15 * k, "[GIF]")); x.h += 19.5f * k; }
         }
         x.w = std::min(W, x.w + 2 * P);
         if (kPhone && !v.empty() && h + x.h > 135 * k) break;           // (the drawn buttons are below)

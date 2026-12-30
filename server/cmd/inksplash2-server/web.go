@@ -146,6 +146,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 		}
 		w.chat.serve(rw, r)
 	})
+	mux.HandleFunc("GET "+chatPath+"/media", func(rw http.ResponseWriter, r *http.Request) { // (chatsign.go)
+		if w.chat == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.chat.serveSigned(rw, r)
+	})
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)
 	w.siteRoutes(mux)                  // (site.go: the website)

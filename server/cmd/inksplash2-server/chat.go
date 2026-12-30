@@ -12,7 +12,7 @@ package main
 // JSON, one object per message, "t" = what it is.
 // From the game:
 //
-//	say   {"text"} or {"gif":{"url","w","h","slug","title"}}
+//	say   {"text","gif":{"url","w","h","slug","title"}}, one or both
 //	state {"battle":bool}                 the game's own word on being in a battle: for sessions the server cannot tell
 //	fav   {"gif":{..},"on":bool}          favourite GIFs, kept with the account
 //	mute  {"pid","on":bool}               this player's messages are not sent to me any more
@@ -23,12 +23,12 @@ package main
 //	hello {"me","admin","max","klipy","cid","favs":[..],"muted":[{"pid","name"}]}
 //	room  {"match":bool,"n","log":[msg..]}   another conversation: forget what was shown
 //	n     {"n"}                              how many are in it
-//	msg   {"id","pid","name","at","text"|"gif"}
+//	msg   {"id","pid","name","at","text","gif"}
 //	del   {"id"}
 //	no    {"why":"slow"|"silenced"|"bad"}    the last message was refused
 //
 // GIFs: the games search and load them from KLIPY themselves, as its rules ask (docs.klipy.com: no proxy, no copies). The
-// server gives its key to signed-in players only, and lets nothing but addresses of these media hosts through.
+// server gives its key to signed-in players only, and lets nothing but addresses of these media hosts, and of the GIFs people paste (Discord, Giphy, Tenor), through.
 
 import (
 	"encoding/hex"
@@ -39,6 +39,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +60,13 @@ const (
 
 // (media.tenor.com: Discord's favourites from before it moved to KLIPY)
 var chatHosts = []string{"static.klipy.com", "static1.klipy.com", "static2.klipy.com", "media.tenor.com", "media1.tenor.com", "c.tenor.com"}
+
+// The GIFs people paste from elsewhere: a Discord attachment (its address without the signature, see chatsign.go) and a Giphy one, in the
+// size made for a chat. Games of the first version do not know them (chatConn.first).
+var chatOthers = map[string]*regexp.Regexp{
+	"cdn.discordapp.com": regexp.MustCompile(`^/attachments/\d{15,22}/\d{15,22}/[A-Za-z0-9._%()~-]+\.(?i:gif)$`),
+	"media.giphy.com":    regexp.MustCompile(`^/media/[A-Za-z0-9]{5,40}/200\.gif$`),
+}
 
 type chatGIF struct {
 	URL   string `json:"url"`
@@ -91,6 +99,7 @@ type chatConn struct {
 	gone   chan struct{}
 	once   sync.Once
 	battle bool
+	first  bool   // a game from before chatOthers: it gets their address as text
 	room   uint32 // the match's session, 0: everyone's
 	n      int    // the number of people it was told
 	came   time.Time
@@ -109,6 +118,7 @@ type chatHub struct {
 	said    map[uint64][]time.Time
 	players map[uint64]*chatPlayer
 	running bool
+	sign    chatSigner
 }
 
 func openChat(w *Web, data string) *chatHub {
@@ -220,7 +230,7 @@ func (h *chatHub) syncLocked() {
 			all := []chatMsg{}
 			for _, m := range h.logs[c.room] {
 				if !slices.Contains(muted, m.PID) {
-					all = append(all, m)
+					all = append(all, c.forGame(m))
 				}
 			}
 			h.sendLocked(c, map[string]any{"t": "room", "match": c.room != 0, "n": n, "log": all})
@@ -302,8 +312,10 @@ func (g *chatGIF) ok() bool {
 		return false
 	}
 	u, err := url.Parse(g.URL)
-	if err != nil || u.Scheme != "https" || u.User != nil || !slices.Contains(chatHosts, u.Host) || u.RawQuery != "" || u.Fragment != "" ||
-		!strings.HasSuffix(strings.ToLower(u.Path), ".gif") {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !strings.HasSuffix(strings.ToLower(u.Path), ".gif") {
+		return false
+	}
+	if re := chatOthers[u.Host]; !slices.Contains(chatHosts, u.Host) && (re == nil || !re.MatchString(u.EscapedPath())) {
 		return false
 	}
 	for _, c := range g.URL + g.Slug { // (what the games put in a request)
@@ -313,6 +325,16 @@ func (g *chatGIF) ok() bool {
 	}
 	g.Title = chatText(g.Title)
 	return true
+}
+
+// forGame: a message as this game can show it
+func (c *chatConn) forGame(m chatMsg) chatMsg {
+	if c.first && m.GIF != nil {
+		if u, err := url.Parse(m.GIF.URL); err == nil && chatOthers[u.Host] != nil {
+			m.Text, m.GIF = strings.TrimSpace(m.Text+" "+m.GIF.URL), nil
+		}
+	}
+	return m
 }
 
 type chatIn struct {
@@ -364,7 +386,8 @@ func (h *chatHub) handle(c *chatConn, m chatIn, admin bool) {
 				return
 			}
 			x.GIF = m.GIF
-		} else if x.Text = chatText(m.Text); x.Text == "" {
+		}
+		if x.Text = chatText(m.Text); x.Text == "" && x.GIF == nil {
 			return
 		}
 		if p := h.players[c.pid]; p != nil && time.Now().Before(p.Silenced) {
@@ -385,7 +408,7 @@ func (h *chatHub) handle(c *chatConn, m chatIn, admin bool) {
 		h.syncLocked()
 		for o := range h.conns {
 			if o.room == c.room && !slices.Contains(h.mutedLocked(o.pid), c.pid) {
-				h.sendLocked(o, x)
+				h.sendLocked(o, o.forGame(x))
 			}
 		}
 		x.T = ""
@@ -460,7 +483,8 @@ func (h *chatHub) serve(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
-	c := &chatConn{pid: pid, ws: ws, out: make(chan []byte, 64), gone: make(chan struct{}), n: -1, came: time.Now()}
+	c := &chatConn{pid: pid, ws: ws, out: make(chan []byte, 64), gone: make(chan struct{}), n: -1, came: time.Now(),
+		first: r.Header.Get("X-Inksplash-Chat") == ""}
 	defer c.leave()
 
 	h.mu.Lock()

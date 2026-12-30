@@ -137,6 +137,9 @@ Un chat texte avec GIF, à droite de l'image du jeu (`runtime/hle_chat.cpp`, ser
   `partner.klipy.com`. Sans elle le chat marche, sans la recherche de GIF. La clé de test est limitée à 100 demandes par
   heure pour tout le monde : demander la clé de production sur le même site.
 - Les jeux demandent et affichent les GIF directement chez KLIPY (c'est dans ses conditions) : rien ne passe par le serveur.
+- Liens collés par les joueurs : KLIPY, Tenor, Giphy et les pièces jointes `.gif` de Discord. Celles de Discord ne s'ouvrent
+  qu'avec une signature valable un jour : le serveur la demande à Discord avec le bot (`DISCORD_BOT_TOKEN`, déjà utilisé pour
+  les photos de profil ; `chatsign.go`), les jeux chargent ensuite l'image chez Discord. Sans le bot, ces GIF affichent une croix.
 - `INKSPLASH_ADMINS` : ces comptes peuvent supprimer un message ou rendre un joueur muet une heure, depuis le chat.
 - Les messages ne sont jamais écrits sur le disque ni dans le journal : les 100 derniers sont en mémoire. `<data>/chat.json`
   garde les GIF favoris, les joueurs masqués et les comptes muets.
