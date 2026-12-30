@@ -653,7 +653,9 @@ static void hang_op_log(const char *tag, uint64_t pos) {   // pos = ring positio
 }
 // What the stuck submissions held: per submission the counts, the biggest draw, every dispatch and the fragment
 // shaders used (fs hash = the name tools/shadertool and LARECOMP_SKIP_FSHASH use).
+static uint64_t hang_first;   // the submission it last stopped at
 static void hang_report(uint64_t hung) {
+    hang_first = hung;
     uint64_t from = hang_n > HANG_OPS ? hang_n - HANG_OPS : 0, newest = submit_seq + 1;
     LOG("[hang] stuck on submission %llu; newest %llu (open), %llu operations recorded\n", (unsigned long long)hung,
         (unsigned long long)newest, (unsigned long long)hang_n);
@@ -687,6 +689,49 @@ static void hang_report(uint64_t hung) {
         if (nfs) LOG("[hang]   fragment shaders:%s%s\n", line, nfs == 24 ? " ..." : "");
     }
     fflush(stdout);
+}
+// NVIDIA's compiler gives a few programs a jump to nowhere, in one of their two forms (translate.c nv_nested): after such a fault,
+// the programs of the submission that stopped and of the next two go into cache/shader_forms.txt, and take their other form from the
+// next start on; those already there leave it. Only programs with branches differ at all, and only these are built again.
+enum { ALT_MAX = 1024 };
+static uint64_t alt_forms[ALT_MAX];
+static int alt_nforms;
+void vk_alt_forms_load(void) {   // (device.c, before the first translation)
+    FILE *f = fopen("cache/shader_forms.txt", "r");
+    unsigned long long h;
+    while (f && alt_nforms < ALT_MAX && fscanf(f, "%llx", &h) == 1) alt_forms[alt_nforms++] = h;
+    if (f) fclose(f);
+    if (alt_nforms) LOG("[vk] %d shaders take their other form after a GPU fault (cache/shader_forms.txt)\n", alt_nforms);
+    maxwell_other_forms(alt_forms, alt_nforms);
+}
+static uint64_t hmix(uint64_t h, const void *p, size_t n);
+static bool pc_readable(uint64_t addr, uint64_t n);
+void vk_alt_forms_note(void) {   // (device.c, after the device was lost)
+    static uint64_t now[ALT_MAX];   // (alt_forms stays as it is: other threads may still translate)
+    uint64_t done = vk_completed_seq(), first = hang_first ? hang_first : done <= submit_seq ? done + 1 : submit_seq;
+    int n = alt_nforms, seen0 = 0;
+    static uint64_t seen[ALT_MAX];
+    memcpy(now, alt_forms, sizeof now);
+    for (uint64_t i = hang_n > HANG_OPS ? hang_n - HANG_OPS : 0; i < hang_n; i++) {
+        const HangOp *o = &hang_ops[i & (HANG_OPS - 1)];
+        if (o->seq < first || o->seq > first + 2 || (o->kind != HOP_DRAW && o->kind != HOP_DISPATCH)) continue;
+        uint64_t code = o->kind == HOP_DRAW ? o->b : o->a, h[2] = {o->kind == HOP_DRAW ? o->a : 0, 0};
+        if (pc_readable(code, 0x230)) h[1] = hmix(1469598103934665603ull, (const void *)(uintptr_t)(code + 0x30), 0x200);
+        for (int k = 0; k < 2; k++) {
+            int j = 0;
+            while (j < seen0 && seen[j] != h[k]) j++;
+            if (!h[k] || j < seen0 || seen0 == ALT_MAX) continue;
+            seen[seen0++] = h[k];
+            for (j = 0; j < n && now[j] != h[k]; j++) {}
+            if (j < n) now[j] = now[--n];
+            else if (n < ALT_MAX) now[n++] = h[k];
+        }
+    }
+    FILE *f = seen0 ? fopen("cache/shader_forms.txt", "w") : NULL;
+    if (!f) return;
+    for (int i = 0; i < n; i++) fprintf(f, "%016llx\n", (unsigned long long)now[i]);
+    fclose(f);
+    LOG("[vk] %d shaders were in flight: they are written in their other form from the next start on\n", seen0);
 }
 // After the device is lost: the driver's last checkpoint per pipeline stage (= ring positions) + what was around them.
 static void hang_checkpoints(void) {
@@ -859,7 +904,11 @@ void vk_gpuprof_report(void) {
 // INKSPLASH_TEST_DEVLOST=<present#>[,<present#>...] (device-lost recovery tests): at that presented frame the submission ends
 // with one compute dispatch that never finishes (a loop on a push constant that stays 0) = a real GPU hang / TDR.
 uint64_t renderer_present_count(void);
+// INKSPLASH_TEST_FORMS=<present#>: writes cache/shader_forms.txt as after a fault there, without one.
 static void devlost_test(VkCommandBuffer cb) {
+    static int64_t forms = -1;
+    if (forms < 0) { const char *e = getenv("INKSPLASH_TEST_FORMS"); forms = e ? atoll(e) : 0; }
+    if (forms > 0 && renderer_present_count() >= (uint64_t)forms) { forms = 0; vk_alt_forms_note(); }
     static uint64_t at[8];
     static int n = -1, next;
     if (n < 0) {

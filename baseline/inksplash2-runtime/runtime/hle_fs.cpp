@@ -349,14 +349,15 @@ static FH fh_open(const std::string& path, int mode) {
     return fd;
 }
 #endif
-struct HFile { FH h; int mode; std::string path; };
+struct HFile { FH h; int mode; std::string path; bool save = false; };
 static std::mutex g_h_mtx;
 static std::vector<HFile*> g_files;                         // handle value = index + 1
 static HFile* file(u64 v) { std::lock_guard<std::mutex> l(g_h_mtx); return v && v <= g_files.size() ? g_files[v - 1] : nullptr; }
 
 HLE_AS(fs_QueryMountRomCacheSize, "_ZN2nn2fs22QueryMountRomCacheSizeEPm") { *(u64*)c->x[0] = 0x1000; c->x[0] = 0; }
-HLE_AS(fs_MountRom, "_ZN2nn2fs8MountRomEPKcPvm") { mount((const char*)c->x[0], kRomDir); c->x[0] = 0; }
-HLE_AS(fs_MountSaveData, "_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE") { mount((const char*)c->x[0], std::string(kUserDir) + "/save"); c->x[0] = 0; }
+void saveguard_start(); void saveguard_before_load(); void saveguard_written();   // hle_saveguard.cpp
+HLE_AS(fs_MountRom, "_ZN2nn2fs8MountRomEPKcPvm") { saveguard_start(); mount((const char*)c->x[0], kRomDir); c->x[0] = 0; }
+HLE_AS(fs_MountSaveData, "_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE") { saveguard_before_load(); mount((const char*)c->x[0], std::string(kUserDir) + "/save"); c->x[0] = 0; }
 HLE_AS(fs_MountSaveDataReadOnly, "_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE") { mount((const char*)c->x[0], std::string(kUserDir) + "/save"); c->x[0] = 0; }
 HLE_AS(fs_IsSaveDataExisting, "_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE") { c->x[0] = 1; }
 HLE_AS(fs_MountTemporaryStorage, "_ZN2nn2fs21MountTemporaryStorageEPKc") { mount((const char*)c->x[0], std::string(kUserDir) + "/temp"); c->x[0] = 0; }
@@ -403,7 +404,7 @@ HLE_AS(fs_OpenFile, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci") {
     rpc_file_opened(p);
     if (strstr(p, "Model/Fld_") || strstr(p, "/Env/") || strstr(p, "/Stream/")) rpc_map_opened(p);   // (Discord Rich Presence: which stage / mission / station is loaded)
     std::lock_guard<std::mutex> l(g_h_mtx);
-    g_files.push_back(new HFile{ h, mode, hp });
+    g_files.push_back(new HFile{ h, mode, hp, (mode & 2) && hp.size() > 13 && hp.compare(hp.size() - 13, 13, "save/save.dat") == 0 });
     *(u64*)c->x[0] = g_files.size(); c->x[0] = 0;
 }
 HLE_AS(fs_CloseFile, "_ZN2nn2fs9CloseFileENS0_10FileHandleE") {
@@ -412,6 +413,7 @@ HLE_AS(fs_CloseFile, "_ZN2nn2fs9CloseFileENS0_10FileHandleE") {
 #else
     HFile* f = file(c->x[0]); if (f && f->h != kClosed) { close(f->h); f->h = kClosed; }
 #endif
+    if (f && f->save) { f->save = false; saveguard_written(); }
 }
 // load-progress counters: a line every 64 MiB read (is the loading screen streaming or stalled?)
 static void count_read(u64 n) {

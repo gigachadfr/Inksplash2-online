@@ -61,6 +61,7 @@ type Web struct {
 	started    time.Time
 	news       *newsStore      // (app.go: the launcher's news)
 	saves      *saveStore      // (saves.go)
+	guard      *saveGuard      // edited saves (saveguard.go)
 	telemetry  *telemetryStore // (telemetry.go)
 	chat       *chatHub        // (chat.go)
 }
@@ -134,6 +135,7 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bcat", w.bcatManifest)
 	mux.HandleFunc("GET /api/friends", w.friendsList)
 	mux.HandleFunc("POST /api/presence", w.presenceUpdate)
+	mux.HandleFunc("POST /api/save/guard", w.guardPost)
 	mux.HandleFunc("POST /api/input", w.inputReport)              // (crossinput.go: keyboard / mouse or pad)
 	mux.HandleFunc("GET /api/match/others", w.matchOthers)        // (matchmaking.go)
 	mux.HandleFunc("POST /api/coop/replay", w.uploadCoop)         // (coopreplay.go: a Salmon Run shift, recorded by the game)

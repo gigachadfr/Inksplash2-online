@@ -2816,6 +2816,33 @@ static bool nv_pcloop(const uint8_t *blob, size_t max_size, int stage) {
     for (size_t i = 0; i < sizeof nv_pcloop_vs / sizeof nv_pcloop_vs[0]; i++) if (h == nv_pcloop_vs[i]) return true;
     return false;
 }
+// The same fault in Splatoon 2 (2026-12-30): two players, RTX 5060 Ti (driver 621.47) and GTX 1650 (616.56), the first one three times
+// out of three in the fight against the Octo Oven, "ip invalid" each time. In flight: the particles' compute programs, all in the
+// form with a flag per block that faulted above, and the arena's 23 fragment shaders with a pc loop. None of them has either in the
+// nested form (nest_plan): real ifs, no jump table. So every compute program and these shaders take it on NVIDIA too; the
+// others keep theirs, with the players' shader caches. And a fault no list knows about: exec.c alt_forms_note writes down the
+// programs that were in flight (cache/shader_forms.txt) and each takes its other form from the next start on.
+static const uint64_t nv_nested[] = {
+    0x36d4490c2adee991ull, 0x03115cdd44685e20ull,   // (a fragment and a vertex shader with flags, in the arena too)
+    0xf2ae360d79000aaeull, 0x2adebcf5fcd2115eull, 0xef96fd5dde13d4d7ull, 0x10d4fb0ed9188fa7ull, 0x45b168ddceae41d5ull,
+    0xcf02574e9c9ef7d7ull, 0x4a5d816f972da84dull, 0x0bca4969f61abe45ull, 0x73180b1bb9f8637bull, 0x25073d5f24274e7dull,
+    0xf0a9f66d2b9f8bd1ull, 0x92d940daddc5aea6ull, 0x34888e38fcefb307ull, 0x5147e6d5b9e44b18ull, 0xf593014ce773d3d7ull,
+    0x50485a38b4c27689ull, 0x5ae57f1a1dcce1c9ull, 0x8e506ed8d47b3772ull, 0xda0f16055e0be2fbull, 0x5f6731ed5a6f2f66ull,
+    0x4216df61ddef58adull, 0xc83141b6e7941be6ull, 0x11ca901ad2770d47ull};
+bool maxwell_forms;   // the choice above is on (device.c: NVIDIA, no LARECOMP_SHADER_PLAIN)
+static const uint64_t *alt_h;
+static int alt_n;
+void maxwell_other_forms(const uint64_t *h, int n) { alt_h = h; alt_n = n; }   // (before the first translation; h stays there)
+static MAXWELL_TLS int plain_now;   // maxwell_plain, for the program being translated
+static int form_of(const uint8_t *blob, size_t max_size, int stage) {
+    if (!maxwell_forms || maxwell_plain || max_size <= 0x30) return maxwell_plain;
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0, n = max_size >= 0x230 ? 0x200 : max_size - 0x30; i < n; i++) { h ^= blob[0x30 + i]; h *= 0x100000001B3ull; }
+    bool nested = stage == STAGE_COMPUTE;
+    for (size_t i = 0; i < sizeof nv_nested / sizeof nv_nested[0]; i++) nested |= h == nv_nested[i];
+    for (int i = 0; i < alt_n; i++) if (h == alt_h[i]) return nested ? 0 : 2;
+    return nested ? 2 : 0;
+}
 // Why the last flat_plan said no (tools/shadertool.c statistics): reason + the pc where it was found.
 static MAXWELL_TLS const char *maxwell_flat_why;
 static MAXWELL_TLS uint32_t maxwell_flat_why_pc;
@@ -2842,7 +2869,7 @@ static bool flat_plan(const uint64_t *code, size_t end, const uint8_t *label, ui
         if (is_bra) {
             int64_t t = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
             if (t < 8 || (size_t)(t / 8) >= end) FLAT_NO("BRA out of range", pc);
-            else if (t <= pc && (!maxwell_plain || t == pc)) FLAT_NO("backward BRA", pc);
+            else if (t <= pc && (!plain_now || t == pc)) FLAT_NO("backward BRA", pc);
             else if (t <= pc) {   // a loop: [target, here]
                 int k = 0;
                 while (k < *nlp && lp[k].head != t / 8) k++;
@@ -3069,6 +3096,7 @@ static void nest_seq(Ctx *c, Nest *x, int b, int stop, int k, bool dry) {
 ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
     ShaderInfo *info = calloc(1, sizeof *info);
     info->stage = stage;
+    plain_now = form_of(blob, max_size, stage);
     Ctx *c = calloc(1, sizeof *c);
     c->info = info;
     c->key = key;
@@ -3205,15 +3233,15 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             c->flat = true;
             c->minpc = false;
             c->branchy = false;
-            nested = maxwell_plain == 2 && nest_plan(c, &nest, (const uint64_t *)code, end, bstart, annotate);
-            if (maxwell_plain == 2 && !nested) maxwell_flat_why = "nested: a block two sides share, or a loop with three exits";
+            nested = plain_now == 2 && nest_plan(c, &nest, (const uint64_t *)code, end, bstart, annotate);
+            if (plain_now == 2 && !nested) maxwell_flat_why = "nested: a block two sides share, or a loop with three exits";
             for (size_t i = 1; i < end && !nested; i++)   // (the block flags, declared ahead of the first block)
                 if (bstart[i] && i % 4 && (i > 1 || (c->flat_nloop && c->flat_loop[0].head == 1)))
                     sp(&c->body, "  bool f_%u = %s;\n", (uint32_t)(i * 8), i == 1 ? "true" : "false");
         }
     }
     int in_loop = 0, loops[FLAT_LOOPS];   // (flat) the loops around the current block, by index, outer ones first
-    c->lmem_vars = maxwell_plain && c->glsl;
+    c->lmem_vars = plain_now && c->glsl;
     for (size_t i = 0; i < end && c->lmem_vars; i++) {
         uint64_t w = i % 4 ? ((const uint64_t *)code)[i] : 0, op = w & 0xfff8000000000000ull;
         if ((op == 0xef40000000000000ull || op == 0xef50000000000000ull) && bits(w, 8, 8) != RZ) c->lmem_vars = false;

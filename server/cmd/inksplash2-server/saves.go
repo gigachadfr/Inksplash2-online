@@ -154,6 +154,20 @@ func saveKept(v []saveVersion, now time.Time) (keep, gone []saveVersion) {
 	return
 }
 
+func unpacked(d []byte, size int) ([]byte, error) {
+	if len(d) == size {
+		return d, nil
+	}
+	z, err := zlib.NewReader(bytes.NewReader(d))
+	if err != nil {
+		return nil, err
+	}
+	if d, err = io.ReadAll(io.LimitReader(z, int64(size)+1)); err == nil && len(d) != size {
+		err = errors.New("another size")
+	}
+	return d, err
+}
+
 // checkSave: a file the launcher could put back
 func checkSave(b []byte) error {
 	bad := errors.New("not a save")
@@ -181,14 +195,9 @@ func checkSave(b []byte) error {
 		}
 		d := make([]byte, stored)
 		io.ReadFull(r, d)
-		if stored != size {
-			z, err := zlib.NewReader(bytes.NewReader(d))
-			if err != nil {
-				return bad
-			}
-			if d, err = io.ReadAll(io.LimitReader(z, int64(size)+1)); err != nil || len(d) != int(size) {
-				return bad
-			}
+		d, err := unpacked(d, int(size))
+		if err != nil {
+			return bad
 		}
 		if filepath.Base(p) == "save.dat" {
 			if size != saveDatSize || len(bytes.Trim(d, "\x00")) == 0 {
@@ -282,7 +291,9 @@ func (w *Web) saveRoutes(mux *http.ServeMux) {
 			return
 		}
 		log.Printf("[save] pid %d: version %d (%d KB)", me.PID, v.Rev, (len(b)+1023)/1024)
-		appAnswer(rw, r, state(me.PID), nil)
+		now := state(me.PID)
+		w.guardVersion(me.PID, v, b) // (a put-right one comes after this one: the launcher sees a newer version and takes it)
+		appAnswer(rw, r, now, nil)
 	}))
 	mux.HandleFunc("DELETE /api/app/save", need(func(rw http.ResponseWriter, r *http.Request, me *Account) {
 		w.saves.mu.Lock()

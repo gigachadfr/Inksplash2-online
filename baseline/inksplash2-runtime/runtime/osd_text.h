@@ -10,6 +10,7 @@ enum OsdText {
     OT_TOUCH, OT_TOUCH_H, OT_GYRO_PHONE_H, OT_FPS_PHONE_H,   // (the Android app)
     OT_SHADERS, OT_COMPILING,   // (hle_osd.cpp: %d: percent; how many are left)
     OT_CHAT, OT_CHAT_H, OT_CHAT_TEXT, OT_CHAT_GIFS, OT_CHAT_ALL, OT_CHAT_MATCH, OT_CHAT_N, OT_CHAT_SAY, OT_CHAT_SAY_MATCH, OT_CHAT_WAIT, OT_CHAT_SIGN, OT_CHAT_EMPTY, OT_CHAT_SLOW, OT_CHAT_SILENCED, OT_CHAT_BAD, OT_CHAT_MUTE, OT_CHAT_SHOW, OT_CHAT_MUTED, OT_CHAT_DEL, OT_CHAT_SILENCE, OT_CHAT_NEW, OT_CHAT_HINT, OT_GIF_FAVS, OT_GIF_NONE, OT_GIF_OFF, OT_GIF_NOFAV, OT_GIF_PASTE, OT_GIF_ADDED, OT_GIF_FAV, OT_GIF_UNFAV,   // (hle_chat.cpp)
+    OT_SAVE_FIXED,   // (hle_saveguard.cpp)
     OT_COUNT
 };
 static const char* const kOsdText[OT_COUNT][8] = {
@@ -127,4 +128,8 @@ static const char* const kOsdText[OT_COUNT][8] = {
     {"GIF ajoutés aux favoris : %d", "GIFs added to the favourites: %d", "GIFs zu den Favoriten hinzugefügt: %d", "GIF aggiunte ai preferiti: %d", "GIF añadidos a favoritos: %d", "Gifs aan de favorieten toegevoegd: %d", "Добавлено GIF в избранное: %d", "お気に入りに追加したGIF：%d"},
     {"Ajouter aux favoris", "Add to favourites", "Zu Favoriten", "Aggiungi ai preferiti", "Añadir a favoritos", "Aan favorieten toevoegen", "В избранное", "お気に入りに追加"},
     {"Retirer des favoris", "Remove from favourites", "Aus Favoriten entfernen", "Togli dai preferiti", "Quitar de favoritos", "Uit favorieten verwijderen", "Убрать из избранного", "お気に入りから削除"},
+    {"Sauvegarde modifiée : ce qui ne venait pas du jeu a été retiré. L'ancienne est gardée.", "Edited save: what did not come from the game was removed. The old one is kept.",
+     "Bearbeiteter Spielstand: Was nicht aus dem Spiel stammt, wurde entfernt. Der alte bleibt erhalten.", "Salvataggio modificato: ciò che non veniva dal gioco è stato rimosso. Il vecchio è conservato.",
+     "Partida modificada: se ha quitado lo que no venía del juego. La anterior se conserva.", "Bewerkte save: wat niet uit de game kwam, is verwijderd. De oude blijft bewaard.",
+     "Изменённое сохранение: всё, что получено не в игре, убрано. Старое сохранено.", "セーブデータが改変されていたため、ゲーム外で得たものを取り除きました。元のデータは保存されています。"},
 };

@@ -15,6 +15,7 @@ extern "C" int vk_precompile_recorded_progress(int* done, int* total);   // exec
 extern "C" int vk_shader_backlog(void);   // exec.c: the game's shader work queued or running
 extern "C" int vk_precompile_warmup_progress(int* done, int* total);     // exec.c, INKSPLASH_WARMUP only
 const char* osd_menu_hint();                                              // hle_menu.cpp: how to open it, until it was opened once
+const char* saveguard_notice();                                           // hle_saveguard.cpp
 const char* osd_text(int t);                                              // hle_menu.cpp: osd_text.h, in the language of the game
 
 // one rendered text block (banner, fps readout)
@@ -74,6 +75,7 @@ extern "C" const uint32_t* osd_banner(int target_h, int* w, int* h, uint32_t* ge
             t = b;
         }
     }
+    if (t.empty()) if (const char* m = saveguard_notice()) t = m;
     if (t.empty()) if (const char* m = osd_menu_hint()) t = m;
     if (off || t.empty()) return nullptr;
     int fh = target_h / 34 < 14 ? 14 : target_h / 34;

@@ -567,6 +567,7 @@ func (s *newsStore) add(title, text string) (newsItem, error) {
 func (w *Web) openApp(data string) {
 	w.news = &newsStore{path: filepath.Join(data, "news.json")}
 	w.saves = &saveStore{dir: filepath.Join(data, "saves")}
+	w.guard = openGuard(data)
 	w.telemetry = &telemetryStore{dir: filepath.Join(data, "telemetry")}
 	w.chat = openChat(w, data)
 }

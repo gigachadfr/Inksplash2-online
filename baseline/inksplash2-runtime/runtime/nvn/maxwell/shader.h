@@ -90,6 +90,8 @@ extern const char maxwell_build_stamp[];  // compile date + time of translate.c
 // memory as variables instead of an array. Set once, before the first translation (exec.c); off = the GLSL as it always was, so
 // NVIDIA's players keep their shader caches.
 extern int maxwell_plain;
+extern bool maxwell_forms;   // some programs take the nested form there all the same (translate.c nv_nested)
+void maxwell_other_forms(const uint64_t *h, int n);
 extern bool maxwell_nvidia;  // NVIDIA's proprietary driver (device.c): per-program form choices (translate.c nv_pcloop)
 // Device window (Vulkan, 0 = off): addresses [gmem_base + gmem_size, + maxwell_gdev_size) index the buffer at
 // GDEV_BUFFER_INDEX, VRAM copies of the storage buffers shaders write (exec.c gdev_*; run95: RED atomics into the

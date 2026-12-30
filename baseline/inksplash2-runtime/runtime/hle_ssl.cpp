@@ -436,6 +436,12 @@ HLE_AS(nsd_Resolve, "_ZN2nn3nsd7ResolveEPNS0_4FqdnERKS1_") {
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+std::string inks_sha256(const std::string& s) {   // (hle_saveguard.cpp)
+    unsigned char h[EVP_MAX_MD_SIZE]; unsigned n = 0; char b[3]; std::string o;
+    EVP_Digest(s.data(), s.size(), h, &n, EVP_sha256(), nullptr);
+    for (unsigned i = 0; i < n; i++) { snprintf(b, sizeof b, "%02x", h[i]); o += b; }
+    return o;
+}
 int inks_api(const char* method, const char* path, const std::string& token, const std::string& body, std::string* resp) {
     const char* host = server_host();
     const char* ip = getenv("INKSPLASH_SERVER_IP");

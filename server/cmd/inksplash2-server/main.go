@@ -35,6 +35,10 @@ func main() {
 		cmdFestBuild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "saveguard" {
+		cmdSaveGuard(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "friends-all" {
 		cmdFriendsAll(os.Args[2:])
 		return

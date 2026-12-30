@@ -145,3 +145,13 @@ Un chat texte avec GIF, à droite de l'image du jeu (`runtime/hle_chat.cpp`, ser
   garde les GIF favoris, les joueurs masqués et les comptes muets.
 - Le journal dit quand un jeu annonce un match que le serveur ne reconnaît pas (`says a battle is on`), avec le mode de
   la session : c'est ainsi que se règle `inMatches`.
+
+## 11. Sauvegardes modifiées
+Au démarrage du jeu et à chaque sauvegarde envoyée par le launcher, le serveur compare `save.dat` à ce que le compte avait avant (`saveguard.go`). Une sauvegarde
+connue passe tout de suite. Une inconnue (hors ligne, copie de secours) passe aussi, sauf si elle contient ce que personne n'a pu gagner entre-temps : seules ces
+parties reviennent en arrière. Le journal du serveur l'écrit (`[guard]`), et la version d'origine reste chez le joueur (`userdata/save-before-fix/`).
+
+- Il faut `data/savekey.bin` (256 octets, la table de clés du format de sauvegarde). Elle n'est pas dans le dépôt. Sans elle, rien n'est comparé ni changé.
+- `data/saveguard/<pid>.json` : empreintes connues et résumé de la sauvegarde. Supprimer ce fichier fait repartir le compte de zéro.
+- `data/saves-edited/<pid>/` : versions en ligne écartées.
+- Une seule fois, serveur arrêté, après une copie de `data/saves` : `inksplash2-server saveguard -data data` (montre seulement), puis avec `-apply`.

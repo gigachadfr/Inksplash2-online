@@ -296,10 +296,14 @@ static void save_log_copy(void) {
 #endif
 }
 // After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log; then the log copy.
+static bool g_fault_mem;   // the driver named a bad read or write: not a shader's jump
 void vk_device_fault_report(void) {
+    extern bool maxwell_forms;
+    extern void vk_alt_forms_note(void);
     static int once;
     if (once++) return;
     if (g_fault_ext) fault_info();
+    if (maxwell_forms && !g_fault_mem) vk_alt_forms_note();
     extern void vk_compute_notes(void);
     vk_compute_notes();
     save_log_copy();
@@ -330,6 +334,7 @@ static void fault_info(void) {
     LOG("[vk] device fault: %s\n", info.description);
     static const char *const kind[] = {"none", "read invalid", "write invalid", "execute invalid", "ip unknown", "ip invalid", "ip valid"};
     for (uint32_t i = 0; i < c.addressInfoCount; i++) {
+        g_fault_mem |= addr[i].addressType == VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT || addr[i].addressType == VK_DEVICE_FAULT_ADDRESS_TYPE_WRITE_INVALID_EXT;
         LOG("[vk]   address %s %#llx (precision %#llx)\n", addr[i].addressType < 7 ? kind[addr[i].addressType] : "?",
             (unsigned long long)addr[i].reportedAddress, (unsigned long long)addr[i].addressPrecision);
         if (addr[i].reportedAddress) addr_lookup(addr[i].reportedAddress, addr[i].addressPrecision);
@@ -390,8 +395,12 @@ static void create_device(void) {
     maxwell_nvidia = drv.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     extern int maxwell_plain;   // (translate.c nest_plan: nested ifs and loops, no pc loop; NVIDIA's players keep theirs: same speed, compiled caches)
     { const char *e = getenv("LARECOMP_SHADER_PLAIN"); maxwell_plain = e ? atoi(e) : maxwell_nvidia ? 0 : 2; }
+    extern bool maxwell_forms;
+    extern void vk_alt_forms_load(void);
+    maxwell_forms = maxwell_nvidia && !getenv("LARECOMP_SHADER_PLAIN");
+    if (maxwell_forms) vk_alt_forms_load();
     LOG("[vk] game shaders: %s (LARECOMP_SHADER_PLAIN=%d)\n",
-        maxwell_plain == 2 ? "written as nested ifs and loops" : maxwell_plain ? "blocks with flags, loops as loops" : "loops in the pc form", maxwell_plain);
+        maxwell_plain == 2 ? "written as nested ifs and loops" : maxwell_plain ? "blocks with flags, loops as loops" : maxwell_forms ? "loops in the pc form, compute and a few others as nested ifs" : "loops in the pc form", maxwell_plain);
     LOG("[vk] driver %s %s%s\n", drv.driverName, drv.driverInfo, maxwell_nvidia ? " (NVIDIA shader-form list on)" : "");
     g_vk.gpl = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                gplp.graphicsPipelineLibraryFastLinking && !getenv("LARECOMP_NO_GPL");
