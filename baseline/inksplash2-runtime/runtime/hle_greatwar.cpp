@@ -316,12 +316,10 @@ void hook_f_73f994(Ctx* __restrict c) {
 }
 // The four players of the results (a ring of four: +0 where, +8 size, +0xc first, +0x10 how many): the first ones found, and the own
 // player only if there is room. A player above slot four saw somebody else in the own place. In: the own one, for the last.
-void hook_f_750404(Ctx* __restrict c) {
-    const u64 list = c->x[0];
-    const bool own_first = c->x[1] & 1;
-    f_750404_orig(c);
+void gw_own_in_four(Ctx* c, u64 list, bool own_first) {   // (also called in 74f1b4, which makes the list itself, twice: patches_main.txt)
+    if (g_crew <= 4) return;
     const s32 size = (s32)ld32(list + 8), first = (s32)ld32(list + 0xc), n = (s32)ld32(list + 0x10);
-    if (g_crew <= 4 || size < 1 || n != size || first < 0 || first >= size) return;
+    if (size < 1 || n != size || first < 0 || first >= size) return;
     const s32 slot = (s32)call(c, 0x760668);
     const u64 own = slot >= 0 && slot < kSlots ? call(c, 0x7605c0, (u64)slot) : 0;
     if (!own) return;
@@ -329,6 +327,12 @@ void hook_f_750404(Ctx* __restrict c) {
     const s32 last = (first + size - 1) % size;
     st64(ld64(list) + 8 * (u64)last, own);
     if (own_first) st32(list + 0xc, (u32)last);
+}
+void hook_f_750404(Ctx* __restrict c) {
+    const u64 list = c->x[0];
+    const bool own_first = c->x[1] & 1;
+    f_750404_orig(c);
+    gw_own_in_four(c, list, own_first);
 }
 void hook_f_7003e8(Ctx* __restrict c) {   // items: the host reads the ten (patches_main.txt), the others empty theirs
     const u64 self = c->x[0];

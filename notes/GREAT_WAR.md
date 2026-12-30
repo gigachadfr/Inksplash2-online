@@ -69,6 +69,9 @@ over the original's in memory when the game opens the file that holds them (`174
 
 **Results.** `73f994` writes a sheet of four players at the end of each wave; a game that does not find its own player on it gives no pay
 ("did nothing"). `750404` lists the four players of the results. Both hooked: still four, the own player always among them.
+`74f1b4` fills the page and makes the same list itself, twice: patched in `patches_main.txt` (`gw_own_in_four`).
+The golden eggs of each wave are cut to the number that appeared (+0x24 / +0x28 of the sheet): the two games showed different ones in
+the tests, where `finish.py` changes the counts and the host alone drops the test's eggs. To check in a real shift.
 
 **Not a fault.** A player who does nothing for about 45 s is thrown out by the game (error 0x494a8, asked at 75b10c).
 
