@@ -9272,7 +9272,7 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
 // image at (x, y), outside its rendering (device.c vk_frame_end). slot: an image each; gen: another number for other pixels.
 void vk_overlay_draw(int slot, const uint32_t *px, uint32_t w, uint32_t h, uint32_t gen, float x, float y, float alpha) {
     extern void vk_frame_resume(void);
-    static struct { TexBackend b; uint32_t gen; } ov[4];
+    static struct { TexBackend b; uint32_t gen; } ov[5];
     TexBackend *d = &ov[slot].b;
     bool fresh = false;
     if (!w || !h) return;

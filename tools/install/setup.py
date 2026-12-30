@@ -39,8 +39,9 @@ EXE = '.exe' if WIN else ''
 MANIFEST = json.load(open(os.path.join(HERE, 'manifest.json'), encoding='utf-8'))
 FILES = MANIFEST[OSKEY]['files']
 # game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>, hle_online.cpp): 36e150 is the online matching
-# sequence's cMatching state (matchmaking countdown), f4448c the Square's people lists (plaza posts of recent players)
-GEN_HOOKS = '36e150,f4448c'
+# sequence's cMatching state (matchmaking countdown), f4448c the Square's people lists (plaza posts of recent players); the others are
+# the Great War's (hle_greatwar.cpp), with the changes of tools/recomp/patches_main.txt. android.py gives the same list to the phone
+GEN_HOOKS = '36e150,f4448c,1b3ec8,64b140,64b2d4,715974,7003e8,36aa74,73c3fc,73f994,1491304,1745278,750404'
 
 CACHE = WORK = OUT = GAME_DIR = INSTALL = None
 INPUTS = {}          # --keys / --title-keys / --base / --update / --dlc
@@ -407,19 +408,21 @@ def lift(t, data):
     if done('gen') and not (os.path.isdir(os.path.join(gen, 'main')) and os.listdir(os.path.join(gen, 'main'))):
         os.remove(os.path.join(WORK, '.done_gen'))   # (an older setup.py deleted work/gen after building)
     g = os.path.join(TR, 'tools', 'recomp', 'gen.py')
-    gen_main = [py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main'), '--hook', GEN_HOOKS]
+    patches = os.path.join(TR, 'tools', 'recomp', 'patches_main.txt')
+    hooks = 'hooks ' + GEN_HOOKS + ' patches ' + hashlib.sha256(open(patches, 'rb').read()).hexdigest()
+    gen_main = [py, g, os.path.join(img, 'main'), os.path.join(img, 'funcs_main.json'), os.path.join(gen, 'main'), '--hook', GEN_HOOKS, '--patch', patches]
     if not done('gen', stamp):
         # regenerated in place: gen.py rewrites only the files whose code changed, so an update that fixes the recompiler
         # recompiles only the parts of the game it touches (rmtree made every player rebuild the whole game)
         run(gen_main, 'gen_main.log', env=env)
         run([py, g, os.path.join(img, 'sdk'), os.path.join(img, 'funcs_sdk.json'), os.path.join(gen, 'sdk'),
              '--base', '0x7180000000', '--prefix', 's', '--plt-all'], 'gen_sdk.log', env=env)
-        mark('gen', stamp + '\nhooks ' + GEN_HOOKS)
-    elif not done('gen', 'hooks ' + GEN_HOOKS + '\n'):
-        # only the hook list changed: regenerate main in place (gen.py rewrites only the files that change, so only
+        mark('gen', stamp + '\n' + hooks)
+    elif not done('gen', hooks + '\n'):
+        # only the hooks or the patches changed: regenerate main in place (gen.py rewrites only the files that change, so only
         # those are compiled again)
         run(gen_main, 'gen_main.log', env=env)
-        mark('gen', stamp + '\nhooks ' + GEN_HOOKS)
+        mark('gen', stamp + '\n' + hooks)
     return img, gen
 
 

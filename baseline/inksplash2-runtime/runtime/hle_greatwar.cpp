@@ -4,14 +4,36 @@
 // +0x38 team: 0 plays, 2 watches). When a shift is set up, 0x1b3ec8 gives the work clothes to the first four sheets and makes every
 // other one a spectator. Hooked (gen.py --hook 1b3ec8): the others stay in the crew, with the clothes of the slot they share.
 #include "hle.h"
+#include "osd_paint.h"
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 extern "C" void guest_call(Ctx* c, u64 addr);   // rt_main.cpp
+
+// An item on the ground remembers the last request of each of four players (+0x768): the host answers a request once. The slots above
+// shared the first place, and a player whose request met another's there got no answer, waited for it and never picked up anything again.
+// They have their own here (patches_main.txt 7052dc; emptied where the game empties the four).
+static std::mutex g_asked_m;
+static std::unordered_map<u64, std::array<u32, 6>> g_asked;
+u64 gw_item_asked(u64 item, u32 slot) {
+    std::lock_guard<std::mutex> l(g_asked_m);
+    const auto [it, fresh] = g_asked.try_emplace(item);
+    if (fresh) it->second.fill(~0u);
+    return (u64)(uintptr_t)&it->second[slot - 4];
+}
+void gw_item_new(u64 item) {
+    std::lock_guard<std::mutex> l(g_asked_m);
+    if (auto it = g_asked.find(item); it != g_asked.end()) it->second.fill(~0u);
+}
 
 namespace {
 constexpr u64 kCmn = 0x7102cfcf88ull, kSheet = 0x1a0;
@@ -160,15 +182,19 @@ void recv_more(Ctx* c, u64 self) {
         if (brought < now) call(c, 0x73d3ac, dir, (u64)i);
     }
 }
-// INKSPLASH_TEST_EGG=SLOT: the host drops a golden egg on this player every 5 s (what a dead boss does)
+// INKSPLASH_TEST_EGG=SLOT: the host drops a golden egg on this player every 5 s (what a dead boss does); "all": on everyone in turn
 void test_egg(Ctx* c) {
-    static const int slot = [] { const char* e = getenv("INKSPLASH_TEST_EGG"); return e ? std::clamp(atoi(e), 0, kSlots - 1) : -1; }();
+    static const bool all = [] { const char* e = getenv("INKSPLASH_TEST_EGG"); return e && !strcmp(e, "all"); }();
+    static int slot = [] { const char* e = getenv("INKSPLASH_TEST_EGG"); return e ? std::clamp(atoi(e), 0, kSlots - 1) : -1; }();
     static u32 last = 0;
     const u64 match = ld64(ld64(0x7102cfd910ull)), pm = players();
     if (slot < 0 || !match || own_slot() != 0) return;
     const u32 now = ld32(match + 0x454);
-    if (now < 1500 || (now >= last && now < last + 300)) return;
+    if (now < 1500 || (now >= last && now < last + (all ? 60 : 300))) return;
+    const u64 rule = ld64(0x7102daeac0ull);   // (between two waves the other games refuse it)
+    if (!rule || (int)ld32(rule + 0x34) < 300 || (int)ld32(rule + 0x34) > 5900) return;
     last = now;
+    if (all) slot = (slot + 1) % std::max(1, (int)ld32(pm + 0x624));
     const u64 list = ld64(pm + 0x638), who = slot < (int)ld32(pm + 0x624) ? ld64(list + 8 * (u64)slot) : 0;
     if (!who) return;
     Scratch m(c);
@@ -178,10 +204,39 @@ void test_egg(Ctx* c) {
     const u64 egg = call(c, 0x75eb88, m.at + 0x60, m.at, 1);
     printf("[gwar] test: a golden egg on slot %d: %s\n", slot, egg ? "dropped" : "refused");
 }
+// The icons of the players above slot four, next to the game's own four at the top of the screen (osd_crew below draws them)
+struct CrewNow { int first = 0, n = 0, own = -1, show = 0; float ink[3] = {}; struct { int state, egg; char name[8]; } who[kSlots] = {}; };
+std::mutex g_now_m;
+CrewNow g_now;
+std::atomic<long long> g_now_at{0};
+long long ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void look() {
+    CrewNow v;
+    const u64 rule = ld64(0x7102daeac0ull), pm = players(), pal = ld64(0x7102d5e4d0ull), used = pal ? ld64(pal + 0x30) : 0;
+    if (!rule || !pm) return;
+    v.show = (int)ld32(rule + 0x28) >= 0 && (int)ld32(rule + 0x34) > 0;   // (from the first wave's countdown to the end of the last)
+    v.first = 4; v.n = g_crew; v.own = (int)ld32(pm + 0x5c8);
+    for (u64 i = 0; used && i < 3; i++) v.ink[i] = std::clamp(ldf(used + 0x190 + 4 * i) * 1.2f, 0.f, 1.f);
+    for (int i = v.first; i < v.n; i++) {
+        const u64 s = sheet(i), n = numbers(i);
+        if (!s || !n) continue;
+        auto& w = v.who[i];
+        w.state = (int)ld32(n); w.egg = (int)ld32(n + 8) > 0;
+        u32 u = ld16(s + 0x16);   // the first letter of the name, as UTF-8
+        if (u >= 0xd800 && u < 0xdc00) u = 0x10000 + ((u - 0xd800) << 10) + (ld16(s + 0x18) - 0xdc00u);
+        char* o = w.name;
+        if (u < 0x80) { if (u >= 'a' && u <= 'z') u -= 32; *o++ = (char)u; }
+        else if (u < 0x800) { *o++ = (char)(0xc0 | u >> 6); *o++ = (char)(0x80 | (u & 63)); }
+        else if (u < 0x10000) { *o++ = (char)(0xe0 | u >> 12); *o++ = (char)(0x80 | (u >> 6 & 63)); *o++ = (char)(0x80 | (u & 63)); }
+        else { *o++ = (char)(0xf0 | u >> 18); *o++ = (char)(0x80 | (u >> 12 & 63)); *o++ = (char)(0x80 | (u >> 6 & 63)); *o++ = (char)(0x80 | (u & 63)); }
+    }
+    { std::lock_guard<std::mutex> l(g_now_m); g_now = v; }
+    g_now_at = ms();
+}
 void recv(Ctx* __restrict c) {   // (once a frame in a shift: what the other players sent)
     const u64 self = c->x[0];
     recv_orig(c);
-    if (g_crew > 4) recv_more(c, self);
+    if (g_crew > 4) { recv_more(c, self); look(); }
     test_egg(c);
     const u64 pm = players();
     if (!pm || !g_dummies) return;
@@ -207,6 +262,17 @@ void greatwar_install() {
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
 ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404);
+#ifdef __ANDROID__
+// The phone's game library (made on the PC) has them when it was made since the Great War: without them it is played as before
+#include <dlfcn.h>
+void greatwar_lib(void* lib) {
+    struct { const char* name; void (**to)(Ctx* __restrict); } all[] = {
+        {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
+    int found = 0;
+    for (auto& a : all) if (void* p = dlsym(lib, a.name)) { *a.to = (void (*)(Ctx* __restrict))p; found++; }
+    if (found != (int)std::size(all)) printf("[gwar] %d of %d functions in the game library: no Great War\n", found, (int)std::size(all));
+}
+#endif
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -454,7 +520,7 @@ void hook_f_36aa74(Ctx* __restrict c) {   // (the search is set up: +0 kind, +4 
 // Called by the game's controller reading (hle_hid.cpp), on its main thread.
 void gw_test_tick(Ctx* c) {
     static const bool on = [] { const char* e = getenv("INKSPLASH_TEST_GOTO"); return e && *e == '1'; }();
-    static bool gone = false;
+    static int gone = 0;   // (again when the game comes back to the Square: the notice after a cut connection does it)
     static int ticks = 0, scene = -1;
     if (!on) return;
     const u64 seq = ld64(ld64(0x7102cfeea0ull)), names = ld64(ld64(0x7102cfefc0ull)), all = ld64(ld64(0x7102cfcf88ull));
@@ -467,8 +533,8 @@ void gw_test_tick(Ctx* c) {
         scene = now; ticks = 0; *c = keep;
     }
     const char* e = getenv("INKSPLASH_TEST_GOTO_SCENE");
-    if (gone || now != (e ? atoi(e) : 16) || ++ticks < 1200) return;
-    gone = true;
+    if (gone > 2 || now != (e ? atoi(e) : 16) || ++ticks < 1200) return;
+    gone++; ticks = 0;
     for (u64 o : {0x3c8, 0x3cc, 0x3d0}) st32(all + o, ~0u);
     for (u64 o : {0x794, 0x784, 0x778, 0x77c, 0x788, 0x78c, 0x790, 0x75c, 0x76c, 0x140c}) st32(all + o, 0);
     st16(all + 0x798, 0); st8(all + 0x759, 0); st8(all + 0x792, 0); st32(all + 0x774, 1); st32(all + 0x738, 1);
@@ -504,4 +570,55 @@ void gw_test_why(Ctx* c, u64 me) {
     }
     printf(", last %d\n", (int)(call(c, 0x39954c) & 1));
     *c = keep;
+}
+
+// The row of icons goes on for the players above slot four. Render thread (device.c). In the picture of 1280 x 720 the game's own are
+// 48 apart, the fourth at 202, 142. rect: where the picture is in the window (fractions).
+extern "C" const uint32_t* osd_crew(int sw, int sh, const float rect[4], int* w, int* h, float* x, float* y, uint32_t* gen) {
+    static Canvas c;
+    static CrewNow drawn;
+    static float at = 0;
+    static uint32_t count = 0;
+    if (ms() - g_now_at > 400) return nullptr;
+    CrewNow v;
+    { std::lock_guard<std::mutex> l(g_now_m); v = g_now; }
+    if (!v.show || v.n <= v.first) return nullptr;
+    const float k = rect[3] * (float)sh / 720.f;
+    const int n = v.n - v.first;
+    if (k != at || !count || memcmp(&v, &drawn, sizeof v)) {
+        at = k; drawn = v; count++;
+        c.reset((int)ceilf((48 * n + 22) * k), (int)ceilf(62 * k));
+        c.box(0, 13 * k, (48 * n + 18) * k, 49 * k, 14 * k, {0.09f, 0.07f, 0.07f, 0.62f});
+        const Col ink = {v.ink[0], v.ink[1], v.ink[2], 1}, dark = {v.ink[0] * 0.32f, v.ink[1] * 0.32f, v.ink[2] * 0.32f, 1}, grey = {0.42f, 0.40f, 0.43f, 1};
+        for (int i = 0; i < n; i++) {
+            const auto& p = v.who[v.first + i];
+            const bool down = p.state == 2, me = v.first + i == v.own;
+            const float cx = (24 + 48 * (float)i) * k, cy = 31 * k;
+            // a squid: the pointed head, the body, the ends of the tentacles; first larger and dark (white for the own player), then in ink
+            for (int pass = 0; pass < 2; pass++) {
+                const float g = pass ? 0 : 2.6f * k;
+                const Col col = pass ? (down ? grey : ink) : me ? Col{1, 1, 1, 1} : down ? Col{0.12f, 0.11f, 0.12f, 1} : dark;
+                for (float t = 0; t <= 1; t += 1 / (15 * k)) {   // (the head, row by row)
+                    const float half = (t < 0.72f ? 19 * t / 0.72f : 19 - 13 * (t - 0.72f) / 0.28f) * k;
+                    c.line(cx - half, cy + (-22 + 19 * t) * k, cx + half, cy + (-22 + 19 * t) * k, 2.2f * k + 2 * g, col);
+                }
+                c.box(cx - 12.5f * k - g, cy - 6 * k - g, cx + 12.5f * k + g, cy + 13 * k + g, 5 * k + g, col);
+                for (int q = -1; q <= 1; q++) c.box(cx + (8.4f * (float)q - 4) * k - g, cy + 8 * k - g, cx + (8.4f * (float)q + 4) * k + g, cy + 20 * k + g, 4 * k + g, col);
+            }
+            const std::string name = p.name;
+            const float size = 17 * k, wide = osd_text_width(OF_BLACK, size, name);
+            c.text(OF_BLACK, size, cx - wide / 2 + 0.8f * k, cy + 1.8f * k, {0, 0, 0, 0.55f}, name);
+            c.text(OF_BLACK, size, cx - wide / 2, cy + 1 * k, down ? Col{0.78f, 0.77f, 0.79f, 1} : Col{1, 1, 1, 1}, name);
+            if (down) { c.line(cx - 14 * k, cy + 13 * k, cx + 14 * k, cy - 13 * k, 6 * k, {0.10f, 0.09f, 0.10f, 1}); c.line(cx - 14 * k, cy + 13 * k, cx + 14 * k, cy - 13 * k, 3.4f * k, {0.96f, 0.30f, 0.26f, 1}); }
+            if (p.egg) {   // a golden egg is carried (where the game shows it)
+                const float ex = cx - 2 * k, ey = cy + 20 * k, r = 9.5f * k;
+                c.box(ex - r, ey - r, ex + r, ey + r, r, {0.16f, 0.13f, 0.02f, 1});
+                c.box(ex - r + 1.4f * k, ey - r + 1.4f * k, ex + r - 1.4f * k, ey + r - 1.4f * k, r, {0.98f, 0.93f, 0.10f, 1}, {0.93f, 0.80f, 0.05f, 1});
+                c.box(ex - 2.6f * k, ey - 4.4f * k, ex + 2.6f * k, ey + 4.4f * k, 2.6f * k, {0.30f, 0.24f, 0.02f, 1});
+            }
+        }
+    }
+    *w = c.w; *h = c.h; *gen = count;
+    *x = rect[0] * (float)sw + 226 * k; *y = rect[1] * (float)sh + 111 * k;
+    return c.px.data();
 }

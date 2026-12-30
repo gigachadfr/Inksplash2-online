@@ -56,6 +56,7 @@ static const char* const *g_imp_names, * const *g_s_imp_names;
 static u64 g_ftab_count, g_imp_count, g_s_ftab_count, g_s_imp_count;
 extern void (*f_36e150_orig)(Ctx* __restrict);   // (hle_online.cpp: what its two hooks go on with)
 extern void (*f_f4448c_orig)(Ctx* __restrict);
+void greatwar_lib(void* lib);   // hle_greatwar.cpp
 static const char* game_lib_load() {   // null, or what is wrong
     const char* path = getenv("INKSPLASH_GAME_LIB");
     void* h = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : nullptr;
@@ -67,6 +68,7 @@ static const char* game_lib_load() {   // null, or what is wrong
     if (!get("g_ftab_init", g_ftab_init) || !get("g_ftab_count", n0) || !get("g_imp_names", g_imp_names) || !get("g_imp_count", n1) ||
         !get("g_s_ftab_init", g_s_ftab_init) || !get("g_s_ftab_count", n2) || !get("g_s_imp_names", g_s_imp_names) || !get("g_s_imp_count", n3) ||
         !get("_Z13f_36e150_origP3Ctx", f_36e150_orig) || !get("_Z13f_f4448c_origP3Ctx", f_f4448c_orig)) return dlerror();
+    greatwar_lib(h);
     g_ftab_count = *n0; g_imp_count = *n1; g_s_ftab_count = *n2; g_s_imp_count = *n3;
     return nullptr;
 }
