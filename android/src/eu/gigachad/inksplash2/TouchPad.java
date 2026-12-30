@@ -24,7 +24,7 @@ import android.view.WindowInsets;
  */
 final class TouchPad extends View implements SensorEventListener {
     // the console's buttons, by bit
-    static final int A = 0, B = 1, X = 2, Y = 3, RS = 5, L = 6, R = 7, ZL = 8, ZR = 9, PLUS = 10, MINUS = 11, LEFT = 12, UP = 13, RIGHT = 14, DOWN = 15, GEAR = 16;
+    static final int A = 0, B = 1, X = 2, Y = 3, RS = 5, L = 6, R = 7, ZL = 8, ZR = 9, PLUS = 10, MINUS = 11, LEFT = 12, UP = 13, RIGHT = 14, DOWN = 15, GEAR = 16, CHAT = 17;
 
     static native void mode(boolean on);
     static native void state(int buttons, int lx, int ly);
@@ -32,6 +32,9 @@ final class TouchPad extends View implements SensorEventListener {
     static native void tilt(float yaw, float pitch);
     static native void menu();
     static native boolean menuTouch(int what, float x, float y);
+    /** The text chat. 0: is there one to open, 1: open it, 2: close it (was it open?) */
+    static native boolean chat(int what);
+    static native void safe(int right);
 
     /** x, y, r in dp; x from the right edge when negative, y from the bottom edge when negative. aims: sliding on it turns the view. */
     private record Key(int bit, String text, float x, float y, float r, boolean aims) { }
@@ -39,7 +42,7 @@ final class TouchPad extends View implements SensorEventListener {
         new Key(ZR, "ZR", -78, -82, 42, true), new Key(ZL, "ZL", -174, -52, 35, true), new Key(R, "R", -164, -136, 28, true),
         new Key(B, "B", -76, -170, 30, true), new Key(RS, null, -244, -40, 26, true), new Key(A, "A", -52, -238, 25, false),
         new Key(X, "X", -112, -262, 22, false), new Key(Y, "Y", -138, -202, 22, false), new Key(PLUS, "+", -46, 34, 19, false),
-        new Key(MINUS, "\u2212", 46, 34, 19, false), new Key(L, "L", 104, 38, 21, false), new Key(GEAR, null, 160, 30, 16, false),
+        new Key(MINUS, "\u2212", 46, 34, 19, false), new Key(L, "L", 104, 38, 21, false), new Key(GEAR, null, 160, 30, 16, false), new Key(CHAT, null, 208, 30, 16, false),
     };
     private static final float DPAD_X = 66, DPAD_Y = 118, DPAD_R = 46, STICK = 54, STICK_X = 122, STICK_Y = -98;
     private static final float DEG_PER_DP = 0.27f;   // of the pad; the game turns the view about two and a half times that
@@ -111,6 +114,7 @@ final class TouchPad extends View implements SensorEventListener {
         DisplayCutout c = w.getDisplayCutout();
         left = c == null ? 0 : c.getSafeInsetLeft();
         right = c == null ? 0 : c.getSafeInsetRight();
+        safe((int) right);
         invalidate();
         return w;
     }
@@ -173,13 +177,16 @@ final class TouchPad extends View implements SensorEventListener {
         if (menuTouch(1, x, y)) { role[id] = F_MENU; invalidate(); return; }
         int best = NONE;
         float bestD = 1;
-        for (int k = 0; k < KEYS.length; k++) {   // (a finger is wide: a button counts a little beyond its edge, the nearest wins)
+        for (int k = 0; k < KEYS.length; k++) {
+            if (KEYS[k].bit == CHAT && !chat(0)) continue;
+            // (a finger is wide: a button counts a little beyond its edge, the nearest wins)
             float d = (float) Math.hypot(x - ax(KEYS[k].x), y - ay(KEYS[k].y)) / ((KEYS[k].r + 9) * dp);
             if (d < bestD) { bestD = d; best = k; }
         }
         if (best >= 0) {
             role[id] = best;
             if (KEYS[best].bit == GEAR) { release(); menu(); return; }
+            if (KEYS[best].bit == CHAT) { release(); chat(1); return; }
             if (KEYS[best].bit == ZL) {   // twice quickly: stays held (to swim with the thumb free), until the next touch
                 long t = android.os.SystemClock.uptimeMillis();
                 zlLock = !zlLock && t - zlTap < 300;
@@ -242,6 +249,7 @@ final class TouchPad extends View implements SensorEventListener {
     @Override protected void onDraw(Canvas c) {
         if (menuTouch(-1, 0, 0)) { postInvalidateDelayed(120); return; }   // (the settings are open: their panel is touched, nothing over it)
         for (Key k : KEYS) {
+            if (k.bit == CHAT && !chat(0)) continue;
             float x = ax(k.x), y = ay(k.y), r = k.r * dp;
             boolean held = k.bit < 16 && (down >> k.bit & 1) != 0;
             disc(c, x, y, r, held);
@@ -254,6 +262,15 @@ final class TouchPad extends View implements SensorEventListener {
             } else if (k.bit == RS) {
                 fill.setColor(ink);
                 c.save(); c.translate(x, y + r * 0.04f); c.scale(r * 0.56f, r * 0.56f); c.drawPath(star, fill); c.restore();
+            } else if (k.bit == CHAT) {   // a speech bubble, three points
+                fill.setColor(ink);
+                float w = r * 0.56f, h = r * 0.4f, o = y - r * 0.08f;
+                c.drawRoundRect(x - w, o - h, x + w, o + h, r * 0.22f, r * 0.22f, fill);
+                Path p = new Path();
+                p.moveTo(x - w * 0.6f, o + h * 0.7f); p.lineTo(x - w * 0.55f, o + h * 1.9f); p.lineTo(x + w * 0.15f, o + h * 0.8f); p.close();
+                c.drawPath(p, fill);
+                fill.setColor(0xff120e1e);
+                for (int i = -1; i <= 1; i++) c.drawCircle(x + i * w * 0.48f, o, r * 0.085f, fill);
             } else {   // the settings: three sliders
                 line.setColor(ink); fill.setColor(ink);
                 for (int i = -1; i <= 1; i++) {

@@ -98,6 +98,7 @@ public final class GameActivity extends SDLActivity {
     /** Back: go on, the game's settings, or the end of it. */
     private void pause() {
         if (asked != null && asked.isShowing()) return;
+        if (pad != null && TouchPad.chat(2)) return;   // (back: out of the chat first)
         asked = Ask.show(this, null, null, new String[] {getString(R.string.game_go_on), getString(R.string.game_settings), getString(R.string.game_quit)}, 0, i -> {
             if (i == 1) { TouchPad.menu(); pad.invalidate(); }
             if (i == 2) nativeSendQuit();   // (saves the shader cache and ends the process: device.c quick_exit_handler)

@@ -25,6 +25,7 @@ static const KbmAction kKbmActions[] = {
     {"plus", 1u << 10, "41"}, {"minus", 1u << 11, "23"},
     {"dup", 1u << 13, "82"}, {"ddown", 1u << 15, "81"}, {"dleft", 1u << 12, "80"}, {"dright", 1u << 14, "79"},
     {"free", 0, "65"},                     // the mouse becomes the touch screen, and back
+    {"chat", 0, "28"},                     // opens the text chat (hle_chat.cpp; also without keyboard / mouse play)
 };
 static const int kKbmActionCount = (int)(sizeof kKbmActions / sizeof *kKbmActions);
 static const int kKbmSlots = 2;            // keys per action

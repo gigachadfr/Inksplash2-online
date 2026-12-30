@@ -1067,8 +1067,11 @@ void vk_frame_end(const char *shot_path) {
         if (px) vk_overlay_draw(0, px, bw, bh, gen, (float)(bh / 2), (float)(sh - bh - bh / 2), 1);
         px = shim_fps_overlay() ? osd_fps(g_fps_text, sh, &bw, &bh, &gen) : NULL;
         if (px) vk_overlay_draw(1, px, bw, bh, gen, (float)(sw - bw - bh / 3), (float)(bh / 3), 1);
-        static uint32_t menu_gen;
+        extern const uint32_t *chat_frame(int sw, int sh, int *w, int *h, float *x, float *y, float *alpha, uint32_t *gen);
+        static uint32_t menu_gen, chat_gen;
         float x, y, a;
+        px = chat_frame(sw, sh, &bw, &bh, &x, &y, &a, &chat_gen);   // (the text chat, right)
+        if (px) vk_overlay_draw(3, px, bw, bh, chat_gen, x, y, a);
         px = osd_menu_frame(sw, sh, &bw, &bh, &x, &y, &a, &menu_gen);
         if (px) vk_overlay_draw(2, px, bw, bh, menu_gen, x, y, a);
     }

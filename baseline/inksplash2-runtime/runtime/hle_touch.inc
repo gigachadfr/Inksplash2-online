@@ -5,6 +5,9 @@
 #include <jni.h>
 extern "C" void osd_menu_toggle(void);   // hle_menu.cpp
 extern "C" bool osd_menu_mouse(int what, float x, float y);
+extern "C" int chat_phone(int what);     // hle_chat.cpp
+extern "C" bool chat_finger(int what, float x, float y);
+extern "C" void chat_safe(int right);
 static std::atomic<bool> g_touch_on{false};
 static std::atomic<u64> g_touch_down{0};
 static std::atomic<int> g_touch_lx{0}, g_touch_ly{0};
@@ -45,12 +48,15 @@ JNIEXPORT void JNICALL Java_eu_gigachad_inksplash2_TouchPad_drag(JNIEnv*, jclass
     if (g_aim_idle) g_rs_x = g_rs_x + dx * 2, g_rs_y = g_rs_y + dy * 2;
 }
 JNIEXPORT void JNICALL Java_eu_gigachad_inksplash2_TouchPad_tilt(JNIEnv*, jclass, jfloat yaw, jfloat pitch) {
-    if (g_live[LV_GYRO] > 0 && !osd_menu_is_open()) kbm_turn(yaw / 360, pitch / 360);
+    if (g_live[LV_GYRO] > 0 && !osd_menu_is_open() && !chat_is_open()) kbm_turn(yaw / 360, pitch / 360);
 }
 JNIEXPORT void JNICALL Java_eu_gigachad_inksplash2_TouchPad_menu(JNIEnv*, jclass) { osd_menu_toggle(); }
-// the settings menu is open: the finger is its mouse. what: 0 moved, 1 down, 2 up; window pixels
+// the text chat. what: 0 is there one, 1 open it, 2 close it (true: it was open)
+JNIEXPORT jboolean JNICALL Java_eu_gigachad_inksplash2_TouchPad_chat(JNIEnv*, jclass, jint what) { return chat_phone(what) != 0; }
+JNIEXPORT void JNICALL Java_eu_gigachad_inksplash2_TouchPad_safe(JNIEnv*, jclass, jint right) { chat_safe(right); }
+// the settings menu is open: the finger is its mouse; or the chat's. what: 0 moved, 1 down, 2 up; window pixels
 JNIEXPORT jboolean JNICALL Java_eu_gigachad_inksplash2_TouchPad_menuTouch(JNIEnv*, jclass, jint what, jfloat x, jfloat y) {
-    if (!osd_menu_is_open()) return false;
+    if (!osd_menu_is_open()) return chat_finger(what, x, y);
     if (what >= 0) { if (what == 1) osd_menu_mouse(0, x, y); osd_menu_mouse(what, x, y); }
     return true;
 }

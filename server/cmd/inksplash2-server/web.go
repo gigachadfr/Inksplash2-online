@@ -62,6 +62,7 @@ type Web struct {
 	news       *newsStore      // (app.go: the launcher's news)
 	saves      *saveStore      // (saves.go)
 	telemetry  *telemetryStore // (telemetry.go)
+	chat       *chatHub        // (chat.go)
 }
 
 type device struct {
@@ -138,6 +139,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/coop/replay", w.uploadCoop)         // (coopreplay.go: a Salmon Run shift, recorded by the game)
 	mux.HandleFunc("POST /api/schedule/report", w.scheduleReport) // (ranked.go: Ranked / League as the game drew them)
 	mux.HandleFunc("GET /api/avatar/{nsa}", w.avatar)
+	mux.HandleFunc("GET "+chatPath, func(rw http.ResponseWriter, r *http.Request) { // (chat.go)
+		if w.chat == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.chat.serve(rw, r)
+	})
 	mux.HandleFunc("GET /bcat/{dir}/{file}", w.bcatFile)
 	mux.HandleFunc("/v1/NX/", w.coral) // (Coral: the NSO app game API, api-lp1.znc)
 	w.siteRoutes(mux)                  // (site.go: the website)

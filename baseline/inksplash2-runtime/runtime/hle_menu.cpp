@@ -27,10 +27,12 @@ void shim_request_fullscreen(bool fs);
 void inksplash_input_lost(void);            // hle_kbm.inc: every key up
 double vk_display_rate(void);               // nvn/vulkan/device.c
 bool vk_redraw_possible(void);
+void chat_open_pad(void);                   // hle_chat.cpp
+void chat_close(void);
 }
 
 // ---------------------------------------------------------------- the settings
-volatile float g_live[LV_COUNT] = {1, 0, -1, 0, -1, 0, 2, 1, 1, 0.35f, 1, 1};
+volatile float g_live[LV_COUNT] = {1, 0, -1, 0, -1, 0, 2, 1, 1, 0.35f, 1, 1, 2};
 
 enum Kind { K_CHOICE, K_TOGGLE, K_SLIDER };
 struct Opt { const char* val; float v; OsdText text; const char* lit; };   // lit: shown as it is, or `text`
@@ -64,6 +66,8 @@ static const std::vector<Row>& rows() {
 #endif
         {"INKSPLASH_RUMBLE", LV_RUMBLE, K_SLIDER, OT_RUMBLE, OT_RUMBLE_H, {}, 0, 4, 0.1f, "%.0f %%", 100},
         {"INKSPLASH_VOLUME", LV_VOLUME, K_SLIDER, OT_VOLUME, OT_VOLUME_H, {}, 0, 2, 0.05f, "%.0f %%", 100},
+        {"INKSPLASH_CHAT", LV_CHAT, K_CHOICE, OT_CHAT, OT_CHAT_H,
+         {{"0", 0, OT_OFF, nullptr}, {"1", 1, OT_CHAT_TEXT, nullptr}, {"2", 2, OT_CHAT_GIFS, nullptr}}, 0, 0, 0, "", 1},
     };
     return v;
 }
@@ -136,6 +140,7 @@ static struct SettingsLoad {
         g_live[LV_STICK_SPEED] = num("INKSPLASH_STICK_GYRO_SPEED", 0.35f);
         g_live[LV_RUMBLE] = std::min(4.0f, std::max(0.0f, num("INKSPLASH_RUMBLE", 1)));
         g_live[LV_VOLUME] = num("INKSPLASH_VOLUME", 1);
+        g_live[LV_CHAT] = num("INKSPLASH_CHAT", 2);
         if (n) printf("[settings] %d from %s\n", n, settings_path().c_str());
     }
 } g_settings_load;
@@ -179,7 +184,8 @@ static int lang() {
     return l;
 }
 static const char* tx(OsdText t) { return kOsdText[t][lang()]; }
-const char* osd_text(int t) { return tx((OsdText)t); }   // (hle_osd.cpp)
+const char* osd_text(int t) { return tx((OsdText)t); }   // (hle_osd.cpp, hle_chat.cpp)
+int osd_lang() { return lang(); }
 static int tab_from(int t) { return t ? TAB_FIRST : 0; }
 static int tab_rows(int t) { return t ? (int)rows().size() - TAB_FIRST : TAB_FIRST; }
 static Row const& cur_row() { return rows()[(size_t)(tab_from(g_tab) + g_row[g_tab])]; }
@@ -241,7 +247,7 @@ static void set_open(bool on, bool keys) {
     g_gen++;
     printf("[settings] menu %s\n", on ? "opened" : "closed");
     if (on && g_file.emplace("menu_seen", "1").second) g_dirty_at = now_s();
-    if (on) inksplash_input_lost();
+    if (on) { inksplash_input_lost(); chat_close(); }
     else if (g_dirty_at) { g_dirty_at = 0; settings_save(); }
 }
 static void keys_used(bool k) { if (g_keys != k) { g_keys = k; g_gen++; } }
@@ -276,7 +282,7 @@ extern "C" void osd_menu_rate(double fps) {   // the pictures shown per second (
 // hle_hid.cpp host_input, on each input refresh. True while the menu has the controller: the game then sees nothing.
 // + and - are held back for up to 70 ms when one is pressed alone: the other may follow, and the game would have opened its own menu.
 extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly) {
-    const uint64_t A = 1u << 0, B = 1u << 1, L = 1u << 6, R = 1u << 7, Plus = 1u << 10, Minus = 1u << 11, Left = 1u << 12, Up = 1u << 13,
+    const uint64_t A = 1u << 0, B = 1u << 1, Y = 1u << 3, L = 1u << 6, R = 1u << 7, Plus = 1u << 10, Minus = 1u << 11, Left = 1u << 12, Up = 1u << 13,
                    Right = 1u << 14, Down = 1u << 15, both = Plus | Minus;
     static uint64_t was, late, pulse, swallow;   // late: held back; pulse: a short press handed over; swallow: not the game's until released
     static double late_at, pulse_to, held_at, next;
@@ -317,7 +323,8 @@ extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly) {
     if (pr & A) change(cur_row(), 1, true);
     if (pr & L) set_tab(0);
     if (pr & R) set_tab(1);
-    if (pr & B) { set_open(false, false); swallow = raw; }
+    if (pr & (B | Y)) { set_open(false, false); swallow = raw; }
+    if ((pr & Y) && g_live[LV_CHAT] > 0) chat_open_pad();
     return true;
 }
 // shim_sdl3.c, window thread. True: the key is the menu's, not the game's. sc: SDL scancode.
@@ -380,6 +387,17 @@ extern "C" bool osd_menu_mouse(int what, float x, float y) {
 
 // ---------------------------------------------------------------- the painter (osd_paint.h)
 struct Face { stbtt_fontinfo fi; bool ok = false; float em = 1; };
+const std::vector<uint8_t>& osd_game_font();   // hle_chat.cpp
+static Face* game_face() {   // (read when a text first needs it: the players' messages)
+    static Face* const f = [] {
+        Face* a = new Face;
+        const std::vector<uint8_t>& d = osd_game_font();
+        a->ok = !d.empty() && stbtt_InitFont(&a->fi, d.data(), 0) != 0;
+        if (a->ok) a->em = stbtt_ScaleForMappingEmToPixels(&a->fi, 1);
+        return a;
+    }();
+    return f;
+}
 static Face* face(int i) {   // OsdFont, 3: Japanese
     static Face f[4];
     static const bool made = [] {
@@ -411,6 +429,7 @@ static const Glyph& glyph(OsdFont f, float size, uint32_t c) {   // (render thre
     Face* a = face(f);
     int i = a->ok ? stbtt_FindGlyphIndex(&a->fi, (int)c) : 0;
     if (!i) { Face* j = face(3); int q = j->ok ? stbtt_FindGlyphIndex(&j->fi, (int)c) : 0; if (q) a = j, i = q; }
+    if (!i && c >= 0x80) { Face* j = game_face(); int q = j->ok ? stbtt_FindGlyphIndex(&j->fi, (int)c) : 0; if (q) a = j, i = q; }
     if (a->ok) {
         const float s = a->em * size;
         int adv = 0, lsb = 0;
@@ -456,6 +475,20 @@ float Canvas::text(OsdFont f, float size, float x, float y, Col c, const std::st
 // ---------------------------------------------------------------- the panel (render thread)
 static const Col kText{0.965f, 0.949f, 0.988f, 1}, kDim{0.70f, 0.66f, 0.79f, 1}, kWhite{1, 1, 1, 1}, kPink{1, 0.31f, 0.64f, 1}, kPurple{0.56f, 0.42f, 1, 1};
 static Col g_ink{0.776f, 0.957f, 0.196f, 1}, g_ink2{0.27f, 0.93f, 0.55f, 1};   // the launcher's ink colour (INKSPLASH_MENU_INK=RRGGBB,RRGGBB)
+void osd_ink(Col* a, Col* b) {   // (the launcher's choice, read once)
+    static const bool read = [] {
+        unsigned p[3], q[3];
+        const char* e = getenv("INKSPLASH_MENU_INK");
+        if (e && sscanf(e, "%2x%2x%2x,%2x%2x%2x", p, p + 1, p + 2, q, q + 1, q + 2) == 6) {
+            g_ink = {p[0] / 255.f, p[1] / 255.f, p[2] / 255.f, 1};
+            g_ink2 = {q[0] / 255.f, q[1] / 255.f, q[2] / 255.f, 1};
+        }
+        return true;
+    }();
+    (void)read;
+    if (a) *a = g_ink;
+    if (b) *b = g_ink2;
+}
 static Col on_ink(Col c) { return c.r * 0.30f + c.g * 0.59f + c.b * 0.11f > 0.52f ? Col{0.07f, 0.05f, 0.11f, 1} : kWhite; }
 
 static std::vector<std::string> wrap(OsdFont f, float size, const std::string& s, float most) {
@@ -634,7 +667,8 @@ static void paint(Canvas& c, float k) {
     } else {
         x += hint(c, k, x, fy, nullptr, tx(OT_CHANGE));
         x += hint(c, k, x, fy, "L R", tx(OT_TAB));
-        hint(c, k, x, fy, "B", tx(OT_CLOSE));
+        x += hint(c, k, x, fy, "B", tx(OT_CLOSE));
+        if (g_live[LV_CHAT] > 0) hint(c, k, x, fy, "Y", tx(OT_CHAT));
     }
 }
 
@@ -652,19 +686,10 @@ extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float*
     static Canvas c;
     static uint32_t seen;
     static float was_k;
-    static bool ink = false;
     std::lock_guard<std::mutex> l(g_mu);
     const float d = (float)(now_s() - g_moved);
     if (!g_open && (d > 0.14f || c.px.empty())) return nullptr;
-    if (!ink) {
-        ink = true;
-        unsigned a[3], b[3];
-        const char* e = getenv("INKSPLASH_MENU_INK");
-        if (e && sscanf(e, "%2x%2x%2x,%2x%2x%2x", a, a + 1, a + 2, b, b + 1, b + 2) == 6) {
-            g_ink = {a[0] / 255.f, a[1] / 255.f, a[2] / 255.f, 1};
-            g_ink2 = {b[0] / 255.f, b[1] / 255.f, b[2] / 255.f, 1};
-        }
-    }
+    osd_ink(nullptr, nullptr);
     float k = std::min(sh / 1080.0f, sw / 1920.0f);
     k = k < 0.62f ? 0.62f : k;
 #ifdef __ANDROID__   // (for fingers; and beside the camera's hole)

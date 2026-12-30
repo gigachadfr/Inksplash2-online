@@ -135,9 +135,9 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	web.routes(mux)
-	// one listener: WebSocket upgrades are NEX (PRUDP Lite), but for the relay of send.go; everything else is the web side
+	// one listener: WebSocket upgrades are NEX (PRUDP Lite), but for the relay of send.go and the chat; the rest is the web side
 	root := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !strings.HasPrefix(r.URL.Path, "/api/app/send/") {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !strings.HasPrefix(r.URL.Path, "/api/app/send/") && r.URL.Path != chatPath {
 			srv.ServeHTTP(rw, r)
 			return
 		}

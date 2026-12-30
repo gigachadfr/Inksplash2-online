@@ -14,6 +14,7 @@ enum {
     LV_STICK_SPEED,   // INKSPLASH_STICK_GYRO_SPEED
     LV_RUMBLE,        // INKSPLASH_RUMBLE
     LV_VOLUME,        // INKSPLASH_VOLUME
+    LV_CHAT,          // INKSPLASH_CHAT: 0 off, 1 text only, 2 with GIFs
     LV_COUNT
 };
 #ifdef __cplusplus

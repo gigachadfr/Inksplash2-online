@@ -455,7 +455,7 @@ void tab_keys() {
     hint_line(g_wait == W_KEY ? TF("keys.wait", label(g_action).c_str()) : "", "keys.hint");
     static const char* const groups[][8] = {{"keys.move", "up", "down", "left", "right", "walk", "jump", "squid"},
                                             {"keys.fight", "shoot", "sub", "special", "camera", "map"},
-                                            {"keys.menus", "confirm", "l", "plus", "minus", "free"},
+                                            {"keys.menus", "confirm", "l", "plus", "minus", "free", "chat"},
                                             {"keys.dpad", "dup", "ddown", "dleft", "dright"}};
     static const ImVec4* cols[] = {&COL_ORANGE, &COL_PINK, &COL_CYAN, &COL_PURPLE};
     int nk = 0;

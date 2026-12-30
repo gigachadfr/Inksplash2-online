@@ -15,14 +15,18 @@ static inline Col col_a(Col c, float a) { c.a *= a; return c; }
 enum OsdFont { OF_REG, OF_BOLD, OF_BLACK, OF_COUNT };
 float osd_text_width(OsdFont f, float size, const std::string& s);
 uint32_t osd_utf8(const char*& p, const char* e);   // the next character
+void osd_ink(Col* a, Col* b);                       // the launcher's ink colour (INKSPLASH_MENU_INK)
+int osd_lang();                                     // column of osd_text.h
 
 struct Canvas {
     int w = 0, h = 0;
+    int left = 0, top = 0, right = 1 << 30, bottom = 1 << 30;   // nothing is painted outside (clip)
     std::vector<uint32_t> px;   // R G B A bytes, premultiplied
-    void reset(int w_, int h_) { w = w_; h = h_; px.assign((size_t)w * h, 0); }
+    void reset(int w_, int h_) { w = w_; h = h_; px.assign((size_t)w * h, 0); clip(0, 0, 1 << 30, 1 << 30); }
+    void clip(float x0, float y0, float x1, float y1) { left = x0 > 0 ? (int)x0 : 0; top = y0 > 0 ? (int)y0 : 0; right = (int)x1; bottom = (int)y1; }
     void put(int x, int y, const Col& c, float cov) {
         const float a = c.a * cov;
-        if (a <= 0.002f || x < 0 || y < 0 || x >= w || y >= h) return;
+        if (a <= 0.002f || x < left || y < top || x >= w || y >= h || x >= right || y >= bottom) return;
         uint8_t* d = (uint8_t*)&px[(size_t)y * w + x];
         const float k = 1 - a;
         d[0] = (uint8_t)(c.r * a * 255 + d[0] * k + 0.5f);

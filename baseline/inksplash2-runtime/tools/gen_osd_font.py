@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """runtime/osd_font.inc: the fonts of what the runtime writes over the game (osd_paint.h), cut to the characters needed.
 usage: gen_osd_font.py <launcherdeps folder: rubik/Rubik-wght.ttf, notojp/NotoSansJP-Bold.otf>   (needs fonttools; both fonts: OFL)
-Rubik Bold keeps all Latin and Cyrillic letters: it also writes the names of the keyboard's keys."""
+Rubik 500 and 700 keep all Latin and Cyrillic letters: the chat, and the names of the keyboard's keys. (What the players write and these
+fonts do not have comes from the game's own fonts: hle_chat.cpp.)"""
 import os, re, subprocess, sys, tempfile
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime')
@@ -23,7 +24,7 @@ with tempfile.TemporaryDirectory() as t:
         out.extend(','.join(map(str, d[i:i + 40])) + ',' for i in range(0, len(d), 40))
         out.append('};')
         print(name, len(d), 'bytes')
-    for w, chars in ((500, used - jp), (700, (used - jp) | latin), (900, used - jp)):
+    for w, chars in ((500, (used - jp) | latin), (700, (used - jp) | latin), (900, used - jp)):
         p = os.path.join(t, f'r{w}.ttf')
         subprocess.run(['fonttools', 'varLib.instancer', '-q', os.path.join(deps, 'rubik/Rubik-wght.ttf'), f'wght={w}', '-o', p], check=True)
         cut(f'k_osd_font_{w}', p, chars)

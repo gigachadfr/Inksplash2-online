@@ -60,6 +60,12 @@ int match_frame() {
     const u32 f = ld32(match + 0x454);
     return f < 0x10000 ? (int)f : -1;
 }
+// The match's frame, recorded or not; -1: no match
+int any_frame() {
+    const u64 ms = ld64(0x7102cfd910ull), match = ptr_ok(ms, 8) ? ld64(ms) : 0;
+    const u32 f = ptr_ok(match, 0x458) ? ld32(match + 0x454) : 0xffff;
+    return f && f < 0xff00 ? (int)f : -1;
+}
 // The colours of the two teams' ink (1 and 2 in the pictures). Main 5.5.2: *0x7102d5e4d0 -> +0x30 -> the colours in use, four floats
 // each: +0x190 team 0, +0x1a0 team 1, +0x1b0 neutral. The game's light makes the ink about a fifth brighter on screen.
 std::string team_colours() {
@@ -223,4 +229,16 @@ void inkrec_request(const char* b, int n) {
     std::lock_guard<std::mutex> l(g_m);
     g_send = s.substr(a, e - a);
     g_cv.notify_one();
+}
+// A match goes on now, whatever its kind (hle_chat.cpp: the server cannot tell for every kind of session). Render thread, twice a second.
+extern "C" int inks_match_running(void) {
+    static int last = -1, on = 0;
+    static std::chrono::steady_clock::time_point at;
+    const int f = any_frame();
+    const auto now = std::chrono::steady_clock::now();
+    if (f < 0) on = 0;
+    else if (f != last) { on = 1; at = now; }
+    else if (now - at > std::chrono::seconds(20)) on = 0;   // (the results stay a while)
+    last = f;
+    return on;
 }

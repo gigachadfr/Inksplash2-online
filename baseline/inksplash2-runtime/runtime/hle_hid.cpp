@@ -1040,6 +1040,9 @@ extern "C" { volatile int g_skip_hold_ms = 0; }                          // Minu
 static bool g_f2_down;
 extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly);   // hle_menu.cpp
 extern "C" int osd_menu_is_open(void);
+extern "C" int chat_is_open(void);           // hle_chat.cpp
+extern "C" void chat_open_key(void);
+extern "C" bool chat_pad(uint64_t* buttons, int lx, int ly);
 extern "C" int vk_precompile_warmup_active(void);   // nvn/vulkan/exec.c (INKSPLASH_WARMUP until "play now")
 extern "C" void vk_precompile_play_now(void);
 // Restart this exe with INKSPLASH_SKIP_OPENING=1 INKSPLASH_AUTO_NEWGAME=1 (same command line, std handles and other env), then
@@ -1212,6 +1215,7 @@ static HostInput host_input() {
         if (aim_on() && !osd_menu_is_open()) kbm_right_stick(&in);
         // the settings menu (hle_menu.cpp): + and - together; while it is open the game sees no input
         if (osd_menu_pad(&in.buttons, in.lx, in.ly)) in = {};
+        else if (chat_pad(&in.buttons, in.lx, in.ly)) in = {};   // (the chat, when it was opened with the controller)
         {   // Shader warm-up screen (INKSPLASH_WARMUP): A / B / + = play now, the warm-up keeps compiling in the background
             // (exec.c vk_precompile_play_now). That press is held back from the game until released, so it doesn't also
             // confirm the title menu.
@@ -2004,7 +2008,7 @@ HLE_AS(hid_ShowControllerSupport, "_ZN2nn3hid21ShowControllerSupportEPNS0_27Cont
 // picture in the window (fractions), so letterboxing and window size do not matter.
 extern "C" float g_present_rect[4];
 static bool mouse_touch(float* tx, float* ty) {
-    if (inksplash_mouse_capture() || osd_menu_is_open()) return false;   // (keyboard / mouse play: it aims, F8 frees it)
+    if (inksplash_mouse_capture() || osd_menu_is_open() || chat_is_open()) return false;   // (keyboard / mouse play: it aims, F8 frees it)
     float fx, fy;   // mouse position as fractions of the window's client area
 #ifdef _WIN32
     DWORD pid = 0;

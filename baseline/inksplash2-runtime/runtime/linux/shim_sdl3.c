@@ -28,6 +28,12 @@ extern void inksplash_mouse_wheel(float y);
 extern bool osd_menu_key(int scancode, bool shift, bool repeat);   // hle_menu.cpp: true = the open menu's, not the game's
 extern bool osd_menu_mouse(int what, float x, float y);
 extern bool osd_menu_cursor(void);
+// the text chat (hle_chat.cpp)
+extern bool chat_key(int scancode, int key, bool ctrl, bool shift, bool repeat);
+extern bool chat_mouse(int what, float x, float y);
+extern void chat_text(const char *s, bool finished);   // typed, or still being composed (Japanese...)
+extern int chat_typing(int area[4]);                    // 0: no letters wanted; another number: asked for again
+extern bool chat_cursor(void);
 extern void key_prompts_keymap(void);
 extern void inksplash_input_lost(void);
 
@@ -82,7 +88,7 @@ static void apply_mouse(void) {
 // The cursor over the open menu, also in fullscreen, where it is hidden otherwise.
 static void apply_cursor(void) {
     static bool shown;
-    bool want = osd_menu_cursor();
+    bool want = osd_menu_cursor() || chat_cursor();
     if (want == shown) return;
     shown = want;
     if (want) SDL_ShowCursor(); else if (shim_window_fullscreen()) SDL_HideCursor();
@@ -90,12 +96,28 @@ static void apply_cursor(void) {
 static bool to_menu(int what, float x, float y) {   // (window units -> pixels)
     SDL_Window *w = ui_window();
     float d = w ? SDL_GetWindowPixelDensity(w) : 1;
-    return osd_menu_mouse(what, x * d, y * d);
+    return osd_menu_mouse(what, x * d, y * d) || chat_mouse(what, x * d, y * d);
+}
+static void apply_text(void) {   // letters come from the system only while the chat takes them (also opens a phone's or a Steam Deck's keyboard)
+    static int on;
+    int a[4];
+    SDL_Window *w = ui_window();
+    int want = chat_typing(a);
+    if (!w || want == on) return;
+    if (on && want) SDL_StopTextInput(w);   // (a phone's keyboard, put away by hand and wanted again)
+    on = want;
+    if (want) {
+        float d = SDL_GetWindowPixelDensity(w);
+        SDL_Rect r = {(int)(a[0] / d), (int)(a[1] / d), (int)(a[2] / d), (int)(a[3] / d)};
+        SDL_SetTextInputArea(w, &r, 0);
+        SDL_StartTextInput(w);
+    } else SDL_StopTextInput(w);
 }
 
 static void apply_requests(void) {
     apply_mouse();
     apply_cursor();
+    apply_text();
     int fs = atomic_exchange(&g_fs_req, -1);
     if (fs >= 0) apply_fullscreen(fs != 0);
     if (atomic_exchange(&g_title_dirty, 0)) {
@@ -133,11 +155,16 @@ bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
             inksplash_hid_sensor((int)e.gsensor.sensor, e.gsensor.data, e.gsensor.sensor_timestamp);
             break;
         case SDL_EVENT_KEY_DOWN:
-            if (osd_menu_key((int)e.key.scancode, (e.key.mod & SDL_KMOD_SHIFT) != 0, e.key.repeat) || e.key.repeat) break;
+            if (osd_menu_key((int)e.key.scancode, (e.key.mod & SDL_KMOD_SHIFT) != 0, e.key.repeat)) break;
+            if (!(e.key.mod & SDL_KMOD_LALT) && chat_key((int)e.key.scancode, (int)e.key.key, (e.key.mod & SDL_KMOD_CTRL) != 0,
+                                                         (e.key.mod & SDL_KMOD_SHIFT) != 0, e.key.repeat)) break;
+            if (e.key.repeat) break;
             inksplash_key((int)e.key.scancode, !(e.key.mod & SDL_KMOD_ALT));   // (Alt+Enter, Alt+Tab are not the game's)
             if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) apply_fullscreen(!shim_window_fullscreen());
             else if (e.key.key == SDLK_F3) g_live[LV_FPS] = shim_fps_overlay() ? 0 : 1;
             break;
+        case SDL_EVENT_TEXT_INPUT: chat_text(e.text.text, true); break;
+        case SDL_EVENT_TEXT_EDITING: chat_text(e.edit.text, false); break;
         case SDL_EVENT_KEYMAP_CHANGED: key_prompts_keymap(); break;
         case SDL_EVENT_KEY_UP: inksplash_key((int)e.key.scancode, false); break;
         case SDL_EVENT_MOUSE_MOTION: if (!to_menu(0, e.motion.x, e.motion.y)) inksplash_mouse_motion(e.motion.xrel, e.motion.yrel); break;
@@ -145,7 +172,7 @@ bool inksplash_wait_event(SDL_Event *out, Sint32 ms) {
         case SDL_EVENT_MOUSE_BUTTON_UP:
             if (e.button.button == SDL_BUTTON_LEFT && to_menu(e.button.down ? 1 : 2, e.button.x, e.button.y)) break;
             inksplash_mouse_button(e.button.button, e.button.down); break;
-        case SDL_EVENT_MOUSE_WHEEL: if (!osd_menu_mouse(3, e.wheel.y, 0)) inksplash_mouse_wheel(e.wheel.y); break;
+        case SDL_EVENT_MOUSE_WHEEL: if (!osd_menu_mouse(3, e.wheel.y, 0) && !chat_mouse(3, e.wheel.y, 0)) inksplash_mouse_wheel(e.wheel.y); break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: inksplash_input_lost(); break;
         default: break;
         }

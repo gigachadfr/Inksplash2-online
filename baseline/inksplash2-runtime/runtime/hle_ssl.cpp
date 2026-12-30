@@ -40,6 +40,7 @@ static void sock_wait(int fd, bool read, int ms) { pollfd p{fd, (short)(read ? P
 #ifdef _WIN32
 #include <wincrypt.h>
 #endif
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -500,4 +501,119 @@ int inks_api(const char* method, const char* path, const std::string& token, con
     SSL_free(ssl);
     close_s();
     return status;
+}
+
+// ---------------------------------------------------------------- a TLS connection for the chat (hle_chat.cpp; its own threads only)
+// ours: to our server, with the rules above; otherwise to a public host, always checked against the system's certificates.
+struct InksTls { SSL* ssl = nullptr; int fd = -1; };
+static void sock_close(int fd) {
+#ifdef _WIN32
+    closesocket((SOCKET)(uintptr_t)(unsigned)fd);
+#else
+    close(fd);
+#endif
+}
+static SSL_CTX* public_ctx() {
+    static SSL_CTX* const ctx = [] {
+        SSL_CTX* c = SSL_CTX_new(TLS_client_method());
+        SSL_CTX_set_min_proto_version(c, TLS1_2_VERSION);
+        load_system_roots(c);
+        SSL_CTX_set_verify(c, SSL_VERIFY_PEER, nullptr);
+        return c;
+    }();
+    return ctx;
+}
+void inks_tls_close(InksTls* t) {
+    if (!t) return;
+    if (t->ssl) SSL_free(t->ssl);
+    if (t->fd >= 0) sock_close(t->fd);
+    delete t;
+}
+InksTls* inks_tls_open(const std::string& public_host, std::string* name_out) {
+    const bool ours = public_host.empty();
+    std::string name = public_host, port = "443";
+    if (ours) {
+        const char *host = server_host(), *ip = getenv("INKSPLASH_SERVER_IP"), *p = getenv("INKSPLASH_API_PORT");
+        name = host ? host : ip ? ip : "";
+        if (p && *p) port = p;
+    }
+    if (name.empty()) return nullptr;
+    if (name_out) *name_out = name;
+#ifdef _WIN32
+    static const int net = [] { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d); }();   // (the chat may come before the game's own sockets)
+    if (net) return nullptr;
+#endif
+    SSL_CTX* ctx;
+    { std::lock_guard<std::mutex> l(g_m); ctx = ours ? host_ctx() : public_ctx(); }
+    addrinfo hints{}; hints.ai_family = ours ? AF_INET : AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
+    addrinfo* all = nullptr;
+    if (getaddrinfo(name.c_str(), port.c_str(), &hints, &all) != 0) return nullptr;
+    int fd = -1, tries = 0;
+    for (addrinfo* a = all; a && fd < 0 && tries < 4; a = a->ai_next, tries++) {
+        const int s = (int)socket(a->ai_family, SOCK_STREAM, IPPROTO_TCP);
+        if (s < 0) continue;
+        sock_nonblock(s);
+#ifdef _WIN32
+        const bool wait = connect((SOCKET)(uintptr_t)(unsigned)s, a->ai_addr, (int)a->ai_addrlen) != 0 && WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        const bool wait = connect(s, a->ai_addr, a->ai_addrlen) != 0 && errno == EINPROGRESS;
+#endif
+        if (wait) sock_wait(s, false, 5000);
+        int err = 1; socklen_t el = sizeof err;
+        sockaddr_storage peer; socklen_t pl = sizeof peer;
+#ifdef _WIN32
+        getsockopt((SOCKET)(uintptr_t)(unsigned)s, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
+        const bool there = !err && getpeername((SOCKET)(uintptr_t)(unsigned)s, (sockaddr*)&peer, &pl) == 0;
+#else
+        getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &el);
+        const bool there = !err && getpeername(s, (sockaddr*)&peer, &pl) == 0;
+#endif
+        if (there) fd = s; else sock_close(s);
+    }
+    freeaddrinfo(all);
+    if (fd < 0) return nullptr;
+    InksTls* t = new InksTls;
+    t->fd = fd;
+    t->ssl = SSL_new(ctx);
+    SSL_set_fd(t->ssl, fd);
+    SSL_set_tlsext_host_name(t->ssl, name.c_str());
+    if (!ours || g_verify) SSL_set1_host(t->ssl, name.c_str());
+    for (int turn = 0; turn < 80; turn++) {   // (8 s)
+        ERR_clear_error();
+        const int r = SSL_connect(t->ssl);
+        if (r == 1) {
+            if (ours && !pin_ok(t->ssl)) break;
+            return t;
+        }
+        const int e = SSL_get_error(t->ssl, r);
+        if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) break;
+        sock_wait(fd, e == SSL_ERROR_WANT_READ, 100);
+    }
+    inks_tls_close(t);
+    return nullptr;
+}
+// what has arrived; 0: nothing within wait_ms; -1: over
+int inks_tls_read(InksTls* t, void* buf, int n, int wait_ms) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+    for (;;) {
+        ERR_clear_error();
+        const int r = SSL_read(t->ssl, buf, n);
+        if (r > 0) return r;
+        const int e = SSL_get_error(t->ssl, r);
+        if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) return -1;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+        if (left <= 0) return 0;
+        sock_wait(t->fd, e == SSL_ERROR_WANT_READ, (int)left);   // (what comes may be TLS's own, a session ticket: then again)
+    }
+}
+bool inks_tls_write(InksTls* t, const std::string& s) {
+    for (int turn = 0; turn < 100; turn++) {   // (10 s)
+        ERR_clear_error();
+        const int r = SSL_write(t->ssl, s.data(), (int)s.size());   // (all or nothing: no partial writes asked for)
+        if (r > 0) return true;
+        const int e = SSL_get_error(t->ssl, r);
+        if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) return false;
+        sock_wait(t->fd, e == SSL_ERROR_WANT_READ, 100);
+    }
+    return false;
 }

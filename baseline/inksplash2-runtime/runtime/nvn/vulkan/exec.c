@@ -9219,11 +9219,11 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     vkCmdSetViewport(cb, 0, 1, &full);
 }
 
-// What the runtime writes over the game (hle_osd.cpp, hle_menu.cpp): RGBA pixels with premultiplied alpha, blended into the window
+// What the runtime writes over the game (hle_osd.cpp, hle_menu.cpp, hle_chat.cpp): RGBA pixels with premultiplied alpha, blended into the window
 // image at (x, y), outside its rendering (device.c vk_frame_end). slot: an image each; gen: another number for other pixels.
 void vk_overlay_draw(int slot, const uint32_t *px, uint32_t w, uint32_t h, uint32_t gen, float x, float y, float alpha) {
     extern void vk_frame_resume(void);
-    static struct { TexBackend b; uint32_t gen; } ov[3];
+    static struct { TexBackend b; uint32_t gen; } ov[4];
     TexBackend *d = &ov[slot].b;
     bool fresh = false;
     if (!w || !h) return;

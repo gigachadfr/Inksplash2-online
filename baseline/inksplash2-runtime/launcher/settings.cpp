@@ -49,6 +49,7 @@ const vector<Setting>& settings() {
         {"INKSPLASH_MOUSE_SENS", "s.mouse_sens", "", K_SLIDER, "2", {}, 0.5f, 6.f, "%.1f"},
         {"INKSPLASH_VOLUME", "s.volume", "", K_SLIDER, "1", {}, 0.f, 2.f, "%.0f %%", 100},
         {"INKSPLASH_RPC", "s.rpc", "s.rpc_h", K_TOGGLE, "1"},
+        {"INKSPLASH_CHAT", "s.chat", "s.chat_h", K_CHOICE, "2", {{"2", "o.chat_gifs"}, {"1", "o.chat_text"}, {"0", "o.off"}}},
         {"INKSPLASH_OVERLAYS", "s.overlays", "s.overlays_h", K_TOGGLE, "0"},
         // the launcher
         {"online", "home.play_online", "home.online_sub", K_TOGGLE, "1", {}, 0, 1, "", 1, false, false},
@@ -420,7 +421,7 @@ void cat_online() {
     if (a.in) cloud_card();
     if (a.in) cross_card();
     set_card("o4", "sec.online", COL_PURPLE);
-    for (const char* k : {"online", "INKSPLASH_RPC", "INKSPLASH_OVERLAYS"}) setting_row(k);
+    for (const char* k : {"online", "INKSPLASH_CHAT", "INKSPLASH_RPC", "INKSPLASH_OVERLAYS"}) setting_row(k);
     card_end();
 }
 void cat_notifications() {

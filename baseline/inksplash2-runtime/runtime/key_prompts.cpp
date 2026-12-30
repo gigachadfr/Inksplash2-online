@@ -53,6 +53,14 @@ extern "C" void key_prompts_keymap(void) {   // window thread, at the start and 
     std::lock_guard<std::mutex> l(g_mu);
     if (m != g_printed) { g_printed = m; g_gen++; }
 }
+std::string key_prompts_name(const char* action) {   // (hle_chat.cpp) what is printed on its first key, "" when it has none
+    for (int i = 0; i < kKbmActionCount; i++)
+        if (!strcmp(kKbmActions[i].id, action)) {
+            std::lock_guard<std::mutex> l(g_mu);
+            for (int k : bindings()[(size_t)i]) if (auto it = g_printed.find(k); it != g_printed.end()) return it->second;
+        }
+    return "";
+}
 enum Sign { S_TEXT, S_UP, S_DOWN, S_LEFT, S_RIGHT, S_ENTER, S_BACK, S_SPACE, S_MOUSE };
 struct Name { Sign sign; std::string text; int button; };
 static Name name_of(int code) {

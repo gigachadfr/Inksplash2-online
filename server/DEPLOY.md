@@ -127,3 +127,18 @@ Discord séparés par des virgules, dans le fichier d'environnement). Les autres
   début du festival et le termine à la fin. Il lui faut la permission « Créer des événements » ; le journal du bot dit
   au démarrage si elle manque. À l'annonce, quand le vote ouvre, son message « Splatfest announced » mentionne le rôle
   `BOT_FEST_ROLE`.
+
+## 10. Chat du jeu
+
+Un chat texte avec GIF, à droite de l'image du jeu (`runtime/hle_chat.cpp`, serveur : `cmd/inksplash2-server/chat.go`, adresse
+`/api/chat`, en WebSocket). Hors match, tout le monde se parle ; pendant un match, seulement ses joueurs, des deux équipes.
+
+- `INKSPLASH_KLIPY_KEY` (fichier d'environnement, jamais dans git) : la clé d'application KLIPY, créée sur
+  `partner.klipy.com`. Sans elle le chat marche, sans la recherche de GIF. La clé de test est limitée à 100 demandes par
+  heure pour tout le monde : demander la clé de production sur le même site.
+- Les jeux demandent et affichent les GIF directement chez KLIPY (c'est dans ses conditions) : rien ne passe par le serveur.
+- `INKSPLASH_ADMINS` : ces comptes peuvent supprimer un message ou rendre un joueur muet une heure, depuis le chat.
+- Les messages ne sont jamais écrits sur le disque ni dans le journal : les 100 derniers sont en mémoire. `<data>/chat.json`
+  garde les GIF favoris, les joueurs masqués et les comptes muets.
+- Le journal dit quand un jeu annonce un match que le serveur ne reconnaît pas (`says a battle is on`), avec le mode de
+  la session : c'est ainsi que se règle `inMatches`.

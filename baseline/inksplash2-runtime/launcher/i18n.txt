@@ -225,6 +225,7 @@ act.ddown | Bas | Down | Unten | Giù | Abajo | Omlaag | Вниз | 下
 act.dleft | Gauche | Left | Links | Sinistra | Izquierda | Links | Влево | 左
 act.dright | Droite | Right | Rechts | Destra | Derecha | Rechts | Вправо | 右
 act.free | Libérer / reprendre la souris (dessiner) | Free / hold the mouse (drawing) | Maus freigeben / fangen (Zeichnen) | Libera / cattura il mouse (disegno) | Soltar / capturar el ratón (dibujo) | Muis loslaten / vastzetten (tekenen) | Отпустить / захватить мышь (рисование) | マウスを解放 / 固定（お絵かき）
+act.chat | Ouvrir le chat | Open the chat | Chat öffnen | Apri la chat | Abrir el chat | Chat openen | Открыть чат | チャットを開く
 key.m1 | Clic gauche | Left click | Linksklick | Clic sinistro | Clic izquierdo | Linkermuisknop | Левая кнопка мыши | 左クリック
 key.m2 | Clic molette | Middle click | Mittelklick | Clic centrale | Clic central | Middelste muisknop | Средняя кнопка мыши | 中クリック
 key.m3 | Clic droit | Right click | Rechtsklick | Clic destro | Clic derecho | Rechtermuisknop | Правая кнопка мыши | 右クリック
@@ -250,6 +251,10 @@ key.230 | Alt Gr | Right Alt | Alt Gr | Alt Gr | Alt Gr | Alt Gr | Правый 
 s.volume | Volume | Volume | Lautstärke | Volume | Volumen | Volume | Громкость | 音量
 s.rpc | Statut Discord | Discord status | Discord-Status | Stato Discord | Estado de Discord | Discord-status | Статус Discord | Discord ステータス
 s.rpc_h | Montre sur ton profil Discord à quoi tu joues. | Shows what you are playing on your Discord profile. | Zeigt auf deinem Discord-Profil, was du spielst. | Mostra sul tuo profilo Discord a cosa stai giocando. | Muestra en tu perfil de Discord a qué juegas. | Toont op je Discord-profiel wat je speelt. | Показывает в профиле Discord, во что ты играешь. | Discord のプロフィールにプレイ中の内容を表示します。
+s.chat | Chat | Chat | Chat | Chat | Chat | Chat | Чат | チャット
+s.chat_h | Parler aux autres joueurs pendant le jeu (touche Y). | Talk to the other players in the game (Y key). | Im Spiel mit den anderen chatten (Taste Y). | Parla con gli altri giocatori nel gioco (tasto Y). | Habla con los demás jugadores en el juego (tecla Y). | Praat met de andere spelers in het spel (Y-toets). | Общение с другими игроками в игре (клавиша Y). | プレイ中に他のプレイヤーと話せます（Yキー）。
+o.chat_text | Sans GIF | Without GIFs | Ohne GIFs | Senza GIF | Sin GIF | Zonder gifs | Без GIF | GIFなし
+o.chat_gifs | Avec GIF | With GIFs | Mit GIFs | Con GIF | Con GIF | Met gifs | С GIF | GIFあり
 s.overlays | Garder les overlays | Keep overlays | Overlays behalten | Mantieni gli overlay | Mantener las superposiciones | Overlays behouden | Оставить оверлеи | オーバーレイを維持
 s.overlays_h | Steam, OBS, RTSS… (désactivés par défaut : ils font planter certains PC). | Steam, OBS, RTSS… (off by default: they crash some PCs). | Steam, OBS, RTSS… (standardmäßig aus: Sie bringen manche PCs zum Absturz). | Steam, OBS, RTSS… (disattivati di default: su alcuni PC causano crash). | Steam, OBS, RTSS… (desactivadas por defecto: hacen fallar algunos PC). | Steam, OBS, RTSS… (standaard uit: ze laten sommige pc's crashen). | Steam, OBS, RTSS… (по умолчанию выключены: на некоторых ПК вызывают сбои). | Steam、OBS、RTSS など（既定はオフ：一部のPCでクラッシュの原因になります）。
 s.hide | Cacher le lanceur pendant le jeu | Hide the launcher while playing | Launcher beim Spielen ausblenden | Nascondi il launcher durante il gioco | Ocultar el lanzador mientras juegas | Launcher verbergen tijdens het spelen | Скрывать лаунчер во время игры | プレイ中はランチャーを隠す

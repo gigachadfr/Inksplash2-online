@@ -18,7 +18,7 @@ static bool kbm_on() {
 }
 bool inks_kbm_on() { return kbm_on(); }   // (hle_online.cpp: told to the server)
 static std::atomic<bool> g_kbm_free{false};
-extern "C" bool inksplash_mouse_capture(void) { return kbm_on() && !g_kbm_free && !osd_menu_is_open(); }
+extern "C" bool inksplash_mouse_capture(void) { return kbm_on() && !g_kbm_free && !osd_menu_is_open() && !chat_is_open(); }
 
 static u64 kbm_now_ms() { return (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // A key or button counts for at least 40 ms: a quick click between two polls of the game (33 ms in the Square) is not lost.
@@ -47,6 +47,8 @@ static void kbm_code(int code, bool down) {
             g_kbm_free = !g_kbm_free;
             printf("[hid] mouse %s\n", g_kbm_free ? "free: touch screen" : "aims");
         }
+    if (code > kKbmMouse)   // (keys: linux/shim_sdl3.c, chat_key)
+        for (int k : kbm_keys("chat")) if (k == code) chat_open_key();
 }
 extern "C" void inksplash_key(int sc, bool down) { if (kbm_on() && sc > 0 && sc < 256) kbm_code(sc, down); }
 extern "C" void inksplash_mouse_button(int b, bool down) {   // SDL: 1 left, 2 middle, 3 right, 4 / 5 side

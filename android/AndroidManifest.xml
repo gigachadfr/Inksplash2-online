@@ -64,6 +64,7 @@
             android:launchMode="singleTask"
             android:taskAffinity=".game"
             android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustPan"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|layoutDirection|locale|colorMode|touchscreen" />
 
         <!-- the game from the player's PC: the screen, and the work, which goes on without it -->
