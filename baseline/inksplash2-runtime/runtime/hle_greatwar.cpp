@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern "C" void guest_call(Ctx* c, u64 addr);   // rt_main.cpp
@@ -205,7 +206,7 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278);
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -284,6 +285,35 @@ void hook_f_73c3fc(Ctx* __restrict c) {   // nobody carries an egg any more
         if (const u64 who = call(c, 0x7605c0, (u64)i)) call(c, 0xff0eb0, who, 0);
     }
 }
+// The end of a wave: the game writes a sheet of the wave with four players at the most (numbers of slot 0 for a slot above 3). A game
+// whose own player is not on it gives this player no pay: "did nothing". The sheet stays of four, the own player is always on it.
+void hook_f_73f994(Ctx* __restrict c) {
+    const u64 rec = c->x[0];
+    f_73f994_orig(c);
+    const u64 dir = ld64(0x7102da2248ull);
+    if (g_crew <= 4 || !dir) return;
+    const s32 waves = (s32)ld32(rec + 0x28);
+    const u64 wave = waves > 0 ? ld64(ld64(rec + 0x30) + 8 * (u64)(waves - 1)) : 0;
+    if (!wave) return;
+    const s32 n = std::min((s32)ld32(wave + 0x30), 4), own = (s32)call(c, 0x760668);
+    auto line = [&](s32 i) { return ld64(ld64(wave + 0x38) + 8 * (u64)i); };
+    auto write = [&](u64 at, s32 slot) {
+        const u64 from = dir + (slot < 4 ? 0x36c + 0x114 * (u64)slot : 0xbc0 + 0x114 * (u64)(slot - 4));
+        for (u64 o = 0; o < 0x114; o += 4) st32(at + o, ld32(from + o));
+        st32(at + 0x114, (u32)slot);
+        // (the game's own limits: 9999 power eggs, no more golden eggs than there were)
+        if ((s32)ld32(at + 4) > 9999) st32(at + 4, 9999);
+        if ((s32)ld32(at + 0xc) > (s32)ld32(wave + 0x24)) st32(at + 0xc, ld32(wave + 0x24));
+        if ((s32)ld32(at + 0x10) > (s32)ld32(wave + 0x28)) st32(at + 0x10, ld32(wave + 0x28));
+    };
+    bool there = false;
+    for (s32 i = 0; i < n; i++) {
+        const s32 slot = (s32)ld32(line(i) + 0x114);
+        there |= slot == own;
+        if (slot >= 4 && slot < kSlots) write(line(i), slot);
+    }
+    if (!there && n == 4 && own >= 0 && own < kSlots) write(line(3), own);
+}
 void hook_f_7003e8(Ctx* __restrict c) {   // items: the host reads the ten (patches_main.txt), the others empty theirs
     const u64 self = c->x[0];
     f_7003e8_orig(c);
@@ -328,10 +358,69 @@ void hook_f_19f31a0(Ctx* __restrict c) {
     if (f_19f31a0_orig) f_19f31a0_orig(c);
 }
 
-// INKSPLASH_GREAT_WAR=1: the search for a crew asks for up to ten players instead of four. The server only puts together players
-// who ask for the same number, so these crews and the usual ones do not mix. (Attribute 4 of a session must not be used for that: the
-// game also draws the weapons from it.)
-static bool great_war() { static const bool on = [] { const char* e = getenv("INKSPLASH_GREAT_WAR"); return e && *e == '1'; }(); return on; }
+// Salmon Run menu: the third button, "Online Lounge" (the phone app's lounges, which do not exist here), is Great War. It takes the way
+// of the first button (a crew with whoever comes), and the search asks for up to ten players instead of four. The server only puts
+// together players who ask for the same number, so these crews and the usual ones do not mix. (Attribute 4 of a session must not be used
+// for that: the game also draws the weapons from it.)
+// INKSPLASH_GREAT_WAR=0: the button of the original. =1: every search is a Great War (for tests).
+static int great_war_env() { static const int v = [] { const char* e = getenv("INKSPLASH_GREAT_WAR"); return e && *e ? atoi(e) : -1; }(); return v; }
+static bool g_great_war = false;   // (chosen in the menu; stays for "Again!")
+static bool great_war() { return great_war_env() == 1 || g_great_war; }
+void hook_f_1491304(Ctx* __restrict c) {   // which button of the menu was chosen
+    f_1491304_orig(c);
+    const u32 button = (u32)c->x[0];
+    if (button > 2 || !great_war_env()) return;
+    if (g_great_war != (button == 2)) printf("[gwar] %s chosen in the menu\n", button == 2 ? "Great War" : "the usual Salmon Run");
+    g_great_war = button == 2;
+    if (g_great_war) c->x[0] = 0;
+}
+// The texts of the button, written over the original's (never longer) when the game opens the file that holds them.
+static void great_war_text(u64 file, u64 at, u64 end, bool title) {
+    u64 n = 0;
+    while (at + 2 * n + 2 <= end && ld16(at + 2 * n)) n++;
+    if (at + 2 * n + 2 > end || n < 2) return;
+    std::u16string text;
+    if (title) {
+        text = u"Great War";
+        for (u64 i = 0; i < n; i++) if (ld16(at + 2 * i) == u'\n') text = u"Great\nWar";
+    } else {
+        const u32 two = ld32(at), four = ld32(at + 4);
+        auto starts_with = [&](const char16_t* w) { return two == ((u32)w[0] | (u32)w[1] << 16) && (!w[2] || (u16)four == w[2]); };
+        text = starts_with(u"Jo") ? u"Jusqu'à 10 joueurs par partie !" : starts_with(u"Spr") ? u"Bis zu 10 in einer Schicht!" : starts_with(u"Spe") ? u"Tot 10 spelers per dienst!"
+             : starts_with(u"Ju") ? u"¡Hasta 10 en un turno!" : starts_with(u"Gi") ? u"Fino a 10 in un turno!" : starts_with(u"Иг") ? u"До 10 игроков в одной смене!"
+             : starts_with(u"友だ") ? u"最大10人でバイト！" : u"Up to 10 players in one shift!";
+    }
+    if (text.size() > n) return;
+    for (u64 i = 0; i < n; i++) st16(at + 2 * i, i < text.size() ? text[i] : 0);
+}
+void hook_f_1745278(Ctx* __restrict c) {   // a file of texts is opened (MsgStdBn: sections LBL1, the names, and TXT2, the texts)
+    const u64 file = c->x[0];
+    if (great_war_env() && file && ld32(file) == 0x5367734d && ld32(file + 4) == 0x6e426474) {
+        u64 names = 0, texts = 0, texts_size = 0;
+        const u64 end = file + ld32(file + 0x12);
+        for (u64 p = file + 0x20; p + 16 < end; p += 16 + ((ld32(p + 4) + 15ull) & ~15ull)) {
+            if (ld32(p) == 0x314c424c) names = p + 16;
+            if (ld32(p) == 0x32545854) texts = p + 16, texts_size = ld32(p + 4);
+        }
+        static const char* const kLabels[2] = {"L_ModeButton_02-T_ModeName_00", "L_ModeButton_02-T_Exp_00"};
+        if (names && texts) for (u32 k = 0; k < 2; k++) {
+            const size_t len = strlen(kLabels[k]);
+            u32 h = 0;
+            for (size_t i = 0; i < len; i++) h = h * 0x492 + (u8)kLabels[k][i];
+            const u32 groups = ld32(names);
+            if (!groups) break;
+            const u64 group = names + 4 + 8ull * (h % groups);
+            u64 at = names + ld32(group + 4);
+            for (u32 left = ld32(group); left; left--, at += 5 + ld8(at)) {
+                bool same = ld8(at) == len;
+                for (size_t i = 0; same && i < len; i++) same = ld8(at + 1 + i) == (u8)kLabels[k][i];
+                const u32 id = ld32(at + 1 + ld8(at));
+                if (same && id < ld32(texts)) great_war_text(file, texts + ld32(texts + 4 + 4ull * id), texts + texts_size, k == 0);
+            }
+        }
+    }
+    f_1745278_orig(c);
+}
 void hook_f_36aa74(Ctx* __restrict c) {   // (the search is set up: +0 kind, +4 +8 +0xc numbers of players...)
     const u64 what = c->x[1];
     printf("[gwar] search set up: kind %u, players %u %u %u\n", ld32(what), ld32(what + 4), ld32(what + 8), ld32(what + 0xc));
