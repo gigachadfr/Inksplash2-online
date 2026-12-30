@@ -228,7 +228,9 @@ void recv(Ctx* __restrict c) {   // (once a frame in a shift: what the other pla
 }
 
 // rt_main.cpp, once the function table is filled
+static bool g_game_ok = true;   // (phone) false: a game library from before the Great War, without its hooks nor its larger tables
 void greatwar_install() {
+    if (!g_game_ok) return;
     GuestFn &r = g_ftab[0x744e94 >> 2], &p = g_ftab[0xa1ed9c >> 2], &s = g_ftab[0x744d20 >> 2];
     if (!r || !p || !s) { printf("[gwar] functions not found: crews of four only\n"); return; }
     recv_orig = r; r = recv; send_orig = s; s = send;
@@ -249,7 +251,8 @@ void greatwar_lib(void* lib) {
         {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z14f_1299190_origP3Ctx", &f_1299190_orig}, {"_Z14f_128e57c_origP3Ctx", &f_128e57c_orig}, {"_Z13f_73c6f4_origP3Ctx", &f_73c6f4_orig}, {"_Z14f_1298b08_origP3Ctx", &f_1298b08_orig}, {"_Z14f_1298b1c_origP3Ctx", &f_1298b1c_orig}, {"_Z14f_14cf7dc_origP3Ctx", &f_14cf7dc_orig}, {"_Z14f_14cf288_origP3Ctx", &f_14cf288_orig}, {"_Z14f_14cf390_origP3Ctx", &f_14cf390_orig}, {"_Z14f_14cf3c0_origP3Ctx", &f_14cf3c0_orig}, {"_Z14f_14cf2a4_origP3Ctx", &f_14cf2a4_orig}, {"_Z14f_1293ce4_origP3Ctx", &f_1293ce4_orig}, {"_Z14f_1294004_origP3Ctx", &f_1294004_orig}, {"_Z14f_1294030_origP3Ctx", &f_1294030_orig}, {"_Z14f_129405c_origP3Ctx", &f_129405c_orig}, {"_Z14f_12940a0_origP3Ctx", &f_12940a0_orig}, {"_Z14f_12940f4_origP3Ctx", &f_12940f4_orig}, {"_Z14f_1294120_origP3Ctx", &f_1294120_orig}, {"_Z14f_1295b0c_origP3Ctx", &f_1295b0c_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
     int found = 0;
     for (auto& a : all) if (void* p = dlsym(lib, a.name)) { *a.to = (void (*)(Ctx* __restrict))p; found++; }
-    if (found != (int)std::size(all)) printf("[gwar] %d of %d functions in the game library: no Great War\n", found, (int)std::size(all));
+    g_game_ok = found == (int)std::size(all);
+    if (!g_game_ok) printf("[gwar] %d of %d functions in the game library: no Great War\n", found, (int)std::size(all));
 }
 #endif
 
