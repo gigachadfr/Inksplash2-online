@@ -44,6 +44,8 @@ const vector<Setting>& settings() {
         {"INKSPLASH_STICK_GYRO", "s.enable", "s.stick_gyro_h", K_TOGGLE, "1"},
         {"INKSPLASH_STICK_GYRO_SPEED", "s.stick_speed", "", K_SLIDER, "0.35", {}, 0.1f, 1.5f},
         {"INKSPLASH_STICK_GYRO_INVERT", "s.stick_invert", "", K_TOGGLE, "0"},
+        {"INKSPLASH_DEADZONE_L", "s.dead_l", "", K_SLIDER, "-0.01", {}, -0.01f, 0.5f, "%.0f %%", 100},   // (below 0: the pad's own; controls.cpp dead_zones)
+        {"INKSPLASH_DEADZONE_R", "s.dead_r", "", K_SLIDER, "-0.01", {}, -0.01f, 0.5f, "%.0f %%", 100},
         {"INKSPLASH_RUMBLE", "s.rumble_power", "s.rumble_h", K_SLIDER, "1", {}, 0.f, 4.f, "%.0f %%", 100},
         {"INKSPLASH_DS_HAPTICS", "s.haptics", "", K_TOGGLE, "0"},
         {"INKSPLASH_KBM", "s.kbm", "s.kbm_h", K_TOGGLE, "0"},

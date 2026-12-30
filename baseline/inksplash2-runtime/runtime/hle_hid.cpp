@@ -254,6 +254,12 @@ static void stick(SHORT x, SHORT y, int dz, s32* ox, s32* oy) {
     *ox = (s32)lrintf(fx * k); *oy = (s32)lrintf(fy * k);
 }
 
+// The dead zone of stick `side` (0 left, 1 right): the player's (INKSPLASH_DEADZONE_L / _R, in the menu), or `own`, the usual one for that kind of pad.
+static int dead_zone(int side, int own) {
+    const float v = g_live[side ? LV_DEAD_R : LV_DEAD_L];
+    return v < -0.005f ? own : (int)(fminf(fmaxf(v, 0), 0.9f) * 32767);
+}
+
 #ifdef _WIN32
 static std::atomic<int> g_xslot{-1};   // XInput slot in use (rumble_thread: XInputSetState)
 static void pad_read(HostInput* in) {
@@ -281,8 +287,8 @@ static void pad_read(HostInput* in) {
     for (auto& m : map) if (p.buttons & m.x) in->buttons |= labels ? m.lab : m.pos;
     if (p.lt > 30) in->buttons |= BtnZL;      // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
     if (p.rt > 30) in->buttons |= BtnZR;
-    stick(p.lx, p.ly, 7849, &in->lx, &in->ly);   // XINPUT_GAMEPAD_LEFT / RIGHT_THUMB_DEADZONE
-    stick(p.rx, p.ry, 8689, &in->rx, &in->ry);
+    stick(p.lx, p.ly, dead_zone(0, 7849), &in->lx, &in->ly);   // XINPUT_GAMEPAD_LEFT / RIGHT_THUMB_DEADZONE
+    stick(p.rx, p.ry, dead_zone(1, 8689), &in->rx, &in->ry);
 }
 #else
 static void pad_read(HostInput* in);   // SDL gamepad, below the pad state
@@ -358,8 +364,8 @@ static void sony_decode(const u8* r, PadKind kind, bool bt, HidPad* pad) {
     if (b2 & 0x02) b |= BtnMinus;   // touchpad click = map too
     auto ax = [](u8 v) { int d = (int)v - 128; return d < 0 ? d * 32767 / 128 : d * 32767 / 127; };   // +-32767
     s32 x, y;
-    stick((SHORT)ax(p[0]), (SHORT)-ax(p[1]), 5000, &x, &y); pad->lx = x; pad->ly = y;   // y down on the pad
-    stick((SHORT)ax(p[2]), (SHORT)-ax(p[3]), 5000, &x, &y); pad->rx = x; pad->ry = y;
+    stick((SHORT)ax(p[0]), (SHORT)-ax(p[1]), dead_zone(0, 5000), &x, &y); pad->lx = x; pad->ly = y;   // y down on the pad
+    stick((SHORT)ax(p[2]), (SHORT)-ax(p[3]), dead_zone(1, 5000), &x, &y); pad->rx = x; pad->ry = y;
     pad->buttons = b;
 }
 
@@ -397,8 +403,8 @@ static void nin_decode(const u8* r, PadKind kind, NinCal* k, HidPad* pad) {
     if (b5 & 0x40) b |= BtnL;
     if (b5 & 0x80) b |= BtnZL;
     s32 x, y;
-    if (kind != PadJoyR) { stick((SHORT)v[0], (SHORT)v[1], 4000, &x, &y); pad->lx = x; pad->ly = y; }   // y up already
-    if (kind != PadJoyL) { stick((SHORT)v[2], (SHORT)v[3], 4000, &x, &y); pad->rx = x; pad->ry = y; }
+    if (kind != PadJoyR) { stick((SHORT)v[0], (SHORT)v[1], dead_zone(0, 4000), &x, &y); pad->lx = x; pad->ly = y; }   // y up already
+    if (kind != PadJoyL) { stick((SHORT)v[2], (SHORT)v[3], dead_zone(1, 4000), &x, &y); pad->rx = x; pad->ry = y; }
     pad->buttons = b;
 }
 
@@ -864,8 +870,8 @@ static void pad_read(HostInput* in) {
     if (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 3855) in->buttons |= BtnZL;    // 30 / 255 of the 0..32767 range (XInput threshold)
     if (SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 3855) in->buttons |= BtnZR;
     auto ax = [&](SDL_GamepadAxis a, bool flip) { int v = SDL_GetGamepadAxis(g, a); if (flip) v = -v; return (SHORT)(v > 32767 ? 32767 : v < -32767 ? -32767 : v); };
-    stick(ax(SDL_GAMEPAD_AXIS_LEFTX, false), ax(SDL_GAMEPAD_AXIS_LEFTY, true), 7849, &in->lx, &in->ly);      // SDL y is down, Npad y up
-    stick(ax(SDL_GAMEPAD_AXIS_RIGHTX, false), ax(SDL_GAMEPAD_AXIS_RIGHTY, true), 8689, &in->rx, &in->ry);   // (XInput dead zones)
+    stick(ax(SDL_GAMEPAD_AXIS_LEFTX, false), ax(SDL_GAMEPAD_AXIS_LEFTY, true), dead_zone(0, 7849), &in->lx, &in->ly);      // SDL y is down, Npad y up
+    stick(ax(SDL_GAMEPAD_AXIS_RIGHTX, false), ax(SDL_GAMEPAD_AXIS_RIGHTY, true), dead_zone(1, 8689), &in->rx, &in->ry);   // (XInput dead zones)
 }
 // Stick-to-gyro for pads without a gyroscope (Xbox pads): Splatoon 2's default motion controls take the camera's vertical
 // aim from the gyro only (the right stick then turns horizontally), so with no gyro the player cannot aim up / down. While

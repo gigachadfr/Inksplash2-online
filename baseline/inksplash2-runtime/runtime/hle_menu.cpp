@@ -32,7 +32,7 @@ void chat_close(void);
 }
 
 // ---------------------------------------------------------------- the settings
-volatile float g_live[LV_COUNT] = {1, 0, -1, 0, -1, 0, 2, 1, 1, 0.35f, 1, 1, 2};
+volatile float g_live[LV_COUNT] = {1, 0, -1, 0, -1, 0, 2, 1, 1, 0.35f, -0.01f, -0.01f, 1, 1, 0, 2};
 
 enum Kind { K_CHOICE, K_TOGGLE, K_SLIDER };
 struct Opt { const char* val; float v; OsdText text; const char* lit; };   // lit: shown as it is, or `text`
@@ -65,6 +65,8 @@ static const std::vector<Row>& rows() {
         {"INKSPLASH_STICK_GYRO", LV_STICK_GYRO, K_TOGGLE, OT_STICK, OT_STICK_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_STICK_GYRO_SPEED", LV_STICK_SPEED, K_SLIDER, OT_SPEED, OT_SPEED_H, {}, 0.1f, 1.5f, 0.05f, "%.2f", 1},
 #endif
+        {"INKSPLASH_DEADZONE_L", LV_DEAD_L, K_SLIDER, OT_DEAD_L, OT_DEAD_H, {}, -0.01f, 0.5f, 0.01f, "%.0f %%", 100},   // (left of 0: the pad's own)
+        {"INKSPLASH_DEADZONE_R", LV_DEAD_R, K_SLIDER, OT_DEAD_R, OT_DEAD_H, {}, -0.01f, 0.5f, 0.01f, "%.0f %%", 100},
         {"INKSPLASH_RUMBLE", LV_RUMBLE, K_SLIDER, OT_RUMBLE, OT_RUMBLE_H, {}, 0, 4, 0.1f, "%.0f %%", 100},
         {"INKSPLASH_VOLUME", LV_VOLUME, K_SLIDER, OT_VOLUME, OT_VOLUME_H, {}, 0, 2, 0.05f, "%.0f %%", 100},
         {"INKSPLASH_CHAT", LV_CHAT, K_CHOICE, OT_CHAT, OT_CHAT_H,
@@ -140,6 +142,8 @@ static struct SettingsLoad {
         g_live[LV_GYRO] = on("INKSPLASH_GYRO", true);
         g_live[LV_STICK_GYRO] = on("INKSPLASH_STICK_GYRO", true);
         g_live[LV_STICK_SPEED] = num("INKSPLASH_STICK_GYRO_SPEED", 0.35f);
+        g_live[LV_DEAD_L] = std::min(0.9f, num("INKSPLASH_DEADZONE_L", -0.01f));
+        g_live[LV_DEAD_R] = std::min(0.9f, num("INKSPLASH_DEADZONE_R", -0.01f));
         g_live[LV_RUMBLE] = std::min(4.0f, std::max(0.0f, num("INKSPLASH_RUMBLE", 1)));
         g_live[LV_VOLUME] = num("INKSPLASH_VOLUME", 1);
         g_live[LV_CHAT] = num("INKSPLASH_CHAT", 2);
@@ -212,6 +216,7 @@ static void apply(const Row& r, float v, const std::string& text) {
 static void slide(const Row& r, float v) {
     v = r.mn + r.step * roundf((v - r.mn) / r.step);
     v = v < r.mn ? r.mn : v > r.mx ? r.mx : v;
+    if (fabsf(v) < r.step / 10) v = 0;   // (never "-0.00")
     if (fabsf(v - g_live[r.live]) < r.step / 10) return;
     char b[32];
     snprintf(b, sizeof b, "%.2f", v);
@@ -534,6 +539,7 @@ static std::vector<std::string> wrap(OsdFont f, float size, const std::string& s
 static std::string value_text(const Row& r) {
     const float v = value(r);
     if (r.kind == K_SLIDER) {
+        if ((r.live == LV_DEAD_L || r.live == LV_DEAD_R) && v < -0.005f) return tx(OT_AUTO);
         char b[32];
         snprintf(b, sizeof b, r.fmt, v * r.shown);
         const int l = lang();

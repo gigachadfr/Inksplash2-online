@@ -5,7 +5,7 @@ enum OsdText {
     OT_TITLE, OT_PICTURE, OT_CONTROLS,
     OT_RES, OT_RES_H, OT_UPSCALE, OT_UPSCALE_H, OT_BILINEAR, OT_SHARPEN, OT_SHARPEN_H, OT_OFF, OT_LOW, OT_MEDIUM, OT_HIGH,
     OT_POTATO, OT_POTATO_H, OT_REDRAW, OT_REDRAW_H, OT_REDRAW_NO, OT_NORMAL, OT_SCREEN, OT_FPS, OT_FPS_H, OT_FULL, OT_FULL_H,
-    OT_KBM, OT_KBM_H, OT_MOUSE, OT_MOUSE_H, OT_GYRO, OT_GYRO_H, OT_STICK, OT_STICK_H, OT_SPEED, OT_SPEED_H, OT_RUMBLE, OT_RUMBLE_H,
+    OT_KBM, OT_KBM_H, OT_MOUSE, OT_MOUSE_H, OT_GYRO, OT_GYRO_H, OT_STICK, OT_STICK_H, OT_SPEED, OT_SPEED_H, OT_DEAD_L, OT_DEAD_R, OT_DEAD_H, OT_AUTO, OT_RUMBLE, OT_RUMBLE_H,
     OT_VOLUME, OT_VOLUME_H, OT_CLOSE, OT_TAB, OT_CHANGE, OT_ESC, OT_HINT,
     OT_TOUCH, OT_TOUCH_H, OT_GYRO_PHONE_H, OT_FPS_PHONE_H,   // (the Android app)
     OT_SHADERS, OT_COMPILING,   // (hle_osd.cpp: %d: percent; how many are left)
@@ -93,6 +93,10 @@ static const char* const kOsdText[OT_COUNT][8] = {
     {"Vitesse de la visée au stick droit, de haut en bas.", "How fast the right stick aims up and down.", "Wie schnell der rechte Stick nach oben und unten zielt.",
      "Velocità di mira verticale con lo stick destro.", "Velocidad de apuntado vertical con el stick derecho.", "Hoe snel de rechterstick omhoog en omlaag richt.",
      "Скорость вертикального прицеливания правым стиком.", "右スティックで上下にエイムする速さです。"},
+    {"Zone morte du stick gauche", "Left stick dead zone", "Totzone linker Stick", "Zona morta stick sinistro", "Zona muerta stick izquierdo", "Dode zone linkerstick", "Мёртвая зона левого стика", "左スティックのデッドゾーン"},
+    {"Zone morte du stick droit", "Right stick dead zone", "Totzone rechter Stick", "Zona morta stick destro", "Zona muerta stick derecho", "Dode zone rechterstick", "Мёртвая зона правого стика", "右スティックのデッドゾーン"},
+    {"Petits mouvements ignorés autour du centre. À augmenter si ça bouge tout seul. Auto : selon la manette.", "Small movements ignored around the centre. Raise it if things move on their own. Auto: set by the controller.", "Kleine Bewegungen, die ignoriert werden. Höher, wenn sich etwas allein bewegt. Auto: je nach Controller.", "Piccoli movimenti ignorati attorno al centro. Aumentala se qualcosa si muove da solo. Auto: in base al controller.", "Pequeños movimientos ignorados en torno al centro. Súbela si algo se mueve solo. Auto: según el mando.", "Kleine bewegingen rond het midden worden genegeerd. Verhoog als iets vanzelf beweegt. Auto: per controller.", "Малые движения у центра не учитываются. Увеличь, если всё движется само. Авто: по геймпаду.", "中央付近の小さな動きを無視します。勝手に動くときは上げてください。自動：コントローラーに合わせます。"},
+    {"Auto", "Auto", "Auto", "Auto", "Auto", "Auto", "Авто", "自動"},
     {"Vibrations", "Rumble", "Vibration", "Vibrazione", "Vibración", "Trillen", "Вибрация", "振動"},
     {"Force des vibrations de la manette. 0 % : aucune.", "Strength of the controller's rumble. 0 %: none.", "Stärke der Vibration des Controllers. 0 %: keine.",
      "Intensità della vibrazione del controller. 0 %: nessuna.", "Intensidad de la vibración del mando. 0 %: ninguna.", "Sterkte van het trillen van de controller. 0 %: geen.",

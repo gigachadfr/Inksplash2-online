@@ -12,6 +12,8 @@ enum {
     LV_GYRO,          // INKSPLASH_GYRO
     LV_STICK_GYRO,    // INKSPLASH_STICK_GYRO
     LV_STICK_SPEED,   // INKSPLASH_STICK_GYRO_SPEED
+    LV_DEAD_L,        // INKSPLASH_DEADZONE_L: 0..0.5 of the left stick's way that does nothing; below 0: the pad's own (hle_hid.cpp dead_zone)
+    LV_DEAD_R,        // INKSPLASH_DEADZONE_R
     LV_RUMBLE,        // INKSPLASH_RUMBLE
     LV_VOLUME,        // INKSPLASH_VOLUME
     LV_POTATO,        // INKSPLASH_POTATO: the costly effects are left out (nvn/vulkan/exec.c potato_skips)

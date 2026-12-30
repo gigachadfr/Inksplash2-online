@@ -334,6 +334,64 @@ int kbm_action(const char* id) {
     return i;
 }
 
+// The dead zones: where each stick is now, the part of its way that does nothing, and the two settings
+float dead_own(int side) {   // "Auto": what the game takes for this pad (runtime/hle_hid.cpp: its three ways to read one)
+#ifdef _WIN32
+    if (g_pad) switch (SDL_GetGamepadType(g_pad)) {
+        case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: return 5000 / 32767.f;
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return 4000 / 32767.f;
+        default: break;
+    }
+#endif
+    return (side ? 8689 : 7849) / 32767.f;
+}
+void dead_zones() {
+    static const char* const keys[2] = {"INKSPLASH_DEADZONE_L", "INKSPLASH_DEADZONE_R"};
+    static const char* const names[2] = {"s.dead_l", "s.dead_r"};
+    static float was[4];
+    set_card("dz", "s.dead", COL_CYAN);
+    float W = ImGui::GetContentRegionAvail().x, R = px(46);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    for (int i = 0; i < 2; i++) {
+        float v = (float)atof(setting_get(keys[i]).c_str()), z = v < -0.005f ? dead_own(i) : v;
+        ImVec2 c(p.x + W * (i ? 0.75f : 0.25f), p.y + R + px(6));
+        float x = g_axis[2 * i], y = g_axis[2 * i + 1], m = std::hypot(x, y);
+        bool moves = g_pad && m > z;
+        if (m > 1) x /= m, y /= m;
+        dl->AddCircleFilled(c, R, U(ImVec4(0, 0, 0, 0.32f)), 56);
+        dl->AddCircle(c, R, U(moves ? theme().a : COL_LINE), 56, px(1.6f));
+        dl->AddCircleFilled(c, R * z, U(COL_PINK, 0.26f), 48);
+        dl->AddCircle(c, R * z, U(COL_PINK, 0.9f), 48, px(1.4f));
+        if (g_pad) dl->AddCircleFilled(ImVec2(c.x + x * R, c.y + y * R), px(4.5f), U(moves ? theme().a : COL_TEXT), 20);
+        if (std::fabs(was[2 * i] - x) + std::fabs(was[2 * i + 1] - y) > 0.001f) anim::wake(0.1f);
+        was[2 * i] = x, was[2 * i + 1] = y;
+        Font f(T_SMALL);
+        text_center(dl, ImVec2(c.x - W / 4, c.y + R + px(4)), ImVec2(c.x + W / 4, c.y + R + px(26)), U(COL_DIM), elide(T(names[i]), W / 2 - px(8)));
+    }
+    ImGui::Dummy(ImVec2(W, 2 * R + px(36)));
+    for (int i = 0; i < 2; i++)
+        set_row(T(names[i]), "", px(W < px(420) ? 210 : 290), [&](float w) {
+            float v = std::round((float)atof(setting_get(keys[i]).c_str()) * 100);
+            if (slider("##v", &v, -1, 50, v < -0.5f ? T("o.dead_auto") : "%.0f %%", w)) {
+                char b[32];
+                int n = (int)std::lround(v);   // (-1: Auto)
+                snprintf(b, sizeof b, "%s0.%02d", n < 0 ? "-" : "", std::abs(n));
+                setting_set(keys[i], b);
+            }
+        }, 32);
+    {
+        Font f(T_SMALL);
+        const char* h = T("s.dead_h");
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        ImVec2 t = ImGui::CalcTextSize(h, nullptr, false, W);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), q, U(COL_DIM), h, nullptr, W);
+        ImGui::Dummy(ImVec2(W, t.y));
+    }
+    card_end();
+}
+
 // ---------------------------------------------------------------- tab: controller
 void tab_pad() {
     PadBindings b = pad_bindings(C.get("INKSPLASH_PAD_KEYS").c_str());
@@ -401,6 +459,7 @@ void tab_pad() {
     });
     if (set_toggle(T("pad.swap"), T("pad.swap_h"), &b.swap_sticks)) save();
     card_end();
+    dead_zones();
     ImGui::EndChild();
     float left_end = ImGui::GetCursorPosY();
     if (side) ImGui::SetCursorPos(ImVec2(o.x + lw + px(16), o.y));
