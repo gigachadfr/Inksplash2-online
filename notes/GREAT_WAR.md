@@ -101,7 +101,7 @@ gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and 
 ## Next
 
 1. A real test with friends: five or more machines, on a test server. Nothing else tells if the connections hold.
-2. The five maps' start places.
+2. Start places: read from the five maps and spread (`starts`); seen in the game on one map only.
 3. A run of setup.py with these hooks, Windows, the phone.
 4. Twelve players.
 
