@@ -400,7 +400,7 @@ static void create_device(void) {
     maxwell_forms = maxwell_nvidia && !getenv("LARECOMP_SHADER_PLAIN");
     if (maxwell_forms) vk_alt_forms_load();
     LOG("[vk] game shaders: %s (LARECOMP_SHADER_PLAIN=%d)\n",
-        maxwell_plain == 2 ? "written as nested ifs and loops" : maxwell_plain ? "blocks with flags, loops as loops" : maxwell_forms ? "loops in the pc form, compute and a few others as nested ifs" : "loops in the pc form", maxwell_plain);
+        maxwell_plain == 2 ? "written as nested ifs and loops" : maxwell_plain ? "blocks with flags, loops as loops" : maxwell_forms ? "loops in the pc form, vertex, compute and a few others as nested ifs" : "loops in the pc form", maxwell_plain);
     LOG("[vk] driver %s %s%s\n", drv.driverName, drv.driverInfo, maxwell_nvidia ? " (NVIDIA shader-form list on)" : "");
     g_vk.gpl = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                gplp.graphicsPipelineLibraryFastLinking && !getenv("LARECOMP_NO_GPL");

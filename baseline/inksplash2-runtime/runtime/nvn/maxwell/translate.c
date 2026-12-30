@@ -2821,7 +2821,13 @@ static bool nv_pcloop(const uint8_t *blob, size_t max_size, int stage) {
 // form with a flag per block that faulted above, and the arena's 23 fragment shaders with a pc loop. None of them has either in the
 // nested form (nest_plan): real ifs, no jump table. So every compute program and these shaders take it on NVIDIA too; the
 // others keep theirs, with the players' shader caches. And a fault no list knows about: exec.c alt_forms_note writes down the
-// programs that were in flight (cache/shader_forms.txt) and each takes its other form from the next start on.
+// programs that were in flight (cache/shader_forms2.txt) and each takes its other form from the next start on.
+// That was not all of it (2026-12-30, a day later): the RTX 5070 (610.88) and the GTX 1650 with the above faulted again, the first one in
+// the same draws of the same arena. The submission it stopped in had fragment shaders without any branch and one compute program, nested
+// now: what was left in the form with a flag per block were its vertex shaders (1466 of the 2413 known ones; TotK's fault above
+// was one too). In the driver's machine code for 120 of them (620.85, RTX 3060 Ti) that form has 1112 joins (BSSY / BSYNC: the way
+// back is kept in a register), the nested one 107, and 40 % fewer instructions. So every vertex shader is nested as well.
+// Fragment shaders keep the pc loop: there the nested form is the one that gives jump tables (BRX in 5 of 72, 0 of 72 with the loop).
 static const uint64_t nv_nested[] = {
     0x36d4490c2adee991ull, 0x03115cdd44685e20ull,   // (a fragment and a vertex shader with flags, in the arena too)
     0xf2ae360d79000aaeull, 0x2adebcf5fcd2115eull, 0xef96fd5dde13d4d7ull, 0x10d4fb0ed9188fa7ull, 0x45b168ddceae41d5ull,
@@ -2838,7 +2844,7 @@ static int form_of(const uint8_t *blob, size_t max_size, int stage) {
     if (!maxwell_forms || maxwell_plain || max_size <= 0x30) return maxwell_plain;
     uint64_t h = 1469598103934665603ull;
     for (size_t i = 0, n = max_size >= 0x230 ? 0x200 : max_size - 0x30; i < n; i++) { h ^= blob[0x30 + i]; h *= 0x100000001B3ull; }
-    bool nested = stage == STAGE_COMPUTE;
+    bool nested = stage == STAGE_COMPUTE || stage == STAGE_VERTEX;
     for (size_t i = 0; i < sizeof nv_nested / sizeof nv_nested[0]; i++) nested |= h == nv_nested[i];
     for (int i = 0; i < alt_n; i++) if (h == alt_h[i]) return nested ? 0 : 2;
     return nested ? 2 : 0;
