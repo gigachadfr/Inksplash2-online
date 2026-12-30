@@ -120,3 +120,8 @@
 // Results (74f1b4): the four players shown, listed twice in the function itself. The own player is always one of them.
 74f280 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
 74f4b4 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
+
+// The waiting screen: its board of names goes through ten plates instead of four (a plate that is not there is skipped)
+14cf2d4 after c->x[2] = 10;
+14cf370 after c->x[2] = 10;
+14ce29c after c->x[2] = 10;

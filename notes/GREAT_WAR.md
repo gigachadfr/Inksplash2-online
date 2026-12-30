@@ -14,15 +14,17 @@ Everything below was seen on one PC (Linux, NVIDIA), with a local server.
 |---|---|
 | Ten players in one shift, nine of them dummies | works to the results and "Work another shift?" (60 fps) |
 | Two real games in one shift, the second in **slot six**, four dummies between | works: a whole shift, three waves, won; both games agree on positions, state, power and golden eggs, quota |
-| Golden eggs taken / brought by a player above slot four | works (8 of 8, "Quota met!"). In **one earlier run none of 8 was picked up**, the character hardly moved: not explained |
+| **Ten real games** in one shift | works: a whole shift won, a shift lost, pay, "Again!"; the ten agree on players, eggs, quota and enemies (places within 0-56 units) |
+| Golden eggs taken / brought by any of the ten | works. Slots above four shared one "already asked" place in the egg: the second to ask got no answer and waited for ever. They have their own now (`gw_item_asked`, `gw_item_new`) |
 | "Great War" button in the Salmon Run menu, texts in the 8 languages | works (seen in English); the search asks for 1 to 10 players |
 | "Again!" after a shift | works: both games form a crew again (tried with the usual search) |
 | Pay of a player above slot four | works |
-| Results of a player above slot four | works: own line, golden eggs, pay (four lines are shown) |
-| More than two real games at once | **not tried** (memory: 8.7 GB and 3 GB of video memory a game) |
+| Bar of the players, waiting screen, results | ten, with the game's own pages made several times (see "Pages") |
+| Cost of a host with nine others | about 303 kbit/s and 147 packets/s sent (measured on one PC, not on the Internet) |
 | 12 players | **not done**: the engine itself stops at ten (see "Beyond ten") |
-| Crew screen, icons and arrows for more than four | **not done** |
-| Real Internet, Windows, phone, installer | **not done** (the hooks and the patch file must be given to gen.py by setup.py) |
+| Arrows to players who are down, line-up of the crew before the results | still four |
+| Installer, phone | the hooks and patches are given to gen.py (`setup.py`), the names are exported (`exports.txt`, `greatwar_lib`); **not run there** |
+| Real Internet, Windows | **not done** |
 
 ## The tools made for it (for any later mode)
 
@@ -75,11 +77,23 @@ the tests, where `finish.py` changes the counts and the host alone drops the tes
 
 **Not a fault.** A player who does nothing for about 45 s is thrown out by the game (error 0x494a8, asked at 75b10c).
 
+**Pages.** Nothing is drawn by us. A page of the game is made again (its factory), the same calls are repeated on the copies, all but the
+useful block is hidden (`only`), the blocks are placed each frame (`place`). A pane: +0x18 parent, +0x20 list of children (links at +8),
++0x30 / +0x34 place, +0x48 / +0x4c scale, +0x58 flags (1 shown, 0x10 to be placed again), +0xb8 name; root `*(*(page + 0x190) + 0x120)`.
+A page: `19c7574(page, layer)`, +0x3ec its place in the pile of the layer.
+
+| | holder made by, at | factory | repeated |
+|---|---|---|---|
+| bar `Coop_MainTV_00` | `1299190`, +0x130 | `129956c` | `1298b08` open, `1298b1c` close, `128e57c` what is shown; filled in `73c6f4` |
+| results `Coop_Result_00` | `1299190`, +0x180 | `129a264` | `1293ce4` numbers, `1294004` `1294030` `129405c` `12940a0` `12940f4` `1294120` next step; `1295b0c` each frame |
+| waiting screen `Mth_CoopMatch_00` | `14cf7dc`, +0x130 | `14cf8b4` | `14cf288` open, `14cf390` `14cf3c0` close; `14cf2a4` names, each frame |
+
+"Boss Salmonid Alert!" (holder +0x170) stands below the last bar. A hook that is not the start of a function was ignored without a word:
+gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and the two lists of `hle_greatwar.cpp` (ORIG, `greatwar_lib`).
+
 ## Known limits, still at four
 
-- top of the screen: four icons; results: four players, the own one among them; arrows to players who are down: the first four
-- a golden egg remembers the last request of each of four players (`705150`, +0x768); slots above share the first place. Only used to
-  drop repeated requests; two players asking for the same egg at the same moment may see one request ignored
+- arrows to players who are down: the first four; the line-up before the results: the own player and three others
 - enemies' per-player tables (`6b9de4`, `6e9f24`, `6ea3d4`): slots above four count as the first
 - the host's counts of bosses beaten by each player (`745698` sends, `744fbc` reads): the first four only
 - weapons of a wave: four columns, shared (`slot & 3`)
@@ -87,12 +101,9 @@ the tests, where `finish.py` changes the counts and the host alone drops the tes
 ## Next
 
 1. A real test with friends: five or more machines, on a test server. Nothing else tells if the connections hold.
-2. The crew screen with more than four lines; icons and arrows; results of ten players on two pages.
-3. The five maps' start places.
-4. setup.py (`--patch`, the hooks, the stamp), Windows, phone (`game_lib_load`: the `f_*_orig` pointers).
-   Hooks to give to gen.py: `36e150,f4448c,1b3ec8,19f31a0,64b140,64b2d4,715974,7003e8,19f2c30,19f2bd0,19f2bec,19f2c74,19f32e0,36aa74,73c3fc,73f994,1491304,1745278,750404`
-   (`19f2c30`, `19f2bd0`, `19f2bec`, `19f2c74`, `19f32e0`, `19f31a0` are for the tests only.)
-5. Twelve players.
+2. The five maps' start places.
+3. A run of setup.py with these hooks, Windows, the phone.
+4. Twelve players.
 
 ## Beyond ten
 

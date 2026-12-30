@@ -1494,6 +1494,7 @@ def main():
     funcs = sorted(fde) if only is None else only
     tu, tu_n, tu_idx, tu_refs, tu_imps = [], 0, 0, set(), set()
     defined_all = set(funcs)
+    if only is None and hooks - defined_all: sys.exit('--hook: no function starts at ' + ', '.join(hex(h) for h in sorted(hooks - defined_all)))
 
     def flush():
         nonlocal tu, tu_n, tu_idx, tu_refs, tu_imps

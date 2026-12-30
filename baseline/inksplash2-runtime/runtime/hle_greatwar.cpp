@@ -86,13 +86,24 @@ void starts(Ctx* __restrict c) {
     for (int i = 0; i < kSlots; i++) if (ld8(self + 0x7a8 + (u64)i)) have.push_back(i);
     if (have.empty()) return;
     const int n = (int)have.size();
-    for (int i = 0, k = 0; i < kSlots; i++) {
+    const auto at = [&](int i, int axis) { return self + 0x348 + 0x30 * (u64)i + 0xc + 0x10 * (u64)axis; };   // (a matrix: the place is its last column)
+    for (int i = 0; i < kSlots; i++) {   // on the lines between them, each time the place that is the farthest from everybody
         if (ld8(self + 0x7a8 + (u64)i)) continue;
-        const u64 to = self + 0x348 + 0x30 * (u64)i, a = self + 0x348 + 0x30 * (u64)have[(size_t)(k % n)], b = self + 0x348 + 0x30 * (u64)have[(size_t)((k + 1 + k / n) % n)];
-        for (u64 o = 0; o < 0x30; o += 4) st32(to + o, ld32(a + o));
-        const float t = n > 1 ? 0.5f : 0.f;
-        for (u64 o : {0xcull, 0x1cull, 0x2cull}) stf(to + o, ldf(a + o) + (ldf(b + o) - ldf(a + o)) * t);
-        if (k++ >= 0) st8(self + 0x7a8 + (u64)i, 1);
+        float best = -1, spot[3] = {ldf(at(have[0], 0)), ldf(at(have[0], 1)), ldf(at(have[0], 2))};
+        for (int a = 0; a < n; a++) for (int b = 0; b < a; b++) for (int q = 1; q < 10; q++) {
+            float v[3], room = 1e9f;
+            for (int k = 0; k < 3; k++) v[k] = ldf(at(have[(size_t)a], k)) + (ldf(at(have[(size_t)b], k)) - ldf(at(have[(size_t)a], k))) * 0.1f * (float)q;
+            for (int o = 0; o < kSlots; o++) {
+                if (!ld8(self + 0x7a8 + (u64)o)) continue;
+                float d = 0;
+                for (int k = 0; k < 3; k++) d += (v[k] - ldf(at(o, k))) * (v[k] - ldf(at(o, k)));
+                room = std::min(room, d);
+            }
+            if (room > best) { best = room; std::copy(v, v + 3, spot); }
+        }
+        for (u64 o = 0; o < 0x30; o += 4) st32(self + 0x348 + 0x30 * (u64)i + o, ld32(self + 0x348 + 0x30 * (u64)have[(size_t)(i % n)] + o));
+        for (int k = 0; k < 3; k++) stf(at(i, k), spot[k]);
+        st8(self + 0x7a8 + (u64)i, 1);
     }
     printf("[gwar] %d start places, %d of the map:", kSlots, n);
     for (int i = 0; i < kSlots; i++) printf(" %.0f,%.0f,%.0f", ldf(self + 0x354 + 0x30 * (u64)i), ldf(self + 0x364 + 0x30 * (u64)i), ldf(self + 0x374 + 0x30 * (u64)i));
@@ -112,9 +123,9 @@ u64 vcall(Ctx* c, u64 obj, u64 slot, u64 a1 = 0) {   // a virtual function
     return c->x[0];
 }
 struct Scratch {   // a piece of the game's stack
-    Ctx* c; u64 at;
-    explicit Scratch(Ctx* ctx) : c(ctx), at(ctx->sp - 0x80) { c->sp -= 0x80; for (u64 o = 0; o < 0x80; o += 8) st64(at + o, 0); }
-    ~Scratch() { c->sp += 0x80; }
+    Ctx* c; u64 size, at;
+    explicit Scratch(Ctx* ctx, u64 bytes = 0x80) : c(ctx), size((bytes + 15) & ~15ull), at(ctx->sp - size) { c->sp -= size; for (u64 o = 0; o < size; o += 8) st64(at + o, 0); }
+    ~Scratch() { c->sp += size; }
 };
 
 // The channels ("clones" of the network library) of a shift. The game has ten a kind for what every mode needs (position, shots,
@@ -229,13 +240,13 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404); ORIG(1299190); ORIG(128e57c); ORIG(73c6f4); ORIG(1298b08); ORIG(1298b1c);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404); ORIG(1299190); ORIG(128e57c); ORIG(73c6f4); ORIG(1298b08); ORIG(1298b1c); ORIG(14cf7dc); ORIG(14cf288); ORIG(14cf390); ORIG(14cf3c0); ORIG(14cf2a4); ORIG(1293ce4); ORIG(1294004); ORIG(1294030); ORIG(129405c); ORIG(12940a0); ORIG(12940f4); ORIG(1294120); ORIG(1295b0c);
 #ifdef __ANDROID__
 // The phone's game library (made on the PC) has them when it was made since the Great War: without them it is played as before
 #include <dlfcn.h>
 void greatwar_lib(void* lib) {
     struct { const char* name; void (**to)(Ctx* __restrict); } all[] = {
-        {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z14f_1299190_origP3Ctx", &f_1299190_orig}, {"_Z14f_128e57c_origP3Ctx", &f_128e57c_orig}, {"_Z13f_73c6f4_origP3Ctx", &f_73c6f4_orig}, {"_Z14f_1298b08_origP3Ctx", &f_1298b08_orig}, {"_Z14f_1298b1c_origP3Ctx", &f_1298b1c_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
+        {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z14f_1299190_origP3Ctx", &f_1299190_orig}, {"_Z14f_128e57c_origP3Ctx", &f_128e57c_orig}, {"_Z13f_73c6f4_origP3Ctx", &f_73c6f4_orig}, {"_Z14f_1298b08_origP3Ctx", &f_1298b08_orig}, {"_Z14f_1298b1c_origP3Ctx", &f_1298b1c_orig}, {"_Z14f_14cf7dc_origP3Ctx", &f_14cf7dc_orig}, {"_Z14f_14cf288_origP3Ctx", &f_14cf288_orig}, {"_Z14f_14cf390_origP3Ctx", &f_14cf390_orig}, {"_Z14f_14cf3c0_origP3Ctx", &f_14cf3c0_orig}, {"_Z14f_14cf2a4_origP3Ctx", &f_14cf2a4_orig}, {"_Z14f_1293ce4_origP3Ctx", &f_1293ce4_orig}, {"_Z14f_1294004_origP3Ctx", &f_1294004_orig}, {"_Z14f_1294030_origP3Ctx", &f_1294030_orig}, {"_Z14f_129405c_origP3Ctx", &f_129405c_orig}, {"_Z14f_12940a0_origP3Ctx", &f_12940a0_orig}, {"_Z14f_12940f4_origP3Ctx", &f_12940f4_orig}, {"_Z14f_1294120_origP3Ctx", &f_1294120_orig}, {"_Z14f_1295b0c_origP3Ctx", &f_1295b0c_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
     int found = 0;
     for (auto& a : all) if (void* p = dlsym(lib, a.name)) { *a.to = (void (*)(Ctx* __restrict))p; found++; }
     if (found != (int)std::size(all)) printf("[gwar] %d of %d functions in the game library: no Great War\n", found, (int)std::size(all));
@@ -419,6 +430,10 @@ void hook_f_19f31a0(Ctx* __restrict c) {
 // INKSPLASH_GREAT_WAR=0: the button of the original. =1: every search is a Great War (for tests).
 static int great_war_env() { static const int v = [] { const char* e = getenv("INKSPLASH_GREAT_WAR"); return e && *e ? atoi(e) : -1; }(); return v; }
 static bool g_great_war = false;   // (chosen in the menu; stays for "Again!")
+static int gw_most() {   // players in a Great War
+    static const int most = [] { const char* e = getenv("INKSPLASH_GREAT_WAR_MAX"); return e ? std::clamp(atoi(e), 4, kSlots) : kSlots; }();
+    return most;
+}
 static bool great_war() { return great_war_env() == 1 || g_great_war; }
 void hook_f_1491304(Ctx* __restrict c) {   // which button of the menu was chosen
     f_1491304_orig(c);
@@ -479,7 +494,7 @@ void hook_f_36aa74(Ctx* __restrict c) {   // (the search is set up: +0 kind, +4 
     const u64 what = c->x[1];
     printf("[gwar] search set up: kind %u, players %u %u %u\n", ld32(what), ld32(what + 4), ld32(what + 8), ld32(what + 0xc));
     const bool ours = great_war() && ld32(what + 8) == 4;
-    static const u32 most = [] { const char* e = getenv("INKSPLASH_GREAT_WAR_MAX"); return e ? (u32)std::clamp(atoi(e), 4, kSlots) : (u32)kSlots; }();
+    const u32 most = (u32)gw_most();
     if (ours) { st32(what + 4, most); st32(what + 8, most); }
     f_36aa74_orig(c);
 }
@@ -545,6 +560,7 @@ void gw_test_why(Ctx* c, u64 me) {
 // makes some of its own pages several times in the same way (12a4fc, the names). No picture is added.
 namespace {
 constexpr int kRows = 3;
+u64 g_result[kRows] = {};   // the results' page, in the same way
 u64 g_page[kRows] = {};   // row 0: the game's own; the others live and end with it
 void each_row(Ctx* c, u64 page, void (*f)(Ctx* c, u64 page)) {   // what was done to the game's own page, for the others
     if (g_crew <= 4 || !page || page != g_page[0]) return;
@@ -564,15 +580,21 @@ u64 pane(u64 in, const char* name) {
     }
     return 0;
 }
-void only_the_bar(u64 page, int row) {
-    const u64 lay = ld64(page + 0x190), root = lay ? ld64(lay + 0x120) : 0, bar = root ? pane(root, "N_PlayerIcon_00") : 0;
-    if (!bar) return;
-    for (u64 p = bar; p != root; p = ld64(p + 0x18)) {   // from the bar up: whatever stands next to it is hidden
+u64 root_of(u64 page) { const u64 lay = ld64(page + 0x190); return lay ? ld64(lay + 0x120) : 0; }
+void place(u64 p, float x, float y, float scale = 0) {
+    stf(p + 0x30, x); stf(p + 0x34, y);
+    if (scale > 0) { stf(p + 0x48, scale); stf(p + 0x4c, scale); }
+    st8(p + 0x58, ld8(p + 0x58) | 0x10);
+}
+// Nothing of the page but this block (and what holds it) is shown. Returns the block
+u64 only(u64 page, const char* name) {
+    const u64 root = root_of(page), block = root ? pane(root, name) : 0;
+    for (u64 p = block; p && p != root; p = ld64(p + 0x18)) {   // from the block up: whatever stands next to it is hidden
         const u64 head = ld64(p + 0x18) + 0x20;
         int n = 0;
         for (u64 l = ld64(head); l && l != head && n++ < 64; l = ld64(l)) if (l - 8 != p) st8(l - 8 + 0x58, ld8(l - 8 + 0x58) & ~1);
-        if (ld64(p + 0x18) == root) { stf(p + 0x34, -kRowHeight * (float)row); st8(p + 0x58, ld8(p + 0x58) | 0x10); }
     }
+    return block;
 }
 }
 void hook_f_1298b08(Ctx* __restrict c) {   // the page opens
@@ -589,16 +611,21 @@ void hook_f_1299190(Ctx* __restrict c) {   // the shift's pages are made (x0: wh
     const u64 all = c->x[0];
     f_1299190_orig(c);
     for (u64& p : g_page) p = 0;
+    for (u64& p : g_result) p = 0;
     if (g_crew <= 4) return;
     const Ctx keep = *c;
-    g_page[0] = ld64(all + 0x130);
+    g_page[0] = ld64(all + 0x130); g_result[0] = ld64(all + 0x180);
     for (int r = 1; r < kRows && r * 4 < g_crew; r++) {
         Scratch m(c);
         st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
         g_page[r] = call(c, 0x129956c, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
         if (g_page[r]) call(c, 0x19c7574, g_page[r], ld32(all + 0xd4));
+        st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
+        g_result[r] = call(c, 0x129a264, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
+        if (g_result[r]) { call(c, 0x19c7574, g_result[r], ld32(all + 0xd4)); st32(g_result[r] + 0x3ec, ld32(g_result[0] + 0x3ec) - 20 + (u32)r); }   // (+0x3ec: its place in the pile; the game's stays above, its pay window goes over them)
     }
-    printf("[gwar] the bar of four players: %llx %llx %llx\n", (unsigned long long)g_page[0], (unsigned long long)g_page[1], (unsigned long long)g_page[2]);
+    printf("[gwar] pages of the shift, the bars: %llx %llx %llx, the results: %llx %llx %llx\n", (unsigned long long)g_page[0], (unsigned long long)g_page[1], (unsigned long long)g_page[2],
+           (unsigned long long)g_result[0], (unsigned long long)g_result[1], (unsigned long long)g_result[2]);
     *c = keep;
 }
 void hook_f_128e57c(Ctx* __restrict c) {   // what of the page is on the screen
@@ -628,7 +655,146 @@ void hook_f_73c6f4(Ctx* __restrict c) {   // each frame: state, egg and weapon o
             if (!down && (int)ld32(n + 8) > 0) egg[row] |= 1u << 2 * i;
             call(c, 0x128e118, g_page[row], i, ld32(p + 0x448));
         }
-        for (int r = 0; r < kRows; r++) if (g_page[r]) { call(c, 0x128dfb4, g_page[r], state[r]); call(c, 0x128e04c, g_page[r], egg[r]); if (r) only_the_bar(g_page[r], r); }
+        for (int r = 0; r < kRows; r++) if (g_page[r]) { call(c, 0x128dfb4, g_page[r], state[r]); call(c, 0x128e04c, g_page[r], egg[r]); if (r && only(g_page[r], "N_PlayerIcon_00")) if (const u64 all = pane(root_of(g_page[r]), "N_All_00")) place(all, 0, -kRowHeight * (float)r); }
+        // "Boss Salmonid Alert!" stands right under the game's one bar: below the last one
+        const u64 note = ld64(all + 0x170), root = note ? root_of(note) : 0;
+        if (const u64 p = root ? pane(root, "N_All_00") : 0) {
+            static float where = 0;
+            if (!where) where = ldf(p + 0x34);
+            place(p, ldf(p + 0x30), where - kRowHeight * (float)((g_crew + 3) / 4 - 1));
+        }
     }
     *c = keep;
+}
+
+// The waiting screen (page Mth_CoopMatch_00): four plates with names, "waiting for players" on the free ones. The board they belong to is
+// made for ten (the battles use it): +8 how many, +0x10 the plates. The page is made again for more plates, the rest of it hidden, and the
+// plates of all of them stand in two columns. patches_main.txt lets the board go through ten instead of four.
+namespace {
+u64 g_wait[kRows] = {};
+void each_wait(Ctx* c, u64 page, void (*f)(Ctx* c, u64 page)) {
+    if (!page || page != g_wait[0]) return;
+    const Ctx keep = *c;
+    for (int r = 1; r < kRows; r++) if (g_wait[r]) { f(c, g_wait[r]); *c = keep; }
+}
+void plates() {   // each frame: which are used, where they stand
+    const u64 board = ld64(g_wait[0] + 0x4e8);
+    if (!board || !ld64(board + 0x10)) return;
+    const int room = (int)std::min<u32>(ld32(board + 8), kSlots), most = std::min(room, gw_most()), lines = (most + 1) / 2;
+    const float step = std::min(100.f, 470.f / (float)lines), scale = 0.54f;
+    for (int r = 0; r < kRows; r++) {
+        if (!g_wait[r]) continue;
+        const u64 block = r ? only(g_wait[r], "N_MatchingBoard_00") : pane(root_of(g_wait[r]), "N_MatchingBoard_00"), own = ld64(g_wait[r] + 0x4e8);
+        if (!block || !own) continue;
+        if (r) for (const char* n : {"P_Line_04", "T_Start_00", "T_Progress_00"}) if (const u64 p = pane(block, n)) st8(p + 0x58, ld8(p + 0x58) & ~1);
+        for (int i = 0; i < 4; i++) {
+            const int k = r * 4 + i;
+            char name[] = "L_PlayerName_00"; name[14] = (char)('0' + i);
+            const u64 p = pane(block, name), plate = ld64(ld64(own + 0x10) + 8 * (u64)i);
+            if (!p) continue;
+            if (k >= most || !plate) { st8(p + 0x58, ld8(p + 0x58) & ~1); continue; }
+            if (r) st64(ld64(board + 0x10) + 8 * (u64)k, plate);
+            place(p, k % 2 ? 121.f : -125.f, 232.f - step * (float)(k / 2), scale);
+            stf(p + 0x4c, std::min(0.72f, step / 105.f * 0.86f));   // (higher than wide: the names are easier to read)
+        }
+    }
+}
+}
+void hook_f_14cf7dc(Ctx* __restrict c) {   // the waiting screen's pages are made (x0: what holds them)
+    const u64 all = c->x[0];
+    f_14cf7dc_orig(c);
+    for (u64& p : g_wait) p = 0;
+    if (!great_war() || gw_most() <= 4) return;
+    const Ctx keep = *c;
+    g_wait[0] = ld64(all + 0x130);
+    for (int r = 1; r < kRows && r * 4 < gw_most(); r++) {
+        Scratch m(c);
+        st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
+        g_wait[r] = call(c, 0x14cf8b4, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
+        if (g_wait[r]) call(c, 0x19c7574, g_wait[r], ld32(g_wait[0] + 0x218));
+    }
+    printf("[gwar] the waiting screen: %llx %llx %llx\n", (unsigned long long)g_wait[0], (unsigned long long)g_wait[1], (unsigned long long)g_wait[2]);
+    *c = keep;
+}
+void hook_f_14cf288(Ctx* __restrict c) {   // it opens
+    const u64 page = ld64(c->x[0] + 0x130);
+    static u8 how;
+    how = ld8(c->x[1]);
+    f_14cf288_orig(c);
+    each_wait(c, page, [](Ctx* c, u64 p) { st8(p + 0x540, how); vcall(c, p, 0x158); });
+}
+void hook_f_14cf390(Ctx* __restrict c) {   // it closes
+    const u64 page = ld64(c->x[0] + 0x130);
+    f_14cf390_orig(c);
+    each_wait(c, page, [](Ctx* c, u64 p) { vcall(c, p, 0x180); });
+}
+void hook_f_14cf3c0(Ctx* __restrict c) {
+    const u64 page = ld64(c->x[0] + 0x130);
+    f_14cf3c0_orig(c);
+    each_wait(c, page, [](Ctx* c, u64 p) { call(c, 0x42af00, p); });
+}
+void hook_f_14cf2a4(Ctx* __restrict c) {   // the players known so far, each frame
+    if (g_wait[0] && ld64(c->x[0] + 0x130) == g_wait[0]) plates();
+    f_14cf2a4_orig(c);
+}
+
+// The results (page Coop_Result_00): four plates with a player's name, eggs, rescues. Made again for the players above, only the plates of
+// the copies are shown, and all stand in two columns. What the game asks of its page is asked of the copies too. A player's numbers run
+// through the whole shift, the sheet of the last wave is a copy of them: those of the players above four are read where they are.
+namespace {
+void each_result(Ctx* c, u64 page, void (*f)(Ctx* c, u64 page)) {
+    if (g_crew <= 4 || !page || page != g_result[0]) return;
+    const Ctx keep = *c;
+    for (int r = 1; r < kRows; r++) if (g_result[r]) { f(c, g_result[r]); *c = keep; }
+}
+}
+void hook_f_1293ce4(Ctx* __restrict c) {   // the numbers to show (x1: +0 the own player's place, then a player each 0x20 from +0x68)
+    const u64 page = c->x[0], what = c->x[1];
+    f_1293ce4_orig(c);
+    if (g_crew <= 4 || !page || page != g_result[0]) return;
+    const Ctx keep = *c;
+    u32 shown = 0;
+    for (u64 i = 0; i < 4; i++) if (const u64 e = what + 0x68 + 0x20 * i; ld64(e) && ld32(e + 8) < (u32)kSlots) shown |= 1u << ld32(e + 8);
+    int slot = 0;
+    for (int r = 1; r < kRows; r++) {
+        if (!g_result[r]) continue;
+        Scratch m(c, 0xf0);
+        for (u64 o = 0; o < 0xe8; o += 8) st64(m.at + o, ld64(what + o));
+        st32(m.at, ~0u);
+        for (u64 i = 0; i < 4; i++) {
+            const u64 e = m.at + 0x68 + 0x20 * i;
+            for (u64 o = 0; o < 0x20; o += 8) st64(e + o, 0);
+            for (; slot < kSlots; slot++) {
+                const u64 p = shown >> slot & 1 ? 0 : call(c, 0x7605c0, (u64)slot), n = numbers(slot);
+                if (!p || !n || !ld64(p + 0x488)) continue;
+                st64(e, ld64(p + 0x488)); st32(e + 8, (u32)slot++);
+                st32(e + 0xc, ld32(n + 0x10)); st32(e + 0x10, ld32(n + 4)); st32(e + 0x14, ld32(n + 0x18)); st32(e + 0x18, ld32(n + 0x2c));
+                break;
+            }
+        }
+        call(c, 0x1293ce4, g_result[r], m.at);
+    }
+    *c = keep;
+}
+#define SAME(at) void hook_f_##at(Ctx* __restrict c) { const u64 page = c->x[0]; f_##at##_orig(c); each_result(c, page, [](Ctx* c, u64 p) { call(c, 0x##at, p); }); }
+SAME(1294004) SAME(1294030) SAME(129405c) SAME(12940a0) SAME(12940f4) SAME(1294120)
+#undef SAME
+void hook_f_1295b0c(Ctx* __restrict c) {   // each frame of a page: what is shown of it, where its plates stand
+    const u64 page = c->x[0];
+    f_1295b0c_orig(c);
+    if (g_crew <= 4 || !page) return;
+    const int lines = (g_crew + 1) / 2;
+    const float step = std::min(112.f, 540.f / (float)lines);
+    for (int r = 0; r < kRows; r++) {
+        if (page != g_result[r]) continue;
+        // the copies are drawn first: the first of them has the black sheet behind the plates, or it would cover theirs
+        const u64 root = root_of(page), sheet = root ? pane(root, "P_WindowBase_00") : 0;
+        const u64 block = r ? only(page, "N_Win_02") : root ? pane(root, "N_Win_02") : 0;
+        if (sheet) { const u8 f = ld8(sheet + 0x58); st8(sheet + 0x58, r == 1 ? f | 1 : f & ~1); }
+        for (int i = 0; block && i < 4; i++) {
+            const int k = r * 4 + i;
+            char name[] = "L_Name_00"; name[8] = (char)('0' + i);
+            if (const u64 p = pane(block, name)) place(p, k % 2 ? 163.f : -131.f, 72.f - step * (float)(k / 2), 0.64f), stf(p + 0x4c, std::min(0.74f, step / 150.f));
+        }
+    }
 }

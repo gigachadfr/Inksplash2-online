@@ -31,3 +31,16 @@ _Z14hook_f_128e57cP3Ctx
 _Z13hook_f_73c6f4P3Ctx
 _Z14hook_f_1298b08P3Ctx
 _Z14hook_f_1298b1cP3Ctx
+_Z14hook_f_14cf7dcP3Ctx
+_Z14hook_f_14cf288P3Ctx
+_Z14hook_f_14cf390P3Ctx
+_Z14hook_f_14cf3c0P3Ctx
+_Z14hook_f_14cf2a4P3Ctx
+_Z14hook_f_1293ce4P3Ctx
+_Z14hook_f_1294004P3Ctx
+_Z14hook_f_1294030P3Ctx
+_Z14hook_f_129405cP3Ctx
+_Z14hook_f_12940a0P3Ctx
+_Z14hook_f_12940f4P3Ctx
+_Z14hook_f_1294120P3Ctx
+_Z14hook_f_1295b0cP3Ctx
