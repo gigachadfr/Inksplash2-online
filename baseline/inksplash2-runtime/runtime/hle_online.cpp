@@ -919,9 +919,40 @@ void news_install() {
 }
 }   // namespace
 
+// ---- texts that stayed empty for the rest of the game (2026-12-30, on two busy cores). The letters are drawn by a thread of their own
+// (UpdateTextureCacheThread). 0x18646dc sends it a message (from 0x18647a8, by sead::Thread's table), then notes "at work" in the
+// thread's object (+0x108) and "asked" in its own (+0x54: letters to draw, +0x55: asked); the thread clears "at work" when it is done.
+// When the main thread loses its processor between the message and the note, the thread is done before: "at work" stays for good and no
+// letter is ever drawn again. On the console the main thread is not interrupted there. Here the notes are written before the message,
+// and the game is told that it was not sent, so that it does not write them again. INKSPLASH_TEST_LETTERS=<0 | 1>: the game's own way (0)
+// or this one (1), with the main thread held after each message.
+namespace {
+GuestFn letters_orig_send;
+int letters_test = -1;
+void letters_send(Ctx* c) {
+    const u64 self = c->x[19], thread = c->x[0];
+    if (c->x[30] != 0x71018647acull || ld64(self + 0x40) != thread) return letters_orig_send(c);
+    if (letters_test == 0) { letters_orig_send(c); std::this_thread::sleep_for(std::chrono::milliseconds(30)); return; }
+    const auto asked = ld16(self + 0x54);
+    st8(thread + 0x108, 1);
+    st16(self + 0x54, 0x100);
+    letters_orig_send(c);
+    if (!(c->x[0] & 1)) { st8(thread + 0x108, 0); st16(self + 0x54, (u16)asked); }   // (its queue is full: again at the next frame, as before)
+    else if (letters_test == 1) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    c->x[0] = 0;
+}
+void letters_install() {
+    if (const char* e = getenv("INKSPLASH_TEST_LETTERS"); e && *e) letters_test = atoi(e);
+    GuestFn& send = g_ftab[0x1733388 >> 2];
+    if (!send) { printf("[text] the letters' thread was not found\n"); return; }
+    letters_orig_send = send; send = letters_send;
+}
+}   // namespace
+
 // rt_main.cpp, once the function table is filled. INKSPLASH_FEST_SMALL_TEAMS=0: the game's behaviour (teams of 4 only).
 void online_install_states() {
     news_install();
+    letters_install();
     if (const char* e = getenv("INKSPLASH_FEST_SMALL_TEAMS"); e && *e == '0') return;
     GuestFn &ready = g_ftab[0x36b6b0 >> 2], &move = g_ftab[0x36b82c >> 2], &match = g_ftab[0x36b964 >> 2];
     if (!ready || !move || !match) { printf("[match] Splatfest states not found: teams of 4 only\n"); return; }
