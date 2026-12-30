@@ -1,6 +1,6 @@
 # Great War: a Salmon Run with more than four players in one game
 
-Branch `great-war`, local only (started 2026-12-30). Nothing here is in a published version.
+Started and published on 2026-12-30, for up to ten players, as a first version: it was never played over the Internet before.
 
 Goal: the "Online Lounge" button of Grizzco becomes "Great War", a shift with up to 12 players **in one game**, and the parts made
 for it can be used again for other modes. The server must not carry the matches: they stay between the players' machines, as in the
@@ -8,7 +8,7 @@ rest of the game.
 
 ## Where it stands
 
-Everything below was seen on one PC (Linux, NVIDIA), with a local server.
+Everything below was seen on one PC (NVIDIA), with a local server.
 
 | | |
 |---|---|
@@ -23,8 +23,10 @@ Everything below was seen on one PC (Linux, NVIDIA), with a local server.
 | Cost of a host with nine others | about 303 kbit/s and 147 packets/s sent (measured on one PC, not on the Internet) |
 | 12 players | **not done**: the engine itself stops at ten (see "Beyond ten") |
 | Arrows to players who are down, line-up of the crew before the results | still four |
-| Installer, phone | the hooks and patches are given to gen.py (`setup.py`), the names are exported (`exports.txt`, `greatwar_lib`); **not run there** |
-| Real Internet, Windows | **not done** |
+| Windows | the Windows game under Wine and four Linux games in one shift: works. **Not seen on a real Windows PC** |
+| Installer | the update of an installation translates again and compiles 12 of the game's files, then the runtime |
+| Phone | builds; the app plays a game library from before the Great War as it did (`greatwar_lib`: no Great War then). **Not run there** |
+| Real Internet | **not done** |
 
 ## The tools made for it (for any later mode)
 
@@ -36,7 +38,7 @@ Everything below was seen on one PC (Linux, NVIDIA), with a local server.
 - `call()` / `vcall()` in `hle_greatwar.cpp`: call the game's functions from ours. `Scratch`: a piece of its stack.
 - `INKSPLASH_TEST_CREW=N`: the shift is filled with dummies. `INKSPLASH_TEST_SWAP=5`: the second real player takes slot six in both
   games, so two machines are enough to try a high slot.
-- Bench, outside the repository: `/mnt/jew/game/gw/` (`gen.sh` translate and build, `mk.sh` runtime only, `go.sh` / `try.sh` one game,
+- Bench, outside the repository (`gen.sh` translate and build, `mk.sh` runtime only, `go.sh` / `try.sh` one game,
   `two.sh` / `run2.sh` two games, `both.py` what each game knows of every player, `move2.sh` keeps both active).
 
 ## How the game does it (main 5.5.2, offset = address - 0x7100000000)
@@ -100,9 +102,9 @@ gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and 
 
 ## Next
 
-1. A real test with friends: five or more machines, on a test server. Nothing else tells if the connections hold.
+1. What the players report: five or more machines over the Internet. Nothing else tells if the connections hold.
 2. Start places: read from the five maps and spread (`starts`); seen in the game on one map only.
-3. A run of setup.py with these hooks, Windows, the phone.
+3. The phone, a real Windows PC.
 4. Twelve players.
 
 ## Beyond ten
