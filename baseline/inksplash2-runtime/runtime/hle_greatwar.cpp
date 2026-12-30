@@ -159,10 +159,29 @@ void recv_more(Ctx* c, u64 self) {
         if (brought < now) call(c, 0x73d3ac, dir, (u64)i);
     }
 }
+// INKSPLASH_TEST_EGG=SLOT: the host drops a golden egg on this player every 5 s (what a dead boss does)
+void test_egg(Ctx* c) {
+    static const int slot = [] { const char* e = getenv("INKSPLASH_TEST_EGG"); return e ? std::clamp(atoi(e), 0, kSlots - 1) : -1; }();
+    static u32 last = 0;
+    const u64 match = ld64(ld64(0x7102cfd910ull)), pm = players();
+    if (slot < 0 || !match || own_slot() != 0) return;
+    const u32 now = ld32(match + 0x454);
+    if (now < 1500 || (now >= last && now < last + 300)) return;
+    last = now;
+    const u64 list = ld64(pm + 0x638), who = slot < (int)ld32(pm + 0x624) ? ld64(list + 8 * (u64)slot) : 0;
+    if (!who) return;
+    Scratch m(c);
+    st32(m.at, ld32(who + 0x748)); stf(m.at + 4, ldf(who + 0x74c) + 15.f); st32(m.at + 8, ld32(who + 0x750));
+    stf(m.at + 0x1c, 1.f); st32(m.at + 0x24, 1); st64(m.at + 0x28, ~0ull);
+    c->x[3] = 0;
+    const u64 egg = call(c, 0x75eb88, m.at + 0x60, m.at, 1);
+    printf("[gwar] test: a golden egg on slot %d: %s\n", slot, egg ? "dropped" : "refused");
+}
 void recv(Ctx* __restrict c) {   // (once a frame in a shift: what the other players sent)
     const u64 self = c->x[0];
     recv_orig(c);
     if (g_crew > 4) recv_more(c, self);
+    test_egg(c);
     const u64 pm = players();
     if (!pm || !g_dummies) return;
     const int own = (int)ld32(pm + 0x5c8);
@@ -186,7 +205,7 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc);
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -255,6 +274,15 @@ void hook_f_715974(Ctx* __restrict c) {   // objects of the map: the others' eve
             for (st32(m.at, ~0u); call(c, 0x716bf8, clone, m.at) & 1; st32(m.at, ~0u))
                 if (i != own) if (const u64 o = call(c, 0x72e690, ld32(m.at), 1)) call(c, 0x728a50, o, m.at);
         }
+}
+void hook_f_73c3fc(Ctx* __restrict c) {   // nobody carries an egg any more
+    const u64 dir = c->x[0];
+    f_73c3fc_orig(c);
+    if (g_crew <= 4) return;
+    for (int i = 4; i < kSlots; i++) {
+        st32(dir + 0xbc0 + 0x114 * (u64)(i - 4) + 8, 0);
+        if (const u64 who = call(c, 0x7605c0, (u64)i)) call(c, 0xff0eb0, who, 0);
+    }
 }
 void hook_f_7003e8(Ctx* __restrict c) {   // items: the host reads the ten (patches_main.txt), the others empty theirs
     const u64 self = c->x[0];

@@ -234,6 +234,9 @@ func (c criteria) matchesLoose(s, src *Session, count uint16) bool {
 	if s.GameMode != src.GameMode || s.SystemType != src.SystemType {
 		return false
 	}
+	if s.GameMode == coopMode && testMaxPlayers() == 0 && s.MaxP != src.MaxP { // (a crew of four and a Great War are two games)
+		return false
+	}
 	for i := 0; i < 5; i++ {
 		var a, b uint32
 		if i < len(s.Attribs) {

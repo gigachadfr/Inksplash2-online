@@ -87,6 +87,15 @@
 73fbf4 imm 4 10
 744e14 imm 4 10
 750274 imm 4 10
+// Sums and resets written for four players, one after the other. Power eggs, golden eggs (the quota's count, all of the shift)
+73d210 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbc4 + i * 0x114));
+73d284 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+73d2b4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbd0 + i * 0x114));
+73d5e4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+// a new wave: golden eggs, weapon (carried eggs: hle_greatwar.cpp hook_f_73c3fc)
+73c3b0 before for (u64 i = 0, e = c->x[20] + 0xbc0; i < 6; i++, e += 0x114) { st32(e + 0xc, 0); st32(e + 0x100, ~0u); st32(e + 0x10c, 0); }
+// a new shift
+73e854 before for (u64 i = 0, e = c->x[19] + 0xbc0; i < 6; i++, e += 0x114) { for (u64 o = 0; o < 0x114; o += 4) st32(e + o, o >= 0x100 && o < 0x10c ? ~0u : 0); if (const u64 a = ld64(c->x[19] + 0x1238 + 8 * i)) { st64(a + 8, 0); st32(a + 0x10, 0); st64(a + 0x18, 0); } }
 // The network channels of a shift: room for ten players a group instead of four (made in hle_greatwar.cpp more_clones), and 18 more in all
 64b154 imm 0x28 0x58
 5bd424 before if ((u32)c->x[0]) c->x[0] += 18;
