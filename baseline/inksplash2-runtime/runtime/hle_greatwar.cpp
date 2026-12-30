@@ -10,6 +10,8 @@
 #include <cstring>
 #include <vector>
 
+extern "C" void guest_call(Ctx* c, u64 addr);   // rt_main.cpp
+
 namespace {
 constexpr u64 kCmn = 0x7102cfcf88ull, kSheet = 0x1a0;
 constexpr int kSlots = 10;
@@ -21,12 +23,15 @@ int test_crew() {
     static const int n = [] { const char* e = getenv("INKSPLASH_TEST_CREW"); return e ? std::clamp(atoi(e), 0, kSlots) : 0; }();
     return n;
 }
+u32 g_dummies = 0;   // slots nobody plays
 void fill(int want) {
+    g_dummies = 0;
     const u64 own = sheet(0);
     if (!own || !ld8(own + 0x14)) return;
     for (int i = 1; i < want; i++) {
         const u64 s = sheet(i);
         if (!s || ld8(s + 0x14)) continue;
+        g_dummies |= 1u << i;
         for (u64 o = 0x14; o < kSheet; o++) st8(s + o, ld8(own + o));
         const char16_t name[] = u"Crew 0";
         for (int k = 0; k < 7; k++) st16(s + 0x16 + 2 * (u64)k, k == 5 ? u'0' + i : name[k]);
@@ -74,38 +79,192 @@ void starts(Ctx* __restrict c) {
     printf("\n");
 }
 
-GuestFn recv_orig;
+// A call to one of the game's functions from here (address in main). The registers a function may change are the caller's business:
+// used only at the end of a function of the game, or in its place.
+u64 call(Ctx* c, u64 off, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0) {
+    c->x[0] = a0; c->x[1] = a1; c->x[2] = a2;
+    guest_call(c, 0x7100000000ull + off);
+    return c->x[0];
+}
+u64 vcall(Ctx* c, u64 obj, u64 slot, u64 a1 = 0) {   // a virtual function
+    c->x[0] = obj; c->x[1] = a1;
+    guest_call(c, ld64(ld64(obj) + slot));
+    return c->x[0];
+}
+struct Scratch {   // a piece of the game's stack
+    Ctx* c; u64 at;
+    explicit Scratch(Ctx* ctx) : c(ctx), at(ctx->sp - 0x80) { c->sp -= 0x80; for (u64 o = 0; o < 0x80; o += 8) st64(at + o, 0); }
+    ~Scratch() { c->sp += 0x80; }
+};
+
+// The channels ("clones" of the network library) of a shift. The game has ten a kind for what every mode needs (position, shots,
+// damage...), four a kind for what only a shift has: a player's numbers, the items, the objects of the map. A group is {the host's,
+// four players'}; patches_main.txt makes room for ten, the six others are made here, numbered after all of the game's (so a shift of
+// four stays what it is, with any version of the program at the other end).
+constexpr struct { int at; u64 size, make, name; } kKinds[] = {   // place in the object, a clone's size, its constructor, its name
+    {0, 0x138, 0x7478a0, 0x243728d}, {4, 0x668, 0x716954, 0x2435fe8}, {6, 0x13a8, 0x7032d4, 0x2435dd0}};
+constexpr int kMore = 6;
+u64 group_clone(u64 groups, int kind, int slot) { const u64 g = groups ? ld64(groups + 8 * (u64)kKinds[kind].at) : 0; return g ? ld64(g + 8 + 8 * (u64)slot) : 0; }
+void more_clones(Ctx* c, u64 groups, u64 registrar, u32 id) {
+    for (const auto& k : kKinds)
+        for (int i = 4; i < kSlots; i++) {
+            const u64 g = ld64(groups + 8 * (u64)k.at);
+            st64(g + 8 + 8 * (u64)i, 0);
+            if (g_crew <= 4) continue;
+            const u64 p = call(c, 0x170626c, k.size);
+            call(c, k.make, p, id++, 0x7100000000ull + k.name);
+            vcall(c, p, 0x20);
+            st64(g + 8 + 8 * (u64)i, p);
+            vcall(c, registrar, 0x28, p);
+        }
+    if (g_crew > 4) printf("[gwar] channels of a shift: %d more, the last is %#x\n", 3 * kMore, id - 1);
+}
+int own_slot() { const u64 g = ld64(0x7102cfd910ull), m = g ? ld64(g) : 0, n = m ? ld64(m + 0x440) : 0; return n ? (int)ld32(n + 0x404) : -1; }
+
+// what slots 4 to 9 say of themselves: 0x16 bytes, +0 power eggs, +2 carried, +4 and +0xc four golden egg counts (one a slot), +0x14
+// state, +0x15 wave. These slots put their own two counts at slot & 3.
+GuestFn send_orig, recv_orig;
+void send(Ctx* __restrict c) {
+    const u64 self = c->x[0];
+    send_orig(c);
+    const int own = own_slot();
+    if (g_crew <= 4 || own < 4) return;
+    const u64 clone = ld64(ld64(self + 0x10) + 8 + 8 * (u64)own), n = numbers(own);
+    if (!clone || !n) return;
+    const u8 wave = (u8)call(c, 0x75e284);
+    Scratch m(c);
+    st16(m.at, (u16)ld32(n + 4)); st16(m.at + 2, (u16)ld32(n + 8));
+    st16(m.at + 4 + 2 * (u64)(own & 3), (u16)ld32(n + 0xc)); st16(m.at + 0xc + 2 * (u64)(own & 3), (u16)ld32(n + 0x10));
+    st8(m.at + 0x14, (u8)ld32(n)); st8(m.at + 0x15, wave);
+    call(c, 0x747960, clone, m.at);
+}
+void recv_more(Ctx* c, u64 self) {
+    const u64 dir = ld64(0x7102da2248ull);
+    const int own = own_slot();
+    if (!dir) return;
+    for (int i = 4; i < kSlots; i++) {
+        const u64 clone = ld64(ld64(self + 0x10) + 8 + 8 * (u64)i), n = numbers(i);
+        if (i == own || !clone) continue;
+        const u64 who = call(c, 0x7605c0, (u64)i);
+        if (!who || (call(c, 0x101125c, who) & 1) || !(call(c, 0x7479c8, clone) & 1)) continue;
+        Scratch m(c);
+        call(c, 0x74796c, clone, m.at, m.at + 0x40);
+        const u32 frame = (u32)call(c, 0xa0dc50, ld64(ld64(0x7102cfd910ull)), ld32(m.at + 0x40));
+        st32(n + 0xfc, frame); st32(n, (u32)(s8)ld8(m.at + 0x14)); st32(n + 4, ld16(m.at)); st32(n + 0x10, ld16(m.at + 0xc + 2 * (u64)(i & 3)));
+        if ((u32)call(c, 0x75e284) != (u32)(s8)ld8(m.at + 0x15)) continue;   // (of another wave)
+        const int carried = (int)ld32(n + 8), brought = (int)ld32(n + 0xc), now = ld16(m.at + 4 + 2 * (u64)(i & 3));
+        call(c, 0x73d218, dir, (u64)i, ld16(m.at + 2));
+        if (carried < (int)ld32(n + 8)) call(c, 0x73d2c8, dir, (u64)i);
+        st32(n + 0xc, (u32)now);
+        if (brought < now) call(c, 0x73d3ac, dir, (u64)i);
+    }
+}
 void recv(Ctx* __restrict c) {   // (once a frame in a shift: what the other players sent)
+    const u64 self = c->x[0];
     recv_orig(c);
+    if (g_crew > 4) recv_more(c, self);
     const u64 pm = players();
-    if (!pm || test_crew() < 2) return;
+    if (!pm || !g_dummies) return;
     const int own = (int)ld32(pm + 0x5c8);
     const u64 me = numbers(own), match = ld64(ld64(0x7102cfd910ull));
     const u32 now = match ? ld32(match + 0x454) : 0;   // the match's frame
-    for (int i = 0; me && i < test_crew(); i++)
-        if (const u64 n = numbers(i); i != own && n) { st32(n, ld32(me)); st32(n + 0xfc, now); }
+    for (int i = 0; me && i < kSlots; i++)
+        if (const u64 n = numbers(i); i != own && n && (g_dummies >> i & 1)) { st32(n, ld32(me)); st32(n + 0xfc, now); }
 }
 }
 
 // rt_main.cpp, once the function table is filled
 void greatwar_install() {
-    GuestFn &r = g_ftab[0x744e94 >> 2], &p = g_ftab[0xa1ed9c >> 2];
-    if (!r || !p) { printf("[gwar] functions not found: crews of four only\n"); return; }
-    recv_orig = r; r = recv;
+    GuestFn &r = g_ftab[0x744e94 >> 2], &p = g_ftab[0xa1ed9c >> 2], &s = g_ftab[0x744d20 >> 2];
+    if (!r || !p || !s) { printf("[gwar] functions not found: crews of four only\n"); return; }
+    recv_orig = r; r = recv; send_orig = s; s = send;
     starts_orig = p; p = starts;
 }
 
-#ifdef __ANDROID__
-void (*f_1b3ec8_orig)(Ctx* __restrict);   // (rt_main.cpp game_lib_load)
+#ifdef __ANDROID__   // (rt_main.cpp game_lib_load)
+#define ORIG(f) void (*f_##f##_orig)(Ctx* __restrict)
 #else
-void f_1b3ec8_orig(Ctx* __restrict c) __attribute__((weak));
+#define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec);
+
+// INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
+// this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
+namespace {
+int g_swap = 0;
+int test_swap() { static const int n = [] { const char* e = getenv("INKSPLASH_TEST_SWAP"); return e ? std::clamp(atoi(e), 0, kSlots - 1) : 0; }(); return n; }
+int machine(int slot) { return g_swap && slot == g_swap ? 1 : slot; }   // (1 itself stays: the game also goes through the machines one by one)
+void swap_sheets(int with) {
+    const u64 a = sheet(1), b = sheet(with);
+    g_swap = 0;
+    if (!with || !a || !b) return;
+    if (ld8(a + 0x14) && !ld8(b + 0x14))
+        for (u64 o = 0x14; o < kSheet; o++) { const u8 t = ld8(a + o); st8(a + o, ld8(b + o)); st8(b + o, t); }
+    g_swap = with;
+}
+void with_index(Ctx* c, void (*f)(Ctx* __restrict)) {   // (the argument is a pointer to a machine's number)
+    if (!g_swap) return f(c);
+    Scratch m(c);
+    st8(m.at, (u8)machine((s8)ld8(c->x[0])));
+    c->x[0] = m.at;
+    f(c);
+}
+}
+void hook_f_19f2c30(Ctx* __restrict c) { f_19f2c30_orig(c); if (g_swap && (u8)c->x[0] == 1) c->x[0] = (u8)g_swap; }   // own number
+void hook_f_19f2bd0(Ctx* __restrict c) { with_index(c, f_19f2bd0_orig); }                                       // is it connected?
+void hook_f_19f2bec(Ctx* __restrict c) { with_index(c, f_19f2bec_orig); }                                       // its machine
+
+// the channels of a shift: made, then each opened (own) or listened to (the machine of this slot)
+void hook_f_64b140(Ctx* __restrict c) {
+    const u64 groups = c->x[0], registrar = c->x[1]; const u32 id = (u32)c->x[2];
+    f_64b140_orig(c);
+    const u32 of_the_game = (u32)call(c, 0x661abc) + 0xf;
+    more_clones(c, groups, registrar, id + of_the_game);
+}
+void hook_f_64b2d4(Ctx* __restrict c) {
+    const u64 groups = c->x[0];
+    f_64b2d4_orig(c);
+    if (g_crew <= 4) return;
+    const int own = (s8)call(c, 0x19f2c30);
+    for (int k = 0; k < 3; k++)
+        for (int i = 4; i < kSlots; i++) {
+            const u64 clone = group_clone(groups, k, i);
+            Scratch m(c);
+            st8(m.at, (u8)i);
+            const u64 station = clone ? call(c, 0x19f2bec, m.at) : 0;
+            if (station) { if (own == i) call(c, 0x194521c, clone); else call(c, 0x1945298, clone, station); }
+            if (station && !k) printf("[gwar] slot %d: %s\n", i, own == i ? "this machine" : "another machine");
+        }
+}
+void hook_f_715974(Ctx* __restrict c) {   // objects of the map: the others' events
+    const u64 self = c->x[0];
+    f_715974_orig(c);
+    if (g_crew <= 4) return;
+    const int own = own_slot();
+    for (int i = 4; i < kSlots; i++)
+        if (const u64 clone = ld64(ld64(self + 0x10) + 8 + 8 * (u64)i)) {
+            Scratch m(c);
+            for (st32(m.at, ~0u); call(c, 0x716bf8, clone, m.at) & 1; st32(m.at, ~0u))
+                if (i != own) if (const u64 o = call(c, 0x72e690, ld32(m.at), 1)) call(c, 0x728a50, o, m.at);
+        }
+}
+void hook_f_7003e8(Ctx* __restrict c) {   // items: the host reads the ten (patches_main.txt), the others empty theirs
+    const u64 self = c->x[0];
+    f_7003e8_orig(c);
+    if (g_crew <= 4) return;
+    for (int i = 4; i < kSlots; i++)
+        if (const u64 clone = ld64(ld64(self + 0x10) + 8 + 8 * (u64)i)) {
+            Scratch m(c);
+            do { st64(m.at, ~0ull); st8(m.at + 8, 0xff); } while (call(c, 0x703558, clone, m.at) & 1);
+        }
+}
 void hook_f_1b3ec8(Ctx* __restrict c) {
     if (!f_1b3ec8_orig) return;
     const u32 scene = (u32)c->x[0];
-    g_crew = 0;
-    if (scene != 1) return f_1b3ec8_orig(c);
+    g_crew = 0; g_dummies = 0;
+    if (scene != 1) { g_swap = 0; return f_1b3ec8_orig(c); }
     show("shift set up");
+    swap_sheets(test_swap());
     if (test_crew() > 4) fill(test_crew());
     int team[kSlots];
     for (int i = 0; i < kSlots; i++) { const u64 s = sheet(i); team[i] = s && ld8(s + 0x14) ? (int)ld32(s + 0x38) : -1; }
@@ -127,11 +286,6 @@ void hook_f_1b3ec8(Ctx* __restrict c) {
 }
 
 // what makes the game show "A communication error has occurred" (the log only)
-#ifdef __ANDROID__
-void (*f_19f31a0_orig)(Ctx* __restrict);
-#else
-void f_19f31a0_orig(Ctx* __restrict c) __attribute__((weak));
-#endif
 void hook_f_19f31a0(Ctx* __restrict c) {
     static u32 last = 0;
     if ((u32)c->x[0] != last) printf("[net] the game's error %#x, asked at %llx\n", last = (u32)c->x[0], (unsigned long long)c->x[30]);
