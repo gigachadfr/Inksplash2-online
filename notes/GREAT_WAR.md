@@ -18,7 +18,7 @@ Everything below was seen on one PC (Linux, NVIDIA), with a local server.
 | "Great War" button in the Salmon Run menu, texts in the 8 languages | works (seen in English); the search asks for 1 to 10 players |
 | "Again!" after a shift | works: both games form a crew again (tried with the usual search) |
 | Pay of a player above slot four | works |
-| Results of a player above slot four | see "Results" |
+| Results of a player above slot four | works: own line, golden eggs, pay (four lines are shown) |
 | More than two real games at once | **not tried** (memory: 8.7 GB and 3 GB of video memory a game) |
 | 12 players | **not done**: the engine itself stops at ten (see "Beyond ten") |
 | Crew screen, icons and arrows for more than four | **not done** |
