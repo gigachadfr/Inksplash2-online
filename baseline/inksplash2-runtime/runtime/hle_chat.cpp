@@ -56,7 +56,7 @@ struct Msg {
 };
 struct Cell { Gif show, send; };                         // the same GIF: small for the picker, larger for the message
 struct Media { int state = 0; GifPlay gif; double due = 0, seen = 0; size_t bytes = 0; int missed = 0; };   // 0 wanted, 1 loading, 2 ready, 3 cannot be read
-enum What { NONE, FIELD, SEND, GIFS, CLOSE, MSG, STAR, CELL, TAB, MUTE, DEL, SILENCE, FAVMSG, DOWN, MUTEDS, UNMUTE };
+enum What { NONE, FIELD, SEND, GIFS, CLOSE, MSG, STAR, CELL, TAB, MUTE, DEL, SILENCE, FAVMSG, DOWN, MUTEDS, UNMUTE, SAY, CLEAR };
 struct Hit { float x0, y0, x1, y1; What what; long long id; bool operator==(const Hit& o) const { return what == o.what && id == o.id; } };
 struct Place { float x, y, w, h; };
 
@@ -663,7 +663,7 @@ void typed(const std::string& given) {
     }
     f.s.insert(f.at, t);
     f.at += t.size();
-    if (g_gifs) { g_typed = now_s(); g_paint_cv.notify_one(); if (g_tab == 1) { g_tab = 0; } }
+    if (g_gifs) { g_typed = now_s(); g_paint_cv.notify_one(); g_sel = g_pad ? 0 : -1; g_gifs_down = 0; if (g_favs.empty()) g_tab = 0; }
     changed();
 }
 // Links in a pasted text: favourites. False: none
@@ -703,11 +703,26 @@ void set_gifs(bool v) {
 void set_tab(int t) {
     if (g_tab == t) return;
     g_tab = t; g_gifs_down = 0; g_sel = g_pad ? 0 : -1;
-    if (t == 0 && (g_cells.empty() || g_failed)) ask_list(true);
+    if (t == 0 && (g_cells.empty() || g_failed || g_find.s != g_asked)) ask_list(true);
     changed();
 }
+// The favourites the search keeps: those whose title (or name in the link) holds every word of it
+std::string low(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
+std::vector<const Gif*> favs_found() {
+    std::vector<std::string> words;
+    for (size_t a = 0, e; a < g_find.s.size(); a = e + 1) {
+        e = std::min(g_find.s.find(' ', a), g_find.s.size());
+        if (e > a) words.push_back(low(g_find.s.substr(a, e - a)));
+    }
+    std::vector<const Gif*> v;
+    for (auto& f : g_favs) {
+        const std::string in = words.empty() ? "" : low(f.title + " " + f.slug);
+        if (std::all_of(words.begin(), words.end(), [&](const std::string& w) { return in.find(w) != std::string::npos; })) v.push_back(&f);
+    }
+    return v;
+}
 const Gif* cell(int i, bool send) {
-    if (g_tab == 1) return i >= 0 && i < (int)g_favs.size() ? &g_favs[(size_t)i] : nullptr;
+    if (g_tab == 1) { const auto v = favs_found(); return i >= 0 && i < (int)v.size() ? v[(size_t)i] : nullptr; }
     return i >= 0 && i < (int)g_cells.size() ? (send ? &g_cells[(size_t)i].send : &g_cells[(size_t)i].show) : nullptr;
 }
 void send_cell(int i) {
@@ -765,8 +780,10 @@ void pick(int dx, int dy) {                                          // the next
 }
 void act(const Hit& h) {
     switch (h.what) {
-    case SEND: if (g_gifs) { if (g_sel >= 0) send_cell(g_sel); } else if (!g_touch || !g_say.s.empty()) send_text(); break;
-    case FIELD: if (kPhone) g_letters = letters_next(); break;
+    case SEND: if (g_gifs) { if (g_sel >= 0) send_cell(g_sel); else if (!g_say.s.empty()) { set_gifs(false); send_text(); } } else if (!g_touch || !g_say.s.empty()) send_text(); break;
+    case FIELD: if (kPhone) { g_letters = letters_next(); changed(); } break;
+    case SAY: set_gifs(false); if (kPhone) g_letters = letters_next(); break;
+    case CLEAR: g_find = {}; g_composing.clear(); g_typed = now_s(); g_gifs_down = 0; changed(); break;
     case GIFS: set_gifs(!g_gifs); break;
     case CLOSE: close_chat(); break;
     case TAB: set_tab((int)h.id); break;
@@ -858,7 +875,7 @@ extern "C" bool chat_key(int sc, int key, bool ctrl, bool shift, bool repeat) {
     if (ctrl && (key == SDLK_C || key == SDLK_X)) { if (!f.s.empty()) SDL_SetClipboardText(f.s.c_str()); if (key == SDLK_X) { f = {}; edited(); } return true; }
     switch (sc) {
     case Esc: if (repeat) break; if (g_gifs) set_gifs(false); else if (g_picked || g_show_muted) { g_picked = 0; g_show_muted = false; changed(); } else close_chat(); break;
-    case Enter: case KpEnter: if (repeat) break; if (!g_gifs) send_text(); else if (g_sel >= 0) send_cell(g_sel); else if (g_tab == 0 && g_find.s != g_asked) ask_list(true); break;
+    case Enter: case KpEnter: if (repeat) break; if (!g_gifs) send_text(); else if (g_sel >= 0) send_cell(g_sel); else { if (g_tab == 0 && g_find.s != g_asked) ask_list(true); if (kPhone) g_letters = 0; changed(); } break;   // (a phone: the keyboard leaves the GIFs)
     case Tab: if (!repeat) set_gifs(!g_gifs); break;
     case Back:
         if (!f.at) break;
@@ -1259,24 +1276,25 @@ void paint_panel(Canvas& c, float k, float H) {
         g_hits.push_back({gx, fy0, gx + bw + 4 * k, fy1, GIFS, 0});
         fx1 = gx - 8 * k;
     }
-    c.box(L, fy0, fx1, fy1, 13 * k, {0.04f, 0.025f, 0.075f, 0.72f});
-    c.ring(L, fy0, fx1, fy1, 13 * k, g_pad ? Col{1, 1, 1, 0.12f} : col_a(g_ink, 0.55f), std::max(1.0f, 1.3f * k));
-    g_field[0] = L; g_field[1] = fy0; g_field[2] = fx1; g_field[3] = fy1;
-    g_hits.push_back({L, fy0, fx1, fy1, FIELD, 0});
-    {
-        const Field& f = field();
-        const float a = L + 12 * k, b = fx1 - 12 * k, sz = 15.5f * k;
-        const std::string pre = shown(f.s.substr(0, f.at)), post = shown(f.s.substr(f.at));
-        const float pw = osd_text_width(OF_REG, sz, pre), cw = osd_text_width(OF_REG, sz, g_composing), off = std::max(0.0f, pw + cw - (b - a) + 6 * k);
-        if (f.s.empty() && g_composing.empty())
-            c.text(OF_REG, sz, a + 5 * k, cy, col_a(kDim, 0.85f), g_gifs ? (g_tab ? osd_text(OT_GIF_PASTE) : "Search KLIPY") : osd_text(g_match ? OT_CHAT_SAY_MATCH : OT_CHAT_SAY), b - a - 5 * k);   // (KLIPY's own words: its terms)
-        c.clip(a - 2 * k, fy0, b + 2 * k, fy1);
-        c.text(OF_REG, sz, a - off, cy, kText, pre);
-        if (cw > 0) { c.text(OF_REG, sz, a - off + pw, cy, g_ink, g_composing); c.box(a - off + pw, cy + 10 * k, a - off + pw + cw, cy + 11.5f * k, 0, g_ink); }
-        c.text(OF_REG, sz, a - off + pw + cw, cy, kText, post);
+    // a line of text; busy: the one the letters go to. room: kept free on the left (the magnifier) and on the right (the cross)
+    auto line = [&](const Field& f, bool busy, What what, const char* hint, float x0, float y0, float x1, float y1, float left, float right) {
+        const float my = (y0 + y1) / 2, a = x0 + 12 * k + left, b = x1 - 12 * k - right, sz = 15.5f * k;
+        c.box(x0, y0, x1, y1, 13 * k, {0.04f, 0.025f, 0.075f, 0.72f});
+        c.ring(x0, y0, x1, y1, 13 * k, g_pad || !busy ? Col{1, 1, 1, !busy && over(what, 0) ? 0.26f : 0.12f} : col_a(g_ink, 0.55f), std::max(1.0f, 1.3f * k));
+        g_hits.push_back({x0, y0, x1, y1, what, 0});
+        const std::string mid = busy ? g_composing : "", pre = shown(f.s.substr(0, f.at)), post = shown(f.s.substr(f.at));
+        const float pw = osd_text_width(OF_REG, sz, pre), cw = osd_text_width(OF_REG, sz, mid), off = std::max(0.0f, pw + cw - (b - a) + 6 * k);
+        if (f.s.empty() && mid.empty()) c.text(OF_REG, sz, a + 5 * k, my, col_a(kDim, 0.85f), hint, b - a - 5 * k);
+        c.clip(a - 2 * k, y0, b + 2 * k, y1);
+        c.text(OF_REG, sz, a - off, my, kText, pre);
+        if (cw > 0) { c.text(OF_REG, sz, a - off + pw, my, g_ink, mid); c.box(a - off + pw, my + 10 * k, a - off + pw + cw, my + 11.5f * k, 0, g_ink); }
+        c.text(OF_REG, sz, a - off + pw + cw, my, kText, post);
         c.clip(0, 0, 1 << 30, 1 << 30);
-        if (!kPhone || g_letters) g_live_parts.push_back({Live::CARET, a - off + pw + cw, cy - 10 * k, std::max(1.5f, 1.8f * k), 20 * k, fy0, fy1, 1, ""});
-    }
+        if (!busy) return;
+        g_field[0] = x0; g_field[1] = y0; g_field[2] = x1; g_field[3] = y1;
+        if (!kPhone || g_letters) g_live_parts.push_back({Live::CARET, a - off + pw + cw, my - 10 * k, std::max(1.5f, 1.8f * k), 20 * k, y0, y1, 1, ""});
+    };
+    line(g_say, !g_gifs, g_gifs ? SAY : FIELD, osd_text(g_match ? OT_CHAT_SAY_MATCH : OT_CHAT_SAY), L, fy0, fx1, fy1, 0, 0);
     bottom = fy0 - 10 * k;
     if (now_s() - g_note_at < 5 && !g_note.empty()) {
         const auto l = wrap(OF_BOLD, 14 * k, g_note, E - L - 24 * k, 3);
@@ -1288,7 +1306,7 @@ void paint_panel(Canvas& c, float k, float H) {
     }
     // the GIFs
     if (g_gifs) {
-        const float ph = std::min(bottom - top - 60 * k, 0.68f * H), gy0 = bottom - ph, ts = 36 * k;
+        const float ph = kPhone ? bottom - top - 8 * k : std::min(bottom - top - 60 * k, 0.74f * H), gy0 = bottom - ph, ts = 36 * k;
         c.box(L, gy0, E, bottom, 14 * k, {0.04f, 0.025f, 0.075f, 0.55f});
         const float mid = (L + E) / 2;
         for (int i = 0; i < 2; i++) {
@@ -1298,9 +1316,23 @@ void paint_panel(Canvas& c, float k, float H) {
             middle(c, OF_BOLD, 15 * k, a + 8 * k, b - 8 * k, gy0 + 5 * k + (ts - 5 * k) / 2, i == g_tab ? on_ink(g_ink) : kDim, i ? osd_text(OT_GIF_FAVS) : "KLIPY");
             g_hits.push_back({a, gy0, b, gy0 + ts + 3 * k, TAB, i});
         }
-        const float a = L + 8 * k, b = E - 8 * k, vy0 = gy0 + ts + 7 * k, vy1 = bottom - 6 * k, gap = 7 * k, w = (b - a - gap) / 2;
+        const float a = L + 8 * k, b = E - 8 * k, sy0 = gy0 + ts + 7 * k, sy1 = sy0 + 40 * k, vy0 = sy1 + 8 * k, vy1 = bottom - 6 * k, gap = 7 * k, w = (b - a - gap) / 2;
+        {   // the search
+            const bool some = !g_find.s.empty() || !g_composing.empty();
+            line(g_find, true, FIELD, g_tab ? osd_text(OT_GIF_PASTE) : "Search KLIPY", a, sy0, b, sy1, 27 * k, some ? 26 * k : 0);   // (KLIPY's own words: its terms)
+            const float mx = a + 20 * k, my = (sy0 + sy1) / 2 - 1.5f * k, r = 6.2f * k;
+            const Col col = some ? g_ink : kDim;
+            c.ring(mx - r, my - r, mx + r, my + r, r, col, 2.1f * k);
+            c.line(mx + 0.75f * r, my + 0.75f * r, mx + 1.75f * r, my + 1.75f * r, 2.4f * k, col);
+            if (some) {
+                const float cx = b - 20 * k, cy2 = (sy0 + sy1) / 2;
+                c.box(cx - 11 * k, cy2 - 11 * k, cx + 11 * k, cy2 + 11 * k, 11 * k, {1, 1, 1, over(CLEAR, 0) ? 0.28f : 0.13f});
+                button_x(c, cx, cy2, 3.6f * k, 1.9f * k, kText);
+                g_hits.push_back({cx - 20 * k, sy0, b, sy1, CLEAR, 0});
+            }
+        }
         g_page_tall = vy1 - vy0;
-        const int n = g_tab ? (int)g_favs.size() : (int)g_cells.size();
+        const int n = g_tab ? (int)favs_found().size() : (int)g_cells.size();
         float col[2] = {0, 0};
         std::vector<Place> rel;
         for (int i = 0; i < n; i++) {                                  // in the answer's order, each in the shorter column
@@ -1345,9 +1377,10 @@ void paint_panel(Canvas& c, float k, float H) {
             const float t = (vy1 - vy0) * (vy1 - vy0) / all, y = vy0 + (vy1 - vy0 - t) * g_gifs_down / most;
             c.box(E - 5 * k, y, E - 2 * k, y + t, 1.5f * k, {1, 1, 1, 0.22f});
         }
-        if (!n) paragraph(c, k, a + 16 * k, b - 16 * k, (vy0 + vy1) / 2, g_tab ? osd_text(OT_GIF_NOFAV) : g_key.empty() || g_failed ? osd_text(OT_GIF_OFF) : g_asking ? "…" : osd_text(OT_GIF_NONE));
+        if (!n) paragraph(c, k, a + 16 * k, b - 16 * k, (vy0 + vy1) / 2, g_tab ? osd_text(g_favs.empty() ? OT_GIF_NOFAV : OT_GIF_NONE) : g_key.empty() || g_failed ? osd_text(OT_GIF_OFF) : g_asking ? "…" : osd_text(OT_GIF_NONE));
         if (!g_tab && g_more && !g_asking && all - g_gifs_down < 2.2f * (vy1 - vy0)) ask_list(false);
         bottom = gy0 - 8 * k;
+        if (kPhone) return;                                            // (no room left for the messages)
     }
     // the messages
     const float ly0 = top + 4 * k, ly1 = bottom, width = E - L - 8 * k;
