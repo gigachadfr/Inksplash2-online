@@ -44,13 +44,14 @@ struct Row {
 static const std::vector<Row>& rows() {
     static const std::vector<Row> v = {   // the same values as launcher/settings.cpp
         {"INKSPLASH_RES_SCALE", LV_RES_SCALE, K_CHOICE, OT_RES, OT_RES_H,
-         {{"0.67", 0.67f, OT_COUNT, "67 %"}, {"0.8", 0.8f, OT_COUNT, "80 %"}, {"0.9", 0.9f, OT_COUNT, "90 %"}, {"1", 1, OT_COUNT, "100 %"},
+         {{"0.35", 0.35f, OT_COUNT, "35 %"}, {"0.5", 0.5f, OT_COUNT, "50 %"}, {"0.67", 0.67f, OT_COUNT, "67 %"}, {"0.8", 0.8f, OT_COUNT, "80 %"}, {"0.9", 0.9f, OT_COUNT, "90 %"}, {"1", 1, OT_COUNT, "100 %"},
           {"1.5", 1.5f, OT_COUNT, "150 %"}, {"2", 2, OT_COUNT, "200 %"}}, 0, 0, 0, "", 1},
         {"INKSPLASH_UPSCALE", LV_UPSCALE, K_CHOICE, OT_UPSCALE, OT_UPSCALE_H, {{"", 0, OT_BILINEAR, nullptr}, {"fsr", 1, OT_COUNT, "FSR 1"}}, 0, 0, 0, "", 1},
         {"INKSPLASH_SHARPEN", LV_SHARPEN, K_CHOICE, OT_SHARPEN, OT_SHARPEN_H,
          {{"", -1, OT_OFF, nullptr}, {"1", 1, OT_LOW, nullptr}, {"0.5", 0.5f, OT_MEDIUM, nullptr}, {"0.2", 0.2f, OT_HIGH, nullptr}}, 0, 0, 0, "", 1},
         {"INKSPLASH_REDRAW", LV_REDRAW, K_CHOICE, OT_REDRAW, OT_REDRAW_H,
-         {{"", 0, OT_NORMAL, nullptr}, {"60", 60, OT_COUNT, "60"}, {"120", 120, OT_COUNT, "120"}, {"auto", -1, OT_SCREEN, nullptr}}, 0, 0, 0, "", 1},
+         {{"30", 30, OT_COUNT, "30"}, {"", 0, OT_NORMAL, nullptr}, {"60", 60, OT_COUNT, "60"}, {"120", 120, OT_COUNT, "120"}, {"auto", -1, OT_SCREEN, nullptr}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_POTATO", LV_POTATO, K_TOGGLE, OT_POTATO, OT_POTATO_H, {}, 0, 0, 0, "", 1},
 #ifdef __ANDROID__   // no window, no mouse: the finger and the phone's own gyroscope (hle_touch.inc)
         {"INKSPLASH_FPS_OVERLAY", LV_FPS, K_TOGGLE, OT_FPS, OT_FPS_PHONE_H, {}, 0, 0, 0, "", 1},
         {"INKSPLASH_MOUSE_SENS", LV_MOUSE, K_SLIDER, OT_TOUCH, OT_TOUCH_H, {}, 0.4f, 6, 0.1f, "%.0f %%", 50},
@@ -72,9 +73,9 @@ static const std::vector<Row>& rows() {
     return v;
 }
 #ifdef __ANDROID__
-enum { TAB_FIRST = 5 };
+enum { TAB_FIRST = 6 };
 #else
-enum { TAB_FIRST = 6 };   // rows of the first tab (picture); the others: controls and sound
+enum { TAB_FIRST = 7 };   // rows of the first tab (picture); the others: controls and sound
 #endif
 static std::map<std::string, std::string> g_file;   // what recomp_settings.ini holds
 
@@ -132,6 +133,7 @@ static struct SettingsLoad {
         g_live[LV_UPSCALE] = is("INKSPLASH_UPSCALE", "fsr");
         g_live[LV_SHARPEN] = num("INKSPLASH_SHARPEN", -1);
         g_live[LV_REDRAW] = is("INKSPLASH_REDRAW", "auto") ? -1 : std::max(0.0f, num("INKSPLASH_REDRAW", 0));
+        g_live[LV_POTATO] = on("INKSPLASH_POTATO", false);
         { const char* e = getenv("INKSPLASH_FPS_OVERLAY"); g_live[LV_FPS] = e ? (*e != '0') : -1; }
         g_live[LV_KBM] = on("INKSPLASH_KBM", false);
         g_live[LV_MOUSE] = num("INKSPLASH_MOUSE_SENS", 2);
@@ -194,9 +196,11 @@ static bool usable(const Row& r) {
 #ifdef __ANDROID__
     if (r.live == LV_MOUSE) return true;   // (the finger)
 #endif
-    return r.live == LV_REDRAW ? vk_redraw_possible() : r.live == LV_MOUSE ? g_live[LV_KBM] > 0 : r.live == LV_STICK_GYRO ? g_live[LV_GYRO] > 0 :
+    return r.live == LV_MOUSE ? g_live[LV_KBM] > 0 : r.live == LV_STICK_GYRO ? g_live[LV_GYRO] > 0 :
            r.live == LV_STICK_SPEED ? g_live[LV_GYRO] > 0 && g_live[LV_STICK_GYRO] > 0 : true;
 }
+// How many of a list's choices this PC allows: without a second queue on the graphics card, 30 and the game's own rate only
+static int choices(const Row& r) { return r.live == LV_REDRAW && !vk_redraw_possible() ? 2 : (int)r.opts.size(); }
 static void apply(const Row& r, float v, const std::string& text) {
     if (r.live < 0) shim_request_fullscreen(v > 0);
     else g_live[r.live] = v;
@@ -218,11 +222,22 @@ static void change(const Row& r, int d, bool press) {   // d: -1 / +1; press: A,
     if (!usable(r)) return;
     if (r.kind == K_TOGGLE) {
         const float v = press ? 1 - value(r) : d > 0 ? 1.0f : 0.0f;
-        if (v != value(r)) apply(r, v, v > 0 ? "1" : "0");
+        if (v == value(r)) return;
+        apply(r, v, v > 0 ? "1" : "0");
+        if (r.live == LV_POTATO)   // (what goes with it; both can be changed again afterwards)
+            for (auto& q : rows()) {
+#ifdef __ANDROID__
+                const char* res = "0.67";
+#else
+                const char* res = "1";
+#endif
+                if (q.live == LV_RES_SCALE) apply(q, v > 0 ? 0.5f : (float)atof(res), v > 0 ? "0.5" : res);
+                if (q.live == LV_REDRAW) apply(q, v > 0 ? 30.0f : 0.0f, v > 0 ? "30" : "");
+            }
     } else if (r.kind == K_SLIDER) {
         if (!press) slide(r, g_live[r.live] + r.step * d);
     } else {
-        const int n = (int)r.opts.size();
+        const int n = choices(r);
         const float v = value(r);
         int at = -1, near = 0;
         for (int i = 0; i < n; i++) {
@@ -619,7 +634,7 @@ static void paint(Canvas& c, float k) {
             c.text(OF_BOLD, 16 * k, a + (cw - w) / 2, cy, col_a(kText, al), s, cw - 58 * k);
             const Col ar = col_a(sel ? g_ink : kDim, al);
             const float v = value(r);
-            const bool first = v == r.opts.front().v, last = v == r.opts.back().v;
+            const bool first = v == r.opts.front().v, last = v == r.opts[(size_t)choices(r) - 1].v;
             for (int q = 0; q < 2; q++) {
                 const float tip = q ? cx1 - 13 * k : a + 13 * k, back = q ? -5 * k : 5 * k;
                 const Col ac = (q ? last : first) ? col_a(ar, 0.3f) : ar;
@@ -645,7 +660,7 @@ static void paint(Canvas& c, float k) {
     // what the chosen row does
     const Row& r = cur_row();
     float y = help_y + 14 * k;
-    for (auto& l : wrap(OF_REG, 14.5f * k, tx(r.live == LV_REDRAW && !usable(r) ? OT_REDRAW_NO : r.help), W - 2 * P - 8 * k)) {
+    for (auto& l : wrap(OF_REG, 14.5f * k, tx(r.live == LV_REDRAW && !vk_redraw_possible() ? OT_REDRAW_NO : r.help), W - 2 * P - 8 * k)) {
         c.text(OF_REG, 14.5f * k, X0 + P + 4 * k, y, kDim, l);
         y += 19 * k;
     }

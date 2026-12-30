@@ -28,12 +28,13 @@ const vector<Setting>& settings() {
     static const vector<Setting> v = {
         // graphics: the in-game menu's list (runtime/hle_menu.cpp rows), same file and values
         {"INKSPLASH_RES_SCALE", "s.res", "s.res_h", K_CHOICE, "1",
-         {{"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "o.native"}, {"1.5", "150 %"}, {"2", "200 %"}}, 0, 1, "", 1, true},
+         {{"0.35", "35 %"}, {"0.5", "50 %"}, {"0.67", "67 %"}, {"0.8", "80 %"}, {"0.9", "90 %"}, {"1", "o.native"}, {"1.5", "150 %"}, {"2", "200 %"}}, 0, 1, "", 1, true},
         {"INKSPLASH_UPSCALE", "s.upscale", "s.upscale_h", K_CHOICE, "", {{"", "o.bilinear"}, {"fsr", "FSR 1"}}, 0, 1, "", 1, true},
         {"INKSPLASH_SHARPEN", "s.sharpen", "", K_CHOICE, "", {{"", "o.off"}, {"1", "o.low"}, {"0.5", "o.medium"}, {"0.2", "o.high"}}, 0, 1, "", 1, true},
+        {"INKSPLASH_POTATO", "s.potato", "s.potato_h", K_TOGGLE, "0", {}, 0, 1, "", 1, true},
         {"INKSPLASH_FULLSCREEN", "s.fullscreen", "", K_TOGGLE, "1"},
         {"INKSPLASH_FPS_OVERLAY", "s.fps_overlay", "", K_TOGGLE, "0"},
-        {"INKSPLASH_REDRAW", "s.redraw", "s.redraw_h", K_CHOICE, "", {{"", "o.off"}, {"60", "60 fps"}, {"120", "120 fps"}, {"auto", "o.screen_rate"}}},
+        {"INKSPLASH_REDRAW", "s.redraw", "s.redraw_h", K_CHOICE, "", {{"30", "30 fps"}, {"", "o.fps_normal"}, {"60", "60 fps"}, {"120", "120 fps"}, {"auto", "o.screen_rate"}}},
         {"INKSPLASH_LANG", "s.game_lang", "s.game_lang_h", K_CHOICE, "",   // ("": the launcher's, i18n.cpp)
          {{"", "o.lang_auto"}, {"ja", "日本語"}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "Français"}, {"fr-CA", "Français (Canada)"},
           {"de", "Deutsch"}, {"it", "Italiano"}, {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"}, {"nl", "Nederlands"}, {"ru", "Русский"}}},
@@ -243,26 +244,32 @@ string gpu_name() {
 
 namespace {
 // ---------------------------------------------------------------- categories
-struct Preset { const char *id, *res, *up, *sharp; };
-const Preset kPresets[] = {{"perf", "0.67", "fsr", "0.5"}, {"balanced", "1", "", ""}, {"quality", "1.5", "", ""}};
+struct Preset { const char *id, *res, *up, *sharp, *potato; };
+const Preset kPresets[] = {{"potato", "0.5", "", "", "1"}, {"perf", "0.67", "fsr", "0.5", "0"}, {"balanced", "1", "", "", "0"}, {"quality", "1.5", "", "", "0"}};
+constexpr int kPresetN = 4;
 int preset_now() {
-    for (int i = 0; i < 3; i++)
-        if (setting_get("INKSPLASH_RES_SCALE") == kPresets[i].res && setting_get("INKSPLASH_UPSCALE") == kPresets[i].up && setting_get("INKSPLASH_SHARPEN") == kPresets[i].sharp) return i;
+    for (int i = 0; i < kPresetN; i++)
+        if (setting_get("INKSPLASH_POTATO") == kPresets[i].potato && setting_get("INKSPLASH_RES_SCALE") == kPresets[i].res && setting_get("INKSPLASH_UPSCALE") == kPresets[i].up && setting_get("INKSPLASH_SHARPEN") == kPresets[i].sharp) return i;
     return -1;
 }
 int preset_for(const string& gpu) {   // a rough guess from the card's name
     string g = lower(gpu);
     auto has = [&](const char* s) { return g.find(s) != string::npos; };
     if (g.empty()) return -1;
-    if (has("intel") && !has("arc")) return 0;
-    if (has("radeon graphics") || has("radeon(tm) graphics") || has("vega") || has("mx1") || has("mx2") || has("mx3") || has("mx4") || has("gt 7") || has("gt 10") || has("gtx 9") || has("vangogh") || has("custom gpu")) return 0;
-    if (has("rtx 306") || has("rtx 307") || has("rtx 308") || has("rtx 309") || has("rtx 4") || has("rtx 5") || has("rx 67") || has("rx 68") || has("rx 69") || has("rx 7") || has("rx 9")) return 2;
-    return 1;
+    if ((has("hd graphics") && !has("770")) || has("gt 7") || has("mx1") || has("mx2") || has("940m") || has("920m") || has("930m")) return 0;
+    if (has("intel") && !has("arc")) return 1;
+    if (has("radeon graphics") || has("radeon(tm) graphics") || has("vega") || has("mx3") || has("mx4") || has("gt 10") || has("gtx 9") || has("vangogh") || has("custom gpu")) return 1;
+    if (has("rtx 306") || has("rtx 307") || has("rtx 308") || has("rtx 309") || has("rtx 4") || has("rtx 5") || has("rx 67") || has("rx 68") || has("rx 69") || has("rx 7") || has("rx 9")) return 3;
+    return 2;
 }
 void preset_card(int i, float w, float ph, bool on, bool best) {
     ImVec2 p = ImGui::GetCursorScreenPos(), s(w, ph);
     ImGui::PushID(i);
     if (ImGui::InvisibleButton("##p", s, ImGuiButtonFlags_EnableNav)) {
+        // (potato: 30 pictures per second too; leaving it: the game's own rate again)
+        if (*kPresets[i].potato == '1') setting_set("INKSPLASH_REDRAW", "30");
+        else if (setting_get("INKSPLASH_POTATO") == "1" && setting_get("INKSPLASH_REDRAW") == "30") setting_set("INKSPLASH_REDRAW", "");
+        setting_set("INKSPLASH_POTATO", kPresets[i].potato);
         setting_set("INKSPLASH_RES_SCALE", kPresets[i].res);
         setting_set("INKSPLASH_UPSCALE", kPresets[i].up);
         setting_set("INKSPLASH_SHARPEN", kPresets[i].sharp);
@@ -276,7 +283,7 @@ void preset_card(int i, float w, float ph, bool on, bool best) {
         grad_rect(dl, p, e, alpha(theme().a, 0.22f * o), alpha(theme().b, 0.22f * o), px(16));
         dl->AddRect(p, e, U(theme().a, o), px(16), px(2), 0);
     }
-    static const char* icons[] = {ICO_ROCKET_LAUNCH, ICO_GAUGE, ICO_SPARKLE};
+    static const char* icons[] = {ICO_LEAF, ICO_ROCKET_LAUNCH, ICO_GAUGE, ICO_SPARKLE};
     icon_at(dl, ImVec2(p.x + px(30), p.y + px(30)), 28 + 2 * h, U(mix(COL_TEXT, theme().a, o)), icons[i]);
     string k = string("preset.") + kPresets[i].id;
     text_fit(dl, ImVec2(p.x + px(54), p.y + px(19)), U(COL_TEXT), T(k.c_str()), F_bold, 19, w - px(62));
@@ -297,18 +304,19 @@ void cat_graphics() {
     int now = preset_now(), best = preset_for(gpu);
     if (!gpu.empty()) label_dim(TF("preset.gpu", gpu.c_str()));
     gap(6);
-    float w = (ImGui::GetContentRegionAvail().x - px(24)) / 3;
-    float ph = px(112);
+    float all = ImGui::GetContentRegionAvail().x;
+    int cols = all > px(720) ? kPresetN : 2;   // (narrower: two lines, the names stay whole)
+    float w = (all - px(12) * (float)(cols - 1)) / (float)cols, ph = px(cols == 2 ? 90 : 112);
     { Font f(T_TINY);
       for (auto& q : kPresets) ph = std::max(ph, px(54 + 16) + ImGui::CalcTextSize(T((string("preset.") + q.id + "_h").c_str()), nullptr, false, w - px(30)).y); }
     ImVec2 p = ImGui::GetCursorScreenPos();
-    for (int i = 0; i < 3; i++) {
-        ImGui::SetCursorScreenPos(ImVec2(p.x + (float)i * (w + px(12)), p.y));
+    for (int i = 0; i < kPresetN; i++) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + (float)(i % cols) * (w + px(12)), p.y + (float)(i / cols) * (ph + px(12))));
         preset_card(i, w, ph, now == i, best == i);
     }
     card_end();
     set_card("g2", "preset.custom", COL_PURPLE);
-    for (const char* k : {"INKSPLASH_RES_SCALE", "INKSPLASH_UPSCALE", "INKSPLASH_SHARPEN"}) setting_row(k);
+    for (const char* k : {"INKSPLASH_RES_SCALE", "INKSPLASH_UPSCALE", "INKSPLASH_SHARPEN", "INKSPLASH_POTATO"}) setting_row(k);
     card_end();
     label_dim(T("set.sub"));
 }

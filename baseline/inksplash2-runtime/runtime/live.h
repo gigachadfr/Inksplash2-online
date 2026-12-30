@@ -5,7 +5,7 @@ enum {
     LV_RES_SCALE,     // INKSPLASH_RES_SCALE (0: "auto", the window's height)
     LV_UPSCALE,       // INKSPLASH_UPSCALE: 1 = FSR 1
     LV_SHARPEN,       // INKSPLASH_SHARPEN in stops, -1 = off
-    LV_REDRAW,        // INKSPLASH_REDRAW: pictures per second, 0 = off, -1 = the display's rate
+    LV_REDRAW,        // INKSPLASH_REDRAW: pictures per second, 0 = the game's own, 30 = every second step, -1 = the display's rate
     LV_FPS,           // INKSPLASH_FPS_OVERLAY: 0 off, 1 on, -1 = in fullscreen only
     LV_KBM,           // INKSPLASH_KBM
     LV_MOUSE,         // INKSPLASH_MOUSE_SENS
@@ -14,6 +14,7 @@ enum {
     LV_STICK_SPEED,   // INKSPLASH_STICK_GYRO_SPEED
     LV_RUMBLE,        // INKSPLASH_RUMBLE
     LV_VOLUME,        // INKSPLASH_VOLUME
+    LV_POTATO,        // INKSPLASH_POTATO: the costly effects are left out (nvn/vulkan/exec.c potato_skips)
     LV_CHAT,          // INKSPLASH_CHAT: 0 off, 1 text only, 2 with GIFs
     LV_COUNT
 };

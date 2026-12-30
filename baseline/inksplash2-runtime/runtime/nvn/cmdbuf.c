@@ -336,6 +336,25 @@ NVN(nvnCommandBufferSetSamplerPool) {
     r->x[0] = (uint64_t)(uintptr_t)HOST(NvnDescPool, s.x[1]);
 }
 
+// A screen-shaped target the game did not use in the last steps: a picture it may draw only once and show for long (the stage seen from
+// above behind the results of a match, black on 2026-12-30 when it fell on a step that is not drawn: hle_vi.cpp vi_steady_pace). The
+// lists are made before they run: the steps up to g_once_until are drawn in full (exec.c scene_skip). Races only cost a drawn step.
+volatile uint64_t g_once_until;
+extern uint64_t nvn_present_count(void);
+static void once_note(const NvnTexture *t) {
+    if (!t || t->width < 640 || !t->height || (uint32_t)t->width * 9 / 16 + 8 < (uint32_t)t->height || (uint32_t)t->width * 9 / 16 > (uint32_t)t->height + 8) return;
+    static struct { uint64_t addr, last; } tab[1024];
+    uint64_t now = nvn_present_count() + 1;
+    uint32_t i = (uint32_t)((t->addr >> 8) * 0x9E3779B97F4A7C15ull >> 54) & 1023;
+    for (int n = 0; n < 8 && tab[i].addr && tab[i].addr != t->addr; n++) i = (i + 1) & 1023;
+    bool once = tab[i].addr != t->addr || tab[i].last + 3 < now;
+    tab[i].addr = t->addr; tab[i].last = now;
+    if (!once) return;
+    static int tr = -1;
+    if (tr < 0) tr = getenv("INKSPLASH_TRACE_ONCE") != NULL;
+    if (tr) LOG("[once] step %llu: %ux%u f%#x addr %llx\n", (unsigned long long)now, t->width, t->height, t->format, (unsigned long long)t->addr);
+    g_once_until = now;
+}
 // SetRenderTargets(cmd, n, colors[], colorViews[], depth, depthView)
 // extra: { u64 tex[8]; NvnTextureView views[8]; u8 has_view[8]; u64 depth; NvnTextureView dview; u8 has_dview }
 typedef struct {
@@ -356,6 +375,7 @@ NVN(nvnCommandBufferSetRenderTargets) {
         rt.tex[i] = colors && colors[i] ? (uint64_t)(uintptr_t)HOST(NvnTexture, colors[i]) : 0;
         if (views && views[i]) { rt.has_view[i] = 1; memcpy(&rt.views[i], (void *)(uintptr_t)views[i], sizeof(NvnTextureView)); }
     }
+    for (int i = 0; i < n; i++) once_note((const NvnTexture *)(uintptr_t)rt.tex[i]);
     rt.depth = s.x[4] ? (uint64_t)(uintptr_t)HOST(NvnTexture, s.x[4]) : 0;
     if (s.x[5]) { rt.has_dview = 1; memcpy(&rt.dview, (void *)(uintptr_t)s.x[5], sizeof(NvnTextureView)); }
     {   // LARECOMP_TRACE_RT=<width>:<format hex>: the guest call chain of each binding of such a target (first 200)

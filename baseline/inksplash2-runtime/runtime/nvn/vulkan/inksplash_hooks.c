@@ -25,7 +25,7 @@ uint64_t plat_now_ns(void) {    // monotonic ns (was in backend_null.c)
 // "auto" = window height / 1080). Shaders see guest sizes through the rscale table (translate.c).
 static double res_scale(double dh) {
     double s = lround(g_live[LV_RES_SCALE] * 1e4) / 1e4;   // (changes in the game's menu)
-    if (s != 0.0 && (s < 0.5 || s > 4.0)) s = 1.0;
+    if (s != 0.0 && (s < 0.25 || s > 4.0)) s = 1.0;
     if (s == 0.0) { double a = dh / 1080.0; return a < 1.0 ? 1.0 : a > 4.0 ? 4.0 : a; }
     return s;
 }

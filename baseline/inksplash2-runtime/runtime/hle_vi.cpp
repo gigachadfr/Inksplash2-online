@@ -137,7 +137,9 @@ extern "C" double vi_framegen_fps(void) {
     return fps;
 }
 // INKSPLASH_REDRAW=<fps> | auto: real pictures between the game's steps (nvn/vulkan/redraw.h). 0 = off, < 0 = the display's rate.
-extern "C" double vi_redraw_fps(void) { return g_live[LV_REDRAW]; }   // (changes in the game's menu)
+// 30 is the other way round: every second step of the game is not drawn (vi_steady_pace), for a slow graphics card or processor.
+extern "C" bool vi_half_rate(void) { return g_live[LV_REDRAW] == 30; }
+extern "C" double vi_redraw_fps(void) { return vi_half_rate() ? 0 : g_live[LV_REDRAW]; }   // (changes in the game's menu)
 extern "C" bool vi_redraw_on(void) { return vi_redraw_fps() != 0; }
 extern "C" bool vi_framegen_on(void) { static int on = -1; if (on < 0) on = vi_framegen_fps() != 0 && !vi_redraw_on(); return on; }
 extern "C" int64_t vi_clock_ns(void) {
@@ -145,7 +147,7 @@ extern "C" int64_t vi_clock_ns(void) {
 }
 extern "C" bool vi_steady_on(void) {
     static const bool on = (getenv("INKSPLASH_STEADY_SPEED") && atoi(getenv("INKSPLASH_STEADY_SPEED"))) || vi_framegen_fps() != 0;
-    return on || vi_redraw_on();
+    return on || vi_redraw_on() || vi_half_rate();
 }
 extern "C" u64 vi_steady_pace(int interval) {
     using clk = std::chrono::steady_clock;
@@ -162,6 +164,7 @@ extern "C" u64 vi_steady_pace(int interval) {
     if (now < due) vsync_wait_until(due);
     else if (now - due > step * STEADY_DROP) { dropped++; due = now; }
     else skip = now - due >= step && run < STEADY_MAX;
+    if (interval <= 1 && !run && vi_half_rate()) skip = true;         // (the Square and other places at 30 already keep every picture)
     run = skip ? run + 1 : 0;
     skipped += skip;
     if (now - t_log >= std::chrono::seconds(10)) {

@@ -59,7 +59,7 @@ void telemetry_after_game() {
     if (out.size() < 10 || json_parse(out)["seconds"].i() < 60) return;
     plat::on_main([out] {
         string set;
-        for (const char* k : {"INKSPLASH_RES_SCALE", "INKSPLASH_UPSCALE", "INKSPLASH_SHARPEN", "INKSPLASH_FULLSCREEN", "INKSPLASH_REDRAW", "INKSPLASH_KBM"})
+        for (const char* k : {"INKSPLASH_RES_SCALE", "INKSPLASH_UPSCALE", "INKSPLASH_SHARPEN", "INKSPLASH_FULLSCREEN", "INKSPLASH_REDRAW", "INKSPLASH_POTATO", "INKSPLASH_KBM"})
             set += string(set.empty() ? "" : ",") + json_quote(lower(string(k + 10))) + ":" + json_quote(setting_get(k));
         string b = "{\"id\":" + json_quote(install_id()) + ",\"os\":" + json_quote(os_name()) + ",\"ram_gb\":" + std::to_string((plat::ram_bytes() + (1ull << 29)) >> 30) + ",\"cores\":" + std::to_string(SDL_GetNumLogicalCPUCores()) +
                    ",\"built\":" + json_quote(I.built) + ",\"settings\":{" + set + "}," + out.substr(1);

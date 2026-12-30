@@ -132,3 +132,4 @@ VkShaderModule vk_builtin_shader(const char *name);  // internal shaders (clear,
 void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
 
 #include "vkq.h"   // (vkCmd* calls -> the deferred recorder when LARECOMP_VKQ=1)
+bool potato_on(void);   // (exec.c: the settings' "potato mode", for small PCs and phones)

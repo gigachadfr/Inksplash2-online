@@ -796,6 +796,7 @@ static bool recycle_put(NvnTexture *t, TexBackend *b) {
     uint64_t lim = (uint64_t)cap;
     extern bool vma_shim_tight(VmaAllocator a);
     if ((!lim || lim > 192u << 20) && vma_shim_tight(g_vk.vma)) lim = 192u << 20;   // (VRAM limit reached: room for the images in use)
+    if ((!lim || lim > 160u << 20) && potato_on()) lim = 160u << 20;   // (small PCs and phones: 4-8 GB for everything)
     if (g_mem_pressure && (!lim || lim > 128u << 20)) lim = 128u << 20;
     TexBackend *evict[8];
     int nev = 0;
@@ -2055,7 +2056,7 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     if (mf <= 1) si.maxLod = si.minLod + 0.25f;  // not mipmapped: stay on the base level
     if (si.maxLod < si.minLod) si.maxLod = si.minLod;
     si.mipLodBias = d->lod_bias;
-    if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, 16); }
+    if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, potato_on() ? 2 : 16); }   // (potato mode: the samplers made from then on)
     static float lodmin = -1;
     if (lodmin < 0) lodmin = getenv("LARECOMP_LOD_MIN") ? (float)atof(getenv("LARECOMP_LOD_MIN")) : 0;
     if (lodmin > 0 && mf > 1) si.minLod = fmaxf(si.minLod, lodmin);

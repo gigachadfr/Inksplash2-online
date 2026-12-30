@@ -7387,8 +7387,11 @@ static bool scene_skip_tex(const NvnTexture *t) {
     return t && t->width >= 640 && t->height && (uint32_t)t->width * 9 / 16 + 8 >= (uint32_t)t->height &&
            (uint32_t)t->width * 9 / 16 <= (uint32_t)t->height + 8 && target_state(t->addr) == 2;
 }
+static uint64_t scene_step, scene_skipped_step;   // the step whose lists run now (counted like cmdbuf.c g_presents); draws left out before it
+void vk_scene_step_set(void *n) { scene_step = (uint64_t)(uintptr_t)n; scene_skipped_step = scene_skipped; }
 static bool scene_skip(void) {   // every target of the pass must qualify
-    if (!g_scene_skip) return false;
+    extern volatile uint64_t g_once_until;   // (cmdbuf.c once_note: a step with a picture that is drawn once)
+    if (!g_scene_skip || scene_step <= g_once_until) return false;
     int n = 0;
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i]) { if (!scene_skip_tex(st.rt.color[i])) return false; n++; }
@@ -7396,6 +7399,17 @@ static bool scene_skip(void) {   // every target of the pass must qualify
     return n > 0;
 }
 
+// Potato mode (live.h LV_POTATO, small PCs and phones): two picture effects that only cost are not drawn, the slight blur of what is
+// far (its half-size picture and the draw that puts it over the scene) and the glow (its bright parts and the smaller and smaller copies:
+// the last one stays black). Compared in a match 2026-12-30. Not 36d4490c2adee991, which looks like the contact shadows: it holds the
+// sun's light too, without it everything is in the shade.
+volatile uint64_t g_potato_fs[16] = {0x0a5c1431d56f831a, 0x92895a9c95db38b2,
+                                     0x9ad68b90ed7e6d80, 0x6e912c41b6664f24, 0x75ee7f36aed0f6f0, 0xb91aecdd33397b59, 0xa0b620fe821bd4bf, 0x0c0f38b0be71747f};
+bool potato_on(void) { return g_live[LV_POTATO] > 0; }
+static bool potato_skips(uint64_t fs) {
+    for (int i = 0; i < 16 && g_potato_fs[i]; i++) if (g_potato_fs[i] == fs) return true;
+    return false;
+}
 static void draw_(CmdRec *r, bool indexed);
 typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; } TexRefRec;   // (texture copies)
 static void exec_list(uint64_t handle, int depth);
@@ -7446,6 +7460,17 @@ static void draw(CmdRec *r, bool indexed) {
         return;
     }
     if (scene_skip()) { scene_skipped++; return; }
+    if (g_scene_skip && scene_skipped != scene_skipped_step && st.rt.ncolor && st.rt.color[0]) {   // (must not happen: made from a scene that was left out)
+        const NvnTexture *t = st.rt.color[0];
+        static uint64_t win[4], at; static int nw, n;   // (win: the window's own pictures, drawn in turn: this one is not shown)
+        bool own = false;
+        for (int i = 0; i < 4; i++) own |= win[i] == t->addr;
+        if (!own) win[nw++ & 3] = t->addr;
+        if (t->width >= 640 && (uint32_t)t->width * 9 / 16 + 8 >= (uint32_t)t->height && (uint32_t)t->width * 9 / 16 <= (uint32_t)t->height + 8 && !own && at != scene_step && n++ < 40) {
+            at = scene_step;
+            LOG("[speed] step %llu: a picture drawn after its scene was left out (%ux%u f%#x addr %llx, state %d)\n", (unsigned long long)scene_step, t->width, t->height, t->format, (unsigned long long)t->addr, target_state(t->addr));
+        }
+    }
     if (vi_framegen_on()) framegen_watch();
     if (vi_steady_on())   // (the draws of async-compiled shaders keep this history too: draw_ below)
         for (int i = 0; i <= st.rt.ncolor; i++) { NvnTexture *t = i < st.rt.ncolor ? st.rt.color[i] : st.rt.depth; if (t) target_state(t->addr); }
@@ -7539,6 +7564,7 @@ static void draw_(CmdRec *r, bool indexed) {
             }
         }
         for (int i = 0; i < nskip; i++) if (last_hash == skip[i]) { stat_skipped++; stat_skip_why[2]++; return; }
+        if (potato_on() && potato_skips(last_hash)) { stat_skipped++; stat_skip_why[2]++; return; }
         extern bool pot_level_active(void);
         if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) { stat_skipped++; stat_skip_why[2]++; return; }
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
