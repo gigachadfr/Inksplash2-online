@@ -32,7 +32,7 @@ void fill(int want) {
         for (int k = 0; k < 7; k++) st16(s + 0x16 + 2 * (u64)k, k == 5 ? u'0' + i : name[k]);
     }
 }
-// the numbers of a player (patches_main.txt): state 1 in play, 2 down, since when (+0xfc)...
+// the numbers of a player (patches_main.txt): state 1 in play, 2 down; +0xfc the frame of the last word from this player; +4 power eggs...
 u64 numbers(int slot) {
     const u64 d = ld64(0x7102da2248ull);
     return !d || slot < 0 || slot >= kSlots ? 0 : slot < 4 ? d + 0x36c + 0x114 * (u64)slot : d + 0xbc0 + 0x114 * (u64)(slot - 4);
@@ -80,9 +80,10 @@ void recv(Ctx* __restrict c) {   // (once a frame in a shift: what the other pla
     const u64 pm = players();
     if (!pm || test_crew() < 2) return;
     const int own = (int)ld32(pm + 0x5c8);
-    const u64 me = numbers(own);
+    const u64 me = numbers(own), match = ld64(ld64(0x7102cfd910ull));
+    const u32 now = match ? ld32(match + 0x454) : 0;   // the match's frame
     for (int i = 0; me && i < test_crew(); i++)
-        if (const u64 n = numbers(i); i != own && n) { st32(n, ld32(me)); st32(n + 0xfc, ld32(me + 0xfc)); }
+        if (const u64 n = numbers(i); i != own && n) { st32(n, ld32(me)); st32(n + 0xfc, now); }
 }
 }
 
@@ -123,4 +124,16 @@ void hook_f_1b3ec8(Ctx* __restrict c) {
     }
     g_crew = crew;
     if (crew > 4) show("crew of more than four");
+}
+
+// what makes the game show "A communication error has occurred" (the log only)
+#ifdef __ANDROID__
+void (*f_19f31a0_orig)(Ctx* __restrict);
+#else
+void f_19f31a0_orig(Ctx* __restrict c) __attribute__((weak));
+#endif
+void hook_f_19f31a0(Ctx* __restrict c) {
+    static u32 last = 0;
+    if ((u32)c->x[0] != last) printf("[net] the game's error %#x, asked at %llx\n", last = (u32)c->x[0], (unsigned long long)c->x[30]);
+    if (f_19f31a0_orig) f_19f31a0_orig(c);
 }
