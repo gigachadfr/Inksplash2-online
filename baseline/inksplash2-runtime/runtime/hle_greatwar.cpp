@@ -186,7 +186,7 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74);
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -298,4 +298,17 @@ void hook_f_19f31a0(Ctx* __restrict c) {
     static u32 last = 0;
     if ((u32)c->x[0] != last) printf("[net] the game's error %#x, asked at %llx\n", last = (u32)c->x[0], (unsigned long long)c->x[30]);
     if (f_19f31a0_orig) f_19f31a0_orig(c);
+}
+
+// INKSPLASH_GREAT_WAR=1: the search for a crew asks for up to ten players instead of four. The server only puts together players
+// who ask for the same number, so these crews and the usual ones do not mix. (Attribute 4 of a session must not be used for that: the
+// game also draws the weapons from it.)
+static bool great_war() { static const bool on = [] { const char* e = getenv("INKSPLASH_GREAT_WAR"); return e && *e == '1'; }(); return on; }
+void hook_f_36aa74(Ctx* __restrict c) {   // (the search is set up: +0 kind, +4 +8 +0xc numbers of players...)
+    const u64 what = c->x[1];
+    printf("[gwar] search set up: kind %u, players %u %u %u\n", ld32(what), ld32(what + 4), ld32(what + 8), ld32(what + 0xc));
+    const bool ours = great_war() && ld32(what + 8) == 4;
+    static const u32 most = [] { const char* e = getenv("INKSPLASH_GREAT_WAR_MAX"); return e ? (u32)std::clamp(atoi(e), 4, kSlots) : (u32)kSlots; }();
+    if (ours) { st32(what + 4, most); st32(what + 8, most); }
+    f_36aa74_orig(c);
 }
