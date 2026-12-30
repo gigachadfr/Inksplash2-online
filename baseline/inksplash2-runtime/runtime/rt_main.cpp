@@ -56,6 +56,7 @@ static const char* const *g_imp_names, * const *g_s_imp_names;
 static u64 g_ftab_count, g_imp_count, g_s_ftab_count, g_s_imp_count;
 extern void (*f_36e150_orig)(Ctx* __restrict);   // (hle_online.cpp: what its two hooks go on with)
 extern void (*f_f4448c_orig)(Ctx* __restrict);
+void greatwar_lib(void* lib);   // hle_greatwar.cpp
 static const char* game_lib_load() {   // null, or what is wrong
     const char* path = getenv("INKSPLASH_GAME_LIB");
     void* h = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : nullptr;
@@ -67,6 +68,7 @@ static const char* game_lib_load() {   // null, or what is wrong
     if (!get("g_ftab_init", g_ftab_init) || !get("g_ftab_count", n0) || !get("g_imp_names", g_imp_names) || !get("g_imp_count", n1) ||
         !get("g_s_ftab_init", g_s_ftab_init) || !get("g_s_ftab_count", n2) || !get("g_s_imp_names", g_s_imp_names) || !get("g_s_imp_count", n3) ||
         !get("_Z13f_36e150_origP3Ctx", f_36e150_orig) || !get("_Z13f_f4448c_origP3Ctx", f_f4448c_orig)) return dlerror();
+    greatwar_lib(h);
     g_ftab_count = *n0; g_imp_count = *n1; g_s_ftab_count = *n2; g_s_imp_count = *n3;
     return nullptr;
 }
@@ -77,6 +79,7 @@ static GuestFn* g_sftab; static u64 g_sftab_n;         // indexed by (addr - SDK
 
 GuestFn* g_ftab; u64 g_ftab_n;
 void online_install_states();   // hle_online.cpp: Splatfest teams of fewer than 4
+void greatwar_install();   // hle_greatwar.cpp: shifts of more than four players
 GuestFn g_imp[kMaxImports];
 
 static const u64 MAIN_BASE = 0x7100000000ull;
@@ -987,6 +990,7 @@ int main(int argc, char** argv) {
     g_ftab = (GuestFn*)VirtualAlloc(nullptr, g_ftab_n * sizeof(GuestFn), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     for (u64 i = 0; i < g_ftab_count; i++) g_ftab[g_ftab_init[i].off >> 2] = g_ftab_init[i].fn;
     online_install_states();
+    greatwar_install();
     // sdk function table (sdk .text only)
     g_sftab_n = 0;
     for (u64 i = 0; i < g_s_ftab_count; i++) if ((g_s_ftab_init[i].off >> 2) + 1 > g_sftab_n) g_sftab_n = (g_s_ftab_init[i].off >> 2) + 1;

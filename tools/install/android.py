@@ -72,7 +72,7 @@ def ninja_file(t, out, pool):
     write(os.path.join(out, 'runtime.c'), ''.join(f'void {n}(void) {{}}\n' for n in names))
     write(os.path.join(out, 'm.c'), 'void ldexp(void) {}\nvoid ldexpf(void) {}\n')
     write(os.path.join(out, 'game.map'), '{ global: inksplash_game_abi; g_*ftab_init; g_*ftab_count; g_*imp_names; g_*imp_count; '
-                                         '_Z13f_36e150_origP3Ctx; _Z13f_f4448c_origP3Ctx; local: *; };\n')
+                                         + ''.join(f'_Z{len(h) + 7}f_{h}_origP3Ctx; ' for h in S.GEN_HOOKS.split(',')) + 'local: *; };\n')
     base = f'{TARGET} -O2 -march=armv8.2-a -fPIC -w -nostdlibinc'
     cxx = (f'{base} -std=c++20 -fno-exceptions -nostdinc++ -isystem {quote(os.path.join(inc, "c++", "v1"))} '
            f'-isystem {quote(os.path.join(inc, "aarch64-linux-android"))} -isystem {quote(inc)} -I{quote(RT)} -include {quote(os.path.join(APP, "rt_arm64.h"))}')

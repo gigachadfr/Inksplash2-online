@@ -214,6 +214,7 @@ class Emitter:
     def __init__(self, img, info, fde, plt, imports):
         self.adr_sites = []           # br sites resolved only by the in-function adr fallback (report.json)
         self.trace = set()            # --trace: functions that log entry (x0-x7, lr) and each ret (x0) via rt_trace
+        self.patches = {}             # --patch: address -> [(kind, ...)]
         self.hooks = set()            # --hook: functions emitted as <name>_orig; <name> calls the runtime's hook_<name>
         self.img = img
         self.fde = fde                # start -> size
@@ -262,6 +263,10 @@ class Emitter:
         for i, (a, sz, m, o) in enumerate(insns):
             try:
                 code = self.insn(a, m, o, jt.get(a))
+                for k, *v in self.patches.get(a, ()):
+                    if k == 'far': code = f'{{ const bool far_ = (s32)c->x[{v[0]}] >= {v[2]}; {code} if (far_) c->x[{v[1]}] = c->x[{v[1]}] + {v[3]}ull; }}'
+                    elif k == 'before': code = f'{v[0]} {code}'
+                    elif k == 'after': code = f'{code} {v[0]}'
             except (Unhandled, ValueError, KeyError, IndexError) as e:
                 shape = re.sub(r'\b[xw]\d+\b', 'R', o)
                 shape = re.sub(r'#-?[0-9a-fx.e+]+', '#', shape)
@@ -1386,10 +1391,37 @@ def plt_map(img, info, imports_by_got, text_end, nslots=0):
                 out[a] = imports_by_got[got]
     return out
 
+def read_patches(path):
+    out = {}
+    for n, l in enumerate(open(path, encoding='utf-8'), 1):
+        l = l.split('//')[0].strip()
+        if not l: continue
+        a, k, *v = l.split(None, 2)
+        rest = v[0] if v else ''
+        if k == 'imm': v = tuple(int(x, 0) for x in rest.split())
+        elif k == 'far': v = tuple(rest.split())
+        elif k in ('before', 'after'): v = (rest,)
+        else: sys.exit(f'{path}:{n}: unknown patch {k}')
+        out.setdefault(int(a, 16), []).append((k, *v))
+    return out
+
+def apply_imm(img, patches):
+    # `imm OLD NEW`: the immediate of a cmp / add / sub (12 bits, not shifted) or of a movz (16 bits); OLD must be there
+    b = None
+    for a, ps in patches.items():
+        for k, *v in ps:
+            if k != 'imm': continue
+            b = b or bytearray(img)
+            w = struct.unpack_from('<I', b, a)[0]
+            sh, bits = (10, 12) if (w & 0x1fc00000) == 0x11000000 else (5, 16) if (w & 0x7fe00000) == 0x52800000 else (0, 0)
+            if not bits or (w >> sh & (1 << bits) - 1) != v[0]: sys.exit(f'patch {a:x}: {v[0]:#x} is not the immediate there ({w:08x})')
+            struct.pack_into('<I', b, a, w & ~(((1 << bits) - 1) << sh) | v[1] << sh)
+    return bytes(b) if b else img
+
 def main():
     pre, fj, outdir = sys.argv[1:4]
     global IMGBASE, FN, IMP, TAB
-    only = None; tu_insns = 60000; plt_all = False; trace = set(); hooks = set()
+    only = None; tu_insns = 60000; plt_all = False; trace = set(); hooks = set(); patches = {}
     args = sys.argv[4:]
     for i, x in enumerate(args):
         if x == '--only': only = [int(v, 16) for v in args[i + 1].split(',')]
@@ -1403,8 +1435,10 @@ def main():
         if x == '--trace': trace = {int(v, 16) for v in args[i + 1].split(',')}
         # runtime hooks: these functions become <prefix><off>_orig, and <prefix><off> calls hook_<prefix><off>(c)
         if x == '--hook': hooks = {int(v, 16) for v in args[i + 1].split(',')}
+        # changes to the game's code, as text (see the head of patches_main.txt)
+        if x == '--patch': patches = read_patches(args[i + 1])
     info = json.load(open(pre + '.json'))
-    img = open(pre + '.bin', 'rb').read()
+    img = apply_imm(open(pre + '.bin', 'rb').read(), patches)
     fde = {int(k, 16): v for k, v in json.load(open(fj))['fde'].items()}
     text = next(s for s in info['segments'] if s['name'] == 'text')
     # imports: JMPREL (JUMP_SLOT) and GLOB_DAT in RELA
@@ -1455,10 +1489,12 @@ def main():
     em = Emitter(img, info, fde, plt, imports)
     em.trace = trace
     em.hooks = hooks
+    em.patches = patches
     os.makedirs(outdir, exist_ok=True)
     funcs = sorted(fde) if only is None else only
     tu, tu_n, tu_idx, tu_refs, tu_imps = [], 0, 0, set(), set()
     defined_all = set(funcs)
+    if only is None and hooks - defined_all: sys.exit('--hook: no function starts at ' + ', '.join(hex(h) for h in sorted(hooks - defined_all)))
 
     def flush():
         nonlocal tu, tu_n, tu_idx, tu_refs, tu_imps

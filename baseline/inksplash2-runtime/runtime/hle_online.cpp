@@ -664,8 +664,12 @@ void (*f_36e150_orig)(Ctx* __restrict);   // (rt_main.cpp game_lib_load)
 #else
 void f_36e150_orig(Ctx* __restrict c) __attribute__((weak));
 #endif
+void gw_waiting(Ctx* c, u64 me);
+void gw_test_why(Ctx* c, u64 me);   // hle_greatwar.cpp
 void hook_f_36e150(Ctx* __restrict c) {
     if (!f_36e150_orig) return;
+    gw_waiting(c, c->x[0]);
+    gw_test_why(c, c->x[0]);
     using clk = std::chrono::steady_clock;
     static const bool on = [] {
         const char* e = getenv("INKSPLASH_MATCH_COUNTDOWN");

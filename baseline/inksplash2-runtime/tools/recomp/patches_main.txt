@@ -1,0 +1,127 @@
+// Changes made to the game's code (main 5.5.2) while it is translated: gen.py --patch. One per line: ADDRESS KIND ...
+//   imm OLD NEW            the number in a cmp / add / sub / mov
+//   far SLOT DST N EXTRA   an address computed from a player's slot (register x<SLOT>) into x<DST>: + EXTRA from slot N on
+//   before CODE, after CODE   C++ around the instruction (c: the registers)
+//
+// Great War (notes/GREAT_WAR.md): the numbers of a shift's players. CoopPlayerDirector (0xbc0 bytes) holds four entries of 0x114
+// bytes from +0x36c, other fields right after. Slots 4 to 9 get theirs at the object's end: 0xbc0 + (slot - 4) * 0x114, that is
+// 0x404 further than where the game's own computation would look.
+753fb4 imm 0xbc0 0x1268   // the object's size
+754510 before for (u64 i = 0; i < 6; i++) for (u64 o = 0; o < 0x114; o += 4) st32(c->x[22] + 0xbc0 + i * 0x114 + o, ld32(c->x[22] + 0x36c + o));   // new entries start as slot 0's
+// a second table, 4 pointers from +0xb68 (the arrow to a player who is down): slots 4 to 9 at 0x1238. Only the first four are drawn.
+754510 before for (u64 o = 0; o < 0x30; o += 8) st64(c->x[22] + 0x1238 + o, 0);
+73d978 far 8 9 4 0x6b0
+73d980 imm 4 10
+73e098 far 8 10 4 0x6b0
+73e09c imm 4 10
+// where an entry is computed
+707640 far 9 9 4 0x404
+71c718 far 9 9 4 0x404
+724570 far 9 9 4 0x404
+72f3b0 far 8 8 4 0x404
+72fcf8 far 8 8 4 0x404
+7301c4 far 9 8 4 0x404
+734314 far 0 8 4 0x404
+734420 far 0 8 4 0x404
+73c5d0 far 8 9 4 0x404
+73c858 far 28 8 4 0x404
+73d090 far 8 9 4 0x404
+73d22c far 1 9 4 0x404
+73d308 far 8 9 4 0x404
+73d31c far 8 8 4 0x404
+73d360 far 19 8 4 0x404
+73d3dc far 19 9 4 0x404
+73d3f0 far 10 10 4 0x404
+73d448 far 19 8 4 0x404
+73d4c8 far 20 8 4 0x404
+73d578 far 9 9 4 0x404
+73d71c far 8 9 4 0x404
+73d798 far 8 9 4 0x404
+73db04 far 8 9 4 0x404
+73dba4 far 9 10 4 0x404
+73dd5c far 8 9 4 0x404
+73dee8 far 8 11 4 0x404
+73deec far 21 9 4 0x404
+73e22c far 8 9 4 0x404
+73e3c4 far 8 9 4 0x404
+73e778 far 8 8 4 0x404
+73fbf0 far 28 8 4 0x404
+744e04 far 9 9 4 0x404
+75021c far 9 10 4 0x404
+750270 far 9 10 4 0x404
+754ef0 far 1 8 4 0x404
+754f20 far 1 9 4 0x404
+// "slot <= 3" and "slot < 4"
+70762c imm 3 9
+71c70c imm 3 9
+724564 imm 3 9
+72f3a0 imm 3 9
+72fce8 imm 3 9
+7301b8 imm 3 9
+734300 imm 3 9
+73440c imm 3 9
+73c840 imm 3 9
+73d2f4 imm 3 9
+73d34c imm 3 9
+73d3d0 imm 3 9
+73d434 imm 3 9
+73d4b4 imm 3 9
+73d568 imm 3 9
+73e76c imm 3 9
+7501ec imm 3 9
+754ed8 imm 3 9
+754efc imm 3 9
+73c5d8 imm 4 10
+73d098 imm 4 10
+73d234 imm 4 10
+73d320 imm 4 10
+73d724 imm 4 10
+73d7a0 imm 4 10
+73db08 imm 4 10
+73dba8 imm 4 10
+73dd60 imm 4 10
+73def0 imm 4 10
+73def8 imm 4 10
+73e230 imm 4 10
+73e3c8 imm 4 10
+73fbf4 imm 4 10
+744e14 imm 4 10
+750274 imm 4 10
+// Sums and resets written for four players, one after the other. Power eggs, golden eggs (the quota's count, all of the shift)
+73d210 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbc4 + i * 0x114));
+73d284 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+73d2b4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbd0 + i * 0x114));
+73d5e4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+// a new wave: golden eggs, weapon (carried eggs: hle_greatwar.cpp hook_f_73c3fc)
+73c3b0 before for (u64 i = 0, e = c->x[20] + 0xbc0; i < 6; i++, e += 0x114) { st32(e + 0xc, 0); st32(e + 0x100, ~0u); st32(e + 0x10c, 0); }
+// a new shift
+73e854 before for (u64 i = 0, e = c->x[19] + 0xbc0; i < 6; i++, e += 0x114) { for (u64 o = 0; o < 0x114; o += 4) st32(e + o, o >= 0x100 && o < 0x10c ? ~0u : 0); if (const u64 a = ld64(c->x[19] + 0x1238 + 8 * i)) { st64(a + 8, 0); st32(a + 0x10, 0); st64(a + 0x18, 0); } }
+// The network channels of a shift: room for ten players a group instead of four (made in hle_greatwar.cpp more_clones), and 18 more in all
+64b154 imm 0x28 0x58
+5bd424 before if ((u32)c->x[0]) c->x[0] += 18;
+// a player's numbers: slots 4 to 9 are read and sent by hle_greatwar.cpp
+7453f4 after if ((s32)c->x[23] >= 4) c->x[24] = 0;
+744ddc after if ((s32)c->x[20] >= 4) c->x[19] = 0;
+// items: the host reads ten players' requests; the own requests of any slot go out. Objects of the map: the same.
+7004b8 imm 4 10
+700824 imm 3 9
+700838 imm 4 10
+715b58 imm 3 9
+715b6c imm 4 10
+// the last request of each player for an item (the slots above four shared a place: a player waited for ever for an answer)
+7052dc after u64 gw_item_asked(u64, u32); if ((u32)ld32(c->x[23] + 0x480) >= 4) c->x[8] = gw_item_asked(c->x[20], (u32)ld32(c->x[23] + 0x480));
+7052ac before void gw_item_new(u64); gw_item_new(c->x[20]);
+7055b0 before void gw_item_new(u64); gw_item_new(c->x[19]);
+705650 before void gw_item_new(u64); gw_item_new(c->x[19]);
+// the weapons of a wave: four columns, shared
+731d70 before c->x[1] = c->x[1] & 3;
+732c24 before c->x[1] = c->x[1] & 3;
+
+// Results (74f1b4): the four players shown, listed twice in the function itself. The own player is always one of them.
+74f280 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
+74f4b4 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
+
+// The waiting screen: its board of names goes through ten plates instead of four (a plate that is not there is skipped)
+14cf2d4 after c->x[2] = 10;
+14cf370 after c->x[2] = 10;
+14ce29c after c->x[2] = 10;
