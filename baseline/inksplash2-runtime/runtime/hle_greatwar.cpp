@@ -75,7 +75,7 @@ int g_crew = 0;   // players of the shift being played (set up by hook_f_1b3ec8)
 float ldf(u64 a) { const u32 v = ld32(a); float f; memcpy(&f, &v, 4); return f; }
 void stf(u64 a, float f) { u32 v; memcpy(&v, &f, 4); st32(a, v); }
 
-// The places where players start: ten 3x4 matrices a team from +0x348, "there is one" from +0x7a8. A Salmon Run map has four of them;
+// The places where players start: ten of 0x30 bytes a team from +0x348 (three axes, then the place), "there is one" from +0x7a8. A Salmon Run map has four of them;
 // the others go between these.
 GuestFn starts_orig;
 void starts(Ctx* __restrict c) {
@@ -86,7 +86,7 @@ void starts(Ctx* __restrict c) {
     for (int i = 0; i < kSlots; i++) if (ld8(self + 0x7a8 + (u64)i)) have.push_back(i);
     if (have.empty()) return;
     const int n = (int)have.size();
-    const auto at = [&](int i, int axis) { return self + 0x348 + 0x30 * (u64)i + 0xc + 0x10 * (u64)axis; };   // (a matrix: the place is its last column)
+    const auto at = [&](int i, int axis) { return self + 0x348 + 0x30 * (u64)i + 0x24 + 4 * (u64)axis; };   // (three axes, then the place)
     for (int i = 0; i < kSlots; i++) {   // on the lines between them, each time the place that is the farthest from everybody
         if (ld8(self + 0x7a8 + (u64)i)) continue;
         float best = -1, spot[3] = {ldf(at(have[0], 0)), ldf(at(have[0], 1)), ldf(at(have[0], 2))};
@@ -106,7 +106,7 @@ void starts(Ctx* __restrict c) {
         st8(self + 0x7a8 + (u64)i, 1);
     }
     printf("[gwar] %d start places, %d of the map:", kSlots, n);
-    for (int i = 0; i < kSlots; i++) printf(" %.0f,%.0f,%.0f", ldf(self + 0x354 + 0x30 * (u64)i), ldf(self + 0x364 + 0x30 * (u64)i), ldf(self + 0x374 + 0x30 * (u64)i));
+    for (int i = 0; i < kSlots; i++) printf(" %.0f,%.0f,%.0f", ldf(at(i, 0)), ldf(at(i, 1)), ldf(at(i, 2)));
     printf("\n");
 }
 
