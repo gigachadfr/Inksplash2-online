@@ -8,16 +8,21 @@ rest of the game.
 
 ## Where it stands
 
+Everything below was seen on one PC (Linux, NVIDIA), with a local server.
+
 | | |
 |---|---|
 | Ten players in one shift, nine of them dummies | works to the results and "Work another shift?" (60 fps) |
-| Two real games in one shift, the second in **slot six**, four dummies between | works: both see each other, positions, state, power eggs agree |
-| Golden eggs taken / brought by a player above slot four | code read and widened, **not seen working yet** |
+| Two real games in one shift, the second in **slot six**, four dummies between | works: a whole shift, three waves, won; both games agree on positions, state, power and golden eggs, quota |
+| Golden eggs taken / brought by a player above slot four | works (8 of 8, "Quota met!"). In **one earlier run none of 8 was picked up**, the character hardly moved: not explained |
+| "Great War" button in the Salmon Run menu, texts in the 8 languages | works (seen in English); the search asks for 1 to 10 players |
+| "Again!" after a shift | works: both games form a crew again (tried with the usual search) |
+| Pay of a player above slot four | works |
+| Results of a player above slot four | see "Results" |
 | More than two real games at once | **not tried** (memory: 8.7 GB and 3 GB of video memory a game) |
-| A real crew of five or more made by the server | **not done** (see "Next") |
 | 12 players | **not done**: the engine itself stops at ten (see "Beyond ten") |
-| Button, texts, crew screen, icons and results for more than four | **not done** |
-| Windows, phone, installer | **not done** (the hooks and the patch file must be given to gen.py by setup.py) |
+| Crew screen, icons and arrows for more than four | **not done** |
+| Real Internet, Windows, phone, installer | **not done** (the hooks and the patch file must be given to gen.py by setup.py) |
 
 ## The tools made for it (for any later mode)
 
@@ -53,23 +58,38 @@ larger than four: a normal shift stays compatible with every published version. 
 - `7003e8` items (host: ten players' requests), `715974` objects of the map
 - a slot is the number of a machine (`19f2c30` own, `19f2bec` machine of a slot, `19f2bd0` has it left, `19f2c74` how many)
 
+**Sums and resets.** The totals of the crew and the resets between waves are written out for four players (`73d1f8`, `73d268`, `73d298`,
+`73d5c4`, `73c398`, `73c3fc`, `73e7b4`): widened in `patches_main.txt` and `hook_f_73c3fc`.
+
+**Menu.** `148c540` (LobbyCoop): `1491304` says which button was chosen. The third one is turned into the first one, with our flag; the flag
+stays for "Again!". `36aa74` then asks for ten players. **Attribute 4 of a session (+0x770) must not be changed**: the weapons are drawn
+from it, the connection fails. The server keeps crews of four and of ten apart by their MaxP (`matchmaking.go`). The texts are written
+over the original's in memory when the game opens the file that holds them (`1745278`), never longer than them.
+`INKSPLASH_GREAT_WAR=0` gives the original button back, `=1` makes every search a Great War, `INKSPLASH_GREAT_WAR_MAX=4..10`.
+
+**Results.** `73f994` writes a sheet of four players at the end of each wave; a game that does not find its own player on it gives no pay
+("did nothing"). `750404` lists the four players of the results. Both hooked: still four, the own player always among them.
+
 **Not a fault.** A player who does nothing for about 45 s is thrown out by the game (error 0x494a8, asked at 75b10c).
 
 ## Known limits, still at four
 
-- top of the screen: four icons; results: four players; arrows to players who are down: the first four
+- top of the screen: four icons; results: four players, the own one among them; arrows to players who are down: the first four
 - a golden egg remembers the last request of each of four players (`705150`, +0x768); slots above share the first place. Only used to
   drop repeated requests; two players asking for the same egg at the same moment may see one request ignored
 - enemies' per-player tables (`6b9de4`, `6e9f24`, `6ea3d4`): slots above four count as the first
+- the host's counts of bosses beaten by each player (`745698` sends, `744fbc` reads): the first four only
 - weapons of a wave: four columns, shared (`slot & 3`)
 
 ## Next
 
-1. A crew of more than four made by the server: Session MinP / MaxP in `matchmaking.go` for its own game mode, and the game's own
-   limits (sequence object +0x7c / +0x80, set in `36aa74`; waiting screen with four lines).
-2. Golden eggs with a high slot, seen in two games. Then a real test with friends: five or more machines.
-3. Icons, results, arrows. Then the button and its texts.
+1. A real test with friends: five or more machines, on a test server. Nothing else tells if the connections hold.
+2. The crew screen with more than four lines; icons and arrows; results of ten players on two pages.
+3. The five maps' start places.
 4. setup.py (`--patch`, the hooks, the stamp), Windows, phone (`game_lib_load`: the `f_*_orig` pointers).
+   Hooks to give to gen.py: `36e150,f4448c,1b3ec8,19f31a0,64b140,64b2d4,715974,7003e8,19f2c30,19f2bd0,19f2bec,19f2c74,19f32e0,36aa74,73c3fc,73f994,1491304,1745278,750404`
+   (`19f2c30`, `19f2bd0`, `19f2bec`, `19f2c74`, `19f32e0`, `19f31a0` are for the tests only.)
+5. Twelve players.
 
 ## Beyond ten
 

@@ -206,7 +206,7 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278);
+ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404);
 
 // INKSPLASH_TEST_SWAP=5: two real games are enough to try a slot above 4. From the setting up of the shift on, the second player is in
 // this slot, for both games: the sheets change places, and so do the numbers the game knows the players' machines by.
@@ -313,6 +313,22 @@ void hook_f_73f994(Ctx* __restrict c) {
         if (slot >= 4 && slot < kSlots) write(line(i), slot);
     }
     if (!there && n == 4 && own >= 0 && own < kSlots) write(line(3), own);
+}
+// The four players of the results (a ring of four: +0 where, +8 size, +0xc first, +0x10 how many): the first ones found, and the own
+// player only if there is room. A player above slot four saw somebody else in the own place. In: the own one, for the last.
+void hook_f_750404(Ctx* __restrict c) {
+    const u64 list = c->x[0];
+    const bool own_first = c->x[1] & 1;
+    f_750404_orig(c);
+    const s32 size = (s32)ld32(list + 8), first = (s32)ld32(list + 0xc), n = (s32)ld32(list + 0x10);
+    if (g_crew <= 4 || size < 1 || n != size || first < 0 || first >= size) return;
+    const s32 slot = (s32)call(c, 0x760668);
+    const u64 own = slot >= 0 && slot < kSlots ? call(c, 0x7605c0, (u64)slot) : 0;
+    if (!own) return;
+    for (s32 i = 0; i < size; i++) if (ld64(ld64(list) + 8 * (u64)i) == own) return;
+    const s32 last = (first + size - 1) % size;
+    st64(ld64(list) + 8 * (u64)last, own);
+    if (own_first) st32(list + 0xc, (u32)last);
 }
 void hook_f_7003e8(Ctx* __restrict c) {   // items: the host reads the ten (patches_main.txt), the others empty theirs
     const u64 self = c->x[0];
