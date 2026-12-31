@@ -21,6 +21,7 @@ package main
 //	GET    /api/app/avatar/{pid}           a player's picture
 //	GET    /api/app/replay/{id}?lang=      a battle's replay; /api/app/replay/{id}/{map|relief|ink}: its files
 //	       /api/app/save...                the save (saves.go)
+//	       /api/app/mods...                the players' mods (mods.go)
 //	       /api/app/send...                the game from the player's PC to their phone (send.go)
 //	       /api/telemetry                  performance figures, without an account (telemetry.go)
 //
@@ -145,6 +146,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 	w.saveRoutes(mux)      // (saves.go)
 	w.telemetryRoutes(mux) // (telemetry.go)
 	w.sendRoutes(mux)      // (send.go)
+	w.modRoutes(mux, mine) // (mods.go)
 }
 
 // ---- requests and answers
@@ -249,6 +251,7 @@ func (w *Web) feedNow(me *Account, lang string) map[string]any {
 	if me != nil {
 		f := w.friendsOf(me)
 		out["friends"], out["order"], out["save"] = f, w.appOrder(me), w.saves.rev(me.PID)
+		out["mods"] = w.modFeed(me)
 	}
 	return out
 }
@@ -570,4 +573,5 @@ func (w *Web) openApp(data string) {
 	w.guard = openGuard(data)
 	w.telemetry = &telemetryStore{dir: filepath.Join(data, "telemetry")}
 	w.chat = openChat(w, data)
+	w.mods = openMods(filepath.Join(data, "mods"))
 }

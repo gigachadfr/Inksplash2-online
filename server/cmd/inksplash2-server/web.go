@@ -65,6 +65,7 @@ type Web struct {
 	guard      *saveGuard      // edited saves (saveguard.go)
 	telemetry  *telemetryStore // (telemetry.go)
 	chat       *chatHub        // (chat.go)
+	mods       *modStore       // (mods.go)
 }
 
 type device struct {

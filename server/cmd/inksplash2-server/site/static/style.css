@@ -841,3 +841,14 @@ table.perf th:first-child, table.perf td:first-child, table.perf th:nth-child(2)
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .16s; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+/* the players' mods (administrators) */
+.amod { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 16px; padding: 16px; margin-bottom: 12px; border-radius: 15px; background: var(--soft); }
+.amod h3 { margin: 0; overflow-wrap: anywhere; }
+.amod p { margin: 4px 0 8px; }
+.amod img, .amod-none { width: 84px; height: 84px; border-radius: 14px; object-fit: cover; }
+.amod-none { display: grid; place-items: center; background: var(--soft); color: var(--muted); }
+.amod-about { white-space: pre-line; overflow-wrap: anywhere; }
+.amod-sounds { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; max-height: 260px; overflow: auto; }
+.amod-sounds .playing { background: var(--ink); color: var(--dark); }
+@media (max-width: 560px) { .amod { grid-template-columns: minmax(0, 1fr); } }

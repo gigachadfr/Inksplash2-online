@@ -136,7 +136,11 @@ func agentDo(q agentRequest, answer func(uint64, int, byte, []byte)) {
 			}
 		}
 	}
-	resp, err := client.Do(req)
+	c := *client
+	if q.Upload != "" || q.File != "" {
+		c.Timeout = 20 * time.Minute // (a mod of 30 MB on a slow line)
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		answer(q.ID, 0, '-', nil)
 		return
