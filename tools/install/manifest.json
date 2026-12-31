@@ -37,8 +37,8 @@
         "sha256": "23179673573e5f1ca957a2f6fca800ed2d8fff744ca46fdef9c6332d1dde1966"
       },
       "login": {
-        "release": "inksplash2-login-4.exe",
-        "sha256": "9bc98f4d5328d3880169293d741d961d92d6559ee4f7cca188c52252bd14f37c"
+        "release": "inksplash2-login-5.exe",
+        "sha256": "55c522bc32dd28025853119878228092559b6929fd0b1605a87030afd758442d"
       },
       "launcher": {
         "release": "Inksplash2-Setup.exe",
@@ -73,8 +73,8 @@
         "sha256": "3ad9954c57e77ec2f45cddabbf419923a48a8942d5ed335c0ea714147cca9ac1"
       },
       "login": {
-        "release": "inksplash2-login-4-linux",
-        "sha256": "37d6efc949ad430da34f71545c6c6981480c7da4bd8b0a968fd35e24e3c3983a"
+        "release": "inksplash2-login-5-linux",
+        "sha256": "c45efc49141889768b258ecceecfd096ca86e377393406a486d27d3de57fec37"
       },
       "launcher": {
         "release": "Inksplash2-Setup-linux",

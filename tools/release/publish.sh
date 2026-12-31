@@ -2,7 +2,7 @@
 # Builds the prebuilt files of an Inksplash2 installer release (no game code in any of them) and fills their sha256 in
 # tools/install/manifest.json:
 #   inksplash2-extract-4.exe / -4-linux   tools/extract (LibHac), self-contained .NET single file
-#   inksplash2-login-4.exe / -4-linux     server/cmd/inksplash2-login   (inksplash2-windeps.zip is uploaded as it is)
+#   inksplash2-login-5.exe / -4-linux     server/cmd/inksplash2-login   (inksplash2-windeps.zip is uploaded as it is)
 #   inksplash2-linuxkit-1.tar.xz          tools/release/build_linuxkit.sh
 #   Inksplash2-Setup.exe / -linux         the launcher and install wizard (tools/release/build_launcher.sh)
 # usage: publish.sh            build + manifest (nothing leaves this PC)
@@ -28,8 +28,8 @@ cp "$WORK/release/extract-linux-x64/inksplash2-extract" "$OUT/inksplash2-extract
 
 echo "== login"
 ( cd "$REPO/server/cmd/inksplash2-login" && export CGO_ENABLED=0 GOARCH=amd64 &&
-  GOOS=linux go build -trimpath -ldflags="-s -w" -o "$OUT/inksplash2-login-4-linux" . &&
-  GOOS=windows go build -trimpath -ldflags="-s -w" -o "$OUT/inksplash2-login-4.exe" . )
+  GOOS=linux go build -trimpath -ldflags="-s -w" -o "$OUT/inksplash2-login-5-linux" . &&
+  GOOS=windows go build -trimpath -ldflags="-s -w" -o "$OUT/inksplash2-login-5.exe" . )
 
 echo "== linux kit"
 [ -f "$OUT/inksplash2-linuxkit-1.tar.xz" ] || "$HERE/build_linuxkit.sh" 1
@@ -66,6 +66,6 @@ if [ "${1:-}" = "--upload" ]; then
   repo="$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['repo'])" "$REPO/tools/install/manifest.json")"
   gh release create "$tag" --repo "$repo" --title "Inksplash2 installer ($tag)" \
     --notes "Prebuilt tools of the Inksplash2 installer (no game code): extraction and login tools, the Linux build kit, the launcher / install wizard. sha256 in tools/install/manifest.json." \
-    "$OUT/inksplash2-extract-4.exe" "$OUT/inksplash2-extract-4-linux" "$OUT/inksplash2-login-4.exe" "$OUT/inksplash2-login-4-linux" \
+    "$OUT/inksplash2-extract-4.exe" "$OUT/inksplash2-extract-4-linux" "$OUT/inksplash2-login-5.exe" "$OUT/inksplash2-login-5-linux" \
     "$OUT/inksplash2-linuxkit-1.tar.xz" "$OUT/Inksplash2-Setup.exe" "$OUT/Inksplash2-Setup-linux"
 fi
