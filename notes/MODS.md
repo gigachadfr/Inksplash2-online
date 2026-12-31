@@ -14,7 +14,7 @@ menu and by the launcher (`runtime/modpack.h`), the game looks at it every half 
 - `INKSPLASH_MODS_LOG=1`: each sound in the log. `INKSPLASH_MODS_HEARD=1`: `heard.txt`, the sounds of the last game, for those who make mods.
 
 ## Launcher (`launcher/page_mods.cpp`, `modlib.cpp`)
-Installed / Community / Create. WAV, MP3, FLAC, OGG are turned into QOA, as loud as the original (volume slider on top). `.inkmod` files: button, drag and drop.
+Installed / Community / Create. WAV, MP3, FLAC, OGG (Vorbis, Opus) are turned into QOA, as loud as the original (volume slider on top). `.inkmod` files: button, drag and drop.
 
 ## Server (`server/cmd/inksplash2-server/mods.go`)
 A submission waits until an administrator has listened to it on `/admin/mods`. The file is taken apart and written again from checked pieces; the author is the

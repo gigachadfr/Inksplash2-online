@@ -571,7 +571,7 @@ void page_pick() {
         if (play_btn("play", "game:" + n, 36)) play_game_sound(n);
         ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw, p.y + px(9)));
         const bool has = draft_sound(n) != nullptr;
-        if (btn(T("mods.replace"), has ? ICO_CHECK : ICO_PLUS, has ? B_GHOST : B_SOFT, ImVec2(bw, 0), true)) g_pick_for = n, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;aif;aiff", false, plat::home_dir());
+        if (btn(T("mods.replace"), has ? ICO_CHECK : ICO_PLUS, has ? B_GHOST : B_SOFT, ImVec2(bw, 0), true)) g_pick_for = n, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;oga;opus;aif;aiff", false, plat::home_dir());
         const float tx = p.x + px(50), tw = w - bw - px(66);
         { Font f(F_bold, 16.5f); text_at(dl, ImVec2(tx, p.y + px(7)), U(COL_TEXT), elide(n, tw)); }
         Font f(T_TINY);
@@ -600,7 +600,7 @@ void draft_row(DraftSound& s, int* gone, int i) {
     float x = p.x + w - px(10);
     const auto small_btn = [&](const char* id, const char* icon, const char* t) { x -= px(36); ImGui::SetCursorScreenPos(ImVec2(x, p.y + px(21))); return icon_btn(id, icon, t, 34, false); };
     if (small_btn("rm", ICO_TRASH, T("mods.sound_rm"))) *gone = i;
-    if (small_btn("file", ICO_FOLDER_OPEN, T("mods.other_file"))) g_pick_for = s.name, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;aif;aiff", false, plat::home_dir());
+    if (small_btn("file", ICO_FOLDER_OPEN, T("mods.other_file"))) g_pick_for = s.name, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;oga;opus;aif;aiff", false, plat::home_dir());
     const bool orig = sound_is("game:" + s.name);
     if (small_btn("orig", orig ? ICO_STOP : ICO_GAME_CONTROLLER, T("mods.original_h"))) { if (orig) sound_stop(); else play_game_sound(s.name); }
     const float vw = px(210), vx = wide ? x - px(12) - vw : p.x + px(66);

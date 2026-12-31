@@ -4,6 +4,8 @@
 #include "stb_image.h"
 #include "stb_image_write.h"
 
+#include <opus_multistream.h>
+
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -239,6 +241,100 @@ Pcm pcm_from_qoa(const uint8_t* d, size_t n) {
     }
     return p;
 }
+// more than two channels, in the order of Vorbis and Opus: two
+static void vorbis_to_stereo(Pcm& p) {
+    static const char* const order[] = {"LCR", "LRlr", "LCRlr", "LCRlrE", "LCRlrbE", "LCRlrlrE"};
+    if (p.ch < 3 || p.ch > 8) return;
+    const char* o = order[p.ch - 3];
+    float l[8], r[8], sum = 0;
+    for (int i = 0; i < p.ch; i++) {
+        l[i] = o[i] == 'L' ? 1 : o[i] == 'C' || o[i] == 'l' ? 0.7f : o[i] == 'b' ? 0.5f : 0;
+        r[i] = o[i] == 'R' ? 1 : o[i] == 'C' || o[i] == 'r' ? 0.7f : o[i] == 'b' ? 0.5f : 0;
+        sum += l[i];
+    }
+    const size_t n = p.samples();
+    for (size_t k = 0; k < n; k++) {
+        float a = 0, b = 0;
+        for (int i = 0; i < p.ch; i++) { const float v = p.s[k * (size_t)p.ch + (size_t)i]; a += v * l[i], b += v * r[i]; }
+        p.s[k * 2] = (int16_t)(a / sum), p.s[k * 2 + 1] = (int16_t)(b / sum);
+    }
+    p.s.resize(n * 2);
+    p.ch = 2;
+}
+// Ogg with Opus inside (most .ogg files of today: Discord, phones, sites), RFC 7845; false: something else
+static bool ogg_opus(const string& d, Pcm& p, size_t most) {
+    const auto* b = (const uint8_t*)d.data();
+    const auto u32 = [&](size_t i) { return (uint32_t)b[i] | (uint32_t)b[i + 1] << 8 | (uint32_t)b[i + 2] << 16 | (uint32_t)b[i + 3] << 24; };
+    std::unique_ptr<OpusMSDecoder, void (*)(OpusMSDecoder*)> dec(nullptr, opus_multistream_decoder_destroy);
+    bool found = false, whole = true;
+    uint32_t serial = 0;
+    int ch = 0, packets = 0;
+    size_t skip = 0;
+    bool placed = false;
+    int64_t first = 0, last = 0;   // the place of the end of a page, counted by its author
+    vector<uint8_t> packet;
+    vector<int16_t> out;
+    for (size_t at = 0; at + 27 <= d.size();) {
+        if (memcmp(b + at, "OggS", 4)) { at++; continue; }   // (a damaged part: up to the next page)
+        const size_t n = b[at + 26], body = at + 27 + n;
+        if (body > d.size()) break;
+        size_t len = 0;
+        for (size_t i = 0; i < n; i++) len += b[at + 27 + i];
+        if (body + len > d.size()) break;
+        const int64_t granule = (int64_t)((uint64_t)u32(at + 6) | (uint64_t)u32(at + 10) << 32);
+        const uint32_t who = u32(at + 14);
+        if (!found && len >= 19 && !memcmp(b + body, "OpusHead", 8)) {
+            const uint8_t* h = b + body;
+            ch = h[9];
+            skip = (size_t)(h[10] | h[11] << 8);
+            uint8_t map[255] = {0, 1};
+            int streams = 1, coupled = ch - 1;
+            if (h[18]) {   // (more than two channels)
+                if (len < 21u + (size_t)ch) return false;
+                streams = h[19], coupled = h[20];
+                memcpy(map, h + 21, (size_t)ch);
+            }
+            if (ch < 1 || ch > 8 || (!h[18] && ch > 2)) return false;
+            int err = 0;
+            dec.reset(opus_multistream_decoder_create(48000, ch, streams, coupled, map, &err));
+            if (!dec || err) return false;
+            opus_multistream_decoder_ctl(dec.get(), OPUS_SET_GAIN((int16_t)(h[16] | h[17] << 8)));
+            out.resize((size_t)(5760 * ch));
+            found = true, serial = who, packets = 1;
+        } else if (found && who == serial) {
+            if (!(b[at + 5] & 1) && !packet.empty()) packet.clear();   // (its end is lost)
+            const size_t before = p.s.size() / (size_t)ch;
+            size_t q = body;
+            for (size_t i = 0; i < n; i++) {
+                const size_t k = b[at + 27 + i];
+                packet.insert(packet.end(), b + q, b + q + k);
+                q += k;
+                if (k == 255) continue;
+                if (packets++ >= 2 && !packet.empty()) {   // (the second one: the tags)
+                    const int got = opus_multistream_decode(dec.get(), packet.data(), (opus_int32)packet.size(), out.data(), 5760, 0);
+                    if (got > 0) p.s.insert(p.s.end(), out.begin(), out.begin() + got * ch);
+                }
+                packet.clear();
+            }
+            const size_t now = p.s.size() / (size_t)ch;
+            if (granule >= 0 && now > before) {
+                if (!placed) first = granule - (int64_t)now, placed = true;   // (a piece cut out of a longer one does not start at 0)
+                if (!before && (b[at + 5] & 4)) first = std::max<int64_t>(first, 0);   // (a single page: what is too much is at its end)
+                last = granule;
+            }
+            if (now > most * 48000 + skip) { whole = false; break; }
+        }
+        at = body + len;
+    }
+    if (!found) return false;
+    size_t n = p.s.size() / (size_t)ch;
+    if (whole && last > first && (size_t)(last - first) < n) n = (size_t)(last - first);   // (the last packet's silence)
+    n = std::min(n, most * 48000 + skip);
+    p.s.resize(n * (size_t)ch);
+    p.s.erase(p.s.begin(), p.s.begin() + (long)(std::min(skip, n) * (size_t)ch));
+    p.ch = ch, p.rate = 48000;
+    return true;
+}
 Pcm pcm_from_file(const string& path, string& error) {
     Pcm p;
     std::error_code ec;
@@ -262,6 +358,8 @@ Pcm pcm_from_file(const string& path, string& error) {
             if (take(f->totalPCMFrameCount ? f->totalPCMFrameCount : (uint64_t)most * f->sampleRate, f->channels, f->sampleRate)) p.s.resize((size_t)drflac_read_pcm_frames_s16(f, p.samples(), p.s.data()) * (size_t)p.ch);
             drflac_close(f);
         }
+    } else if (!d.compare(0, 4, "OggS") && ogg_opus(d, p, most)) {
+        vorbis_to_stereo(p);
     } else if (!d.compare(0, 4, "OggS")) {
         int err = 0;
         if (stb_vorbis* v = stb_vorbis_open_memory((const unsigned char*)d.data(), (int)d.size(), &err, nullptr)) {
@@ -270,6 +368,7 @@ Pcm pcm_from_file(const string& path, string& error) {
                 size_t got = 0;
                 while (got < p.s.size()) { const int n = stb_vorbis_get_samples_short_interleaved(v, p.ch, p.s.data() + got, (int)std::min<size_t>(p.s.size() - got, 1 << 20)); if (n <= 0) break; got += (size_t)n * (size_t)p.ch; }
                 p.s.resize(got);
+                vorbis_to_stereo(p);
             }
             stb_vorbis_close(v);
         }
