@@ -155,6 +155,39 @@ func TestChat(t *testing.T) {
 	}
 	b.want("room")
 
+	// a Salmon Run shift: the match's room while it runs (its session closes to others), the general chat before it and while waiting for the
+	// next one ("Again!": a new open session, the players' presence and their games still say a shift is on)
+	set(func() { s.GameMode, s.Open = coopMode, true })
+	w.friends.mu.Lock()
+	for _, x := range acc[:2] {
+		w.friends.m[x.PID] = &gamePresence{app: map[string]string{"InGame": "1"}}
+	}
+	w.friends.mu.Unlock()
+	a.send(`{"t":"state","battle":true}`)
+	b.send(`{"t":"say","text":"before"}`)
+	for _, x := range []*chatClient{a, b, c} {
+		if m := x.want("msg"); m.Text != "before" {
+			t.Fatalf("before the shift: %+v", m)
+		}
+	}
+	set(func() { s.Open = false })
+	for _, x := range []*chatClient{a, b} {
+		if r := x.want("room"); !r.Match || r.N != 2 {
+			t.Fatalf("shift: %+v", r)
+		}
+	}
+	set(func() {
+		w.app.mm.sessions[8] = &Session{ID: 8, GameMode: coopMode, Open: true, Participants: s.Participants}
+		delete(w.app.mm.sessions, 7)
+	})
+	for _, x := range []*chatClient{a, b} {
+		if r := x.want("room"); r.Match {
+			t.Fatalf("after the shift: %+v", r)
+		}
+	}
+	a.send(`{"t":"state","battle":false}`)
+	set(func() { s.GameMode, s.Open = 0, false; delete(w.app.mm.sessions, 8); w.app.mm.sessions[7] = s })
+
 	// a kind of session the server cannot tell: the game says when its battle is on
 	set(func() { s.Attribs = []uint32{0} })
 	a.send(`{"t":"state","battle":true}`)

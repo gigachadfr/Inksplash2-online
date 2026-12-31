@@ -160,18 +160,13 @@ func (w *Web) inMatches() (on, maybe map[uint64]uint32) {
 	if w.app == nil {
 		return
 	}
-	shift := map[uint64]bool{} // (Salmon Run: only the players' presence tells the shift from the lobby)
-	w.friends.mu.Lock()
-	for pid, p := range w.friends.m {
-		shift[pid] = p.app["InGame"] == "1"
-	}
-	w.friends.mu.Unlock()
 	w.app.mm.mu.Lock()
 	defer w.app.mm.mu.Unlock()
 	for id, s := range w.app.mm.sessions {
 		var m map[uint64]uint32
 		switch {
-		case s.festVersus() || s.inBattle() || (s.GameMode == coopMode && slices.ContainsFunc(s.Participants, func(p uint64) bool { return shift[p] })):
+		case s.festVersus() || s.inBattle() || (s.GameMode == coopMode && !s.Open): // (Salmon Run: closed to others when the shift starts. The players'
+			// presence still says "in game" while they wait for the next one: "Again!" is a new session, open)
 			m = on
 		case s.GameMode == coopMode || (s.GameMode == 0 && s.ordinary()) || s.GameMode == 2 || s.GameMode == 3: // (2, 3: a Splatfest team being gathered)
 			continue
