@@ -450,7 +450,7 @@ func (w *Web) appBattles(r *http.Request, me *Account) (any, error) {
 				s.Kills = append(s.Kills, [2]uint32{uint32(b), k})
 			}
 		}
-		for _, t := range c.Team {
+		for _, t := range w.coopTeam(a.PID, c) {
 			s.Team = append(s.Team, t.Name)
 		}
 		s.Replay = w.coopReplayOf(a.PID, c)

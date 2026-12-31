@@ -326,9 +326,32 @@ void shift_row(const J& s, const string& key) {
     const J &kills = s["kills"], &team = s["team"];
     float w = ImGui::GetContentRegionAvail().x, h = px(100);
     int per = std::max(1, (int)((w - px(24)) / px(150)));
-    float extra = px(12) + px(34) * (float)((kills.size() + (size_t)per - 1) / (size_t)per) + (team.size() ? px(30) : 0) + px(6);
     ImGuiID id = ImGui::GetID("row");
-    float o = anim::to(id, open ? 1.f : 0.f, 15), H = h + extra * o;
+    float o = anim::to(id, open ? 1.f : 0.f, 15);
+    // with whom (up to nine others: on several lines), then the pay
+    vector<string> with;
+    if (team.size() && o > 0) {
+        Font f(T_SMALL);
+        string t, all, pay = fmt_num(s["score"].i()) + " pts · " + std::to_string(s["pay"].i()) + " %";
+        for (size_t i = 0; i < team.size(); i++) t += (i ? ", " : "") + team.at(i).str();
+        all = TF("coop.with", t.c_str());
+        auto wide = [&](const string& x) { return ImGui::CalcTextSize(x.c_str()).x > w - px(28); };
+        if (!wide(all + "   ·   " + pay)) with = {all + "   ·   " + pay};
+        else {
+            string line;
+            for (size_t at = 0; at < all.size();) {   // (cut between two names)
+                size_t cut = all.find(", ", at);
+                cut = cut == string::npos ? all.size() : cut + 2;
+                string piece = all.substr(at, cut - at);
+                if (!line.empty() && wide(line + piece)) with.push_back(line), line.clear();
+                line += piece;
+                at = cut;
+            }
+            with.push_back(line);
+            with.push_back(pay);
+        }
+    }
+    float extra = px(12) + px(34) * (float)((kills.size() + (size_t)per - 1) / (size_t)per) + (with.empty() ? 0 : px(9) + px(21) * (float)with.size()) + px(6), H = h + extra * o;
     ImVec2 p = ImGui::GetCursorScreenPos(), e(p.x + w, p.y + H);
     if (!ImGui::IsRectVisible(p, e)) {
         ImGui::Dummy(ImVec2(w, H));
@@ -336,6 +359,7 @@ void shift_row(const J& s, const string& key) {
         return;
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetNextItemAllowOverlap();   // (the replay's button is on it)
     if (ImGui::InvisibleButton("##row", ImVec2(w, h), ImGuiButtonFlags_EnableNav)) {
         if (open) g_open.erase(key);
         else g_open.insert(key);
@@ -418,11 +442,9 @@ void shift_row(const J& s, const string& key) {
             text_at(dl, ImVec2(q.x + kw - px(16) - nw, q.y + px(5)), U(COL_ORANGE), n);
             text_at(dl, ImVec2(q.x + px(10), q.y + px(5)), U(COL_TEXT), elide(name_of("coop_enemies", kills.at(i).at(0).i()), kw - px(34) - nw));
         }
-        if (team.size()) {
-            string t;
-            for (size_t i = 0; i < team.size(); i++) t += (i ? ", " : "") + team.at(i).str();
+        for (size_t i = 0; i < with.size(); i++) {
             Font f(T_SMALL);
-            text_at(dl, ImVec2(p.x + px(14), e.y - px(30)), U(COL_DIM), elide(TF("coop.with", t.c_str()) + "   ·   " + fmt_num(s["score"].i()) + " pts · " + std::to_string(s["pay"].i()) + " %", w - px(28)));
+            text_at(dl, ImVec2(p.x + px(14), e.y - px(9) - px(21) * (float)(with.size() - i)), U(COL_DIM), elide(with[i], w - px(28)));
         }
         dl->PopClipRect();
         ImGui::PopStyleVar();

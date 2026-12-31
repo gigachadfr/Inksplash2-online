@@ -17,7 +17,7 @@
 // Main 5.5.2: *0x7102daeac0 the shift (+0x28 wave, +0x2c its first frame, +0x30 its last one, +0x34 frames left; *(+0x20) the
 // rule: +0xd8 delivered, +0xdc quota); *0x7102da2248 the players' numbers (+0xb50: 1 in play, 2 everybody down; from +0x36c, 0x114
 // bytes a slot: +0 state, +4 power eggs, +8 carries, +0xc golden eggs, +0x14 times down, +0x100 weapon, +0x108 special,
-// +0x10c specials used); **0x7102cfd910 the match (+0x454 frame); **0x7102cfdcf8 the players (+0x5c8 own slot, +0x624 how many,
+// +0x10c specials used; a Great War's slots 4 to 9 from +0xbc0, hle_greatwar.cpp); **0x7102cfd910 the match (+0x454 frame); **0x7102cfdcf8 the players (+0x5c8 own slot, +0x624 how many,
 // +0x638 list; a player's +0x480 slot, +0x748 position). Actor classes: a tree from 0x7102d54678 (+0x10 first child, +0x18 next one, a
 // child's +0x20 its class, +0x50 name, +0x40 actors, +0x38 the first one's node; a node's +0x10 the actor, whose +0x2d0 is the next
 // node). An actor: +0x38 not 0 while it is in play, +0x39c position.
@@ -37,6 +37,7 @@ extern "C" u64 kernel_heap_size(void);
 namespace {
 constexpr u32 kPlayers = 6, kActors = 15, kMaxBytes = 900000;   // frames between two looks
 constexpr u64 kStride = 0x114;
+constexpr u32 kSlots = 10;
 bool ok(u64 p, u64 len) {
     const u64 img = 0x7100000000ull, hb = g_rt_heap_base;
     return p && !(p & 7) && ((p >= img && p + len <= img + 0x3000000ull) || (hb && p >= hb && p + len <= hb + kernel_heap_size()));
@@ -63,7 +64,7 @@ struct Rec {
     std::string out;
     std::vector<Kind> kinds;
     std::vector<std::vector<Actor>> actors;   // (by kind; the game keeps them all from the start: it only wakes them)
-    Player pl[4];
+    Player pl[kSlots];
     u32 wave[4], got, ids, next_p, next_a, last, over, still;   // still: pictures shown since the match's frame last changed
     std::chrono::steady_clock::time_point ticked;
 } r;
@@ -98,8 +99,8 @@ void begin(u32 f) {
     r.last = f; r.next_p = r.next_a = f; r.got = ~0u; r.wave[0] = ~0u;
     const u64 m = at(at(0x7102cfdcf8ull));
     r.out = "COR1";
-    put(ok(m, 0x640) ? ld32(m + 0x5c8) & 3 : 0, 1);
-    put(ok(m, 0x640) ? ld32(m + 0x624) & 7 : 0, 1);
+    put(ok(m, 0x640) ? std::min(ld32(m + 0x5c8), 255u) : 0, 1);
+    put(ok(m, 0x640) ? std::min(ld32(m + 0x624), 255u) : 0, 1);
     put((u32)time(nullptr), 4);
     int budget = 4000;
     classes(0x7102d54678ull, 0, budget);
@@ -129,14 +130,14 @@ void end(u32 f, const char* why) {
 }
 void players(u32 f, u64 d) {
     const u64 m = at(at(0x7102cfdcf8ull)), l = ok(m, 0x640) ? ld64(m + 0x638) : 0;
-    const u32 n = l ? std::min(ld32(m + 0x624), 4u) : 0;
+    const u32 n = l ? std::min(ld32(m + 0x624), kSlots) : 0;
     for (u32 i = 0; i < n; i++) {
         const u64 p = at(l + 8 * i);
         if (!ok(p, 0x758)) continue;
         const u32 s = ld32(p + 0x480);
-        if (s > 3) continue;
+        if (s >= kSlots) continue;
         Player& q = r.pl[s];
-        const u64 b = d + 0x36c + kStride * s;
+        const u64 b = d + (s < 4 ? 0x36c + kStride * s : 0xbc0 + kStride * (s - 4));
         const u32 st = ld32(b), num[7] = {ld32(b + 0xc), ld32(b + 4), ld32(b + 0x14), ld32(b + 0x10c), ld32(b + 0x100), ld32(b + 0x108), 0};
         if (!q.any || memcmp(num, q.num, sizeof num)) {
             memcpy(q.num, num, sizeof num);
@@ -190,7 +191,7 @@ void actors(u32 f) {
 int cooprec_frame() {
     const u64 s = at(0x7102daeac0ull), d = at(0x7102da2248ull), m = at(at(0x7102cfd910ull));
     const auto now = std::chrono::steady_clock::now();
-    if (!ok(s, 0x40) || !ok(d, 0xb60) || !ok(m, 0x458)) {
+    if (!ok(s, 0x40) || !ok(d, 0x1268) || !ok(m, 0x458)) {
         if (g_on) end(r.last, "left");
         return -1;
     }

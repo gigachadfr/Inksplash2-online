@@ -77,6 +77,14 @@ over the original's in memory when the game opens the file that holds them (`174
 The golden eggs of each wave are cut to the number that appeared (+0x24 / +0x28 of the sheet): the two games showed different ones in
 the tests, where `finish.py` changes the counts and the host alone drops the test's eggs. To check in a real shift.
 
+**Result sent to the server.** `740904` writes it with loops over slots 0 to 3: a player in slot 4 to 9 sent an empty one (no name, no
+eggs). Five `after` patches in `patches_main.txt` send its reads to the four lines of the last wave's sheet, which always has the own
+player on it. It still names four players; the server finds the others in the results they sent themselves (`coopTeam`).
+
+**Replay.** `hle_cooprec.cpp` records ten players (slots 4 to 9 at +0xbc0). The server keeps one recording per crew, the fullest, and
+names each slot from the session (`crewNow`). The golden eggs of a player restart at 0 each wave: the server adds the waves up.
+A server older than this refuses a recording with a slot above 3: **put the server in place before the game**.
+
 **Not a fault.** A player who does nothing for about 45 s is thrown out by the game (error 0x494a8, asked at 75b10c).
 
 **Pages.** Nothing is drawn by us. A page of the game is made again (its factory), the same calls are repeated on the copies, all but the
@@ -89,6 +97,10 @@ A page: `19c7574(page, layer)`, +0x3ec its place in the pile of the layer.
 | bar `Coop_MainTV_00` | `1299190`, +0x130 | `129956c` | `1298b08` open, `1298b1c` close, `128e57c` what is shown; filled in `73c6f4` |
 | results `Coop_Result_00` | `1299190`, +0x180 | `129a264` | `1293ce4` numbers, `1294004` `1294030` `129405c` `12940a0` `12940f4` `1294120` next step; `1295b0c` each frame |
 | waiting screen `Mth_CoopMatch_00` | `14cf7dc`, +0x130 | `14cf8b4` | `14cf288` open, `14cf390` `14cf3c0` close; `14cf2a4` names, each frame |
+
+**The special and the two signals are buttons of the bar page** (flags +0x5f0 special, +0x5f1 up, +0x5f2 down; `a0a70c` then sets
+player +0x4f0): the page on top of the pile takes the presses. The copies must stay **below** the original (+0x3ec, `hook_f_1299190`),
+otherwise nobody can use a special in a Great War, and nothing else shows it. Player +0xc20 = specials left.
 
 "Boss Salmonid Alert!" (holder +0x170) stands below the last bar. A hook that is not the start of a function was ignored without a word:
 gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and the two lists of `hle_greatwar.cpp` (ORIG, `greatwar_lib`).

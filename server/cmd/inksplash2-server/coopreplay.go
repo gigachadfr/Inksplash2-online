@@ -5,7 +5,7 @@ package main
 //
 //	"COS1", u32 bytes of the recording, "RRGGBB RRGGBB" and three zeros, the recording ("COR1"), the ink ("INK1", or nothing)
 //
-// Every console records the whole crew: one recording is enough for a shift. Kept as <data>/replays/coop/<n>.json, .cor and .ink; its
+// Every console records the whole crew (ten players at most: a Great War): one recording is enough for a shift. Kept as <data>/replays/coop/<n>.json, .cor and .ink; its
 // address is /replay/<coopReplays + n>. The players' names come from the shift's results (coopresult.go), found when it is watched: the
 // one who sent it by the slot, the others by what they collected.
 
@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,8 +31,9 @@ import (
 const (
 	coopReplays     = uint64(1) << 40 // the first address
 	coopRecMax      = 1 << 20
-	coopReplaysKept = 1500            // (about 0.5 MB each)
-	coopSameShift   = 3 * time.Minute // a recording arrives within this time of its results (a shift lasts at least a minute, a new crew half of one)
+	coopReplaysKept = 1500             // (about 0.5 MB each)
+	coopSameShift   = 3 * time.Minute  // a recording arrives within this time of its results (a shift lasts at least a minute, a new crew half of one)
+	coopSameStart   = 45 * time.Second // two recordings of one shift: it began at the same moment (a slow connection sends late)
 	coopHeader      = 4 + 4 + 16
 )
 
@@ -42,6 +44,14 @@ type coopUpload struct {
 	Colours string    `json:"colours,omitempty"`
 	Ink     int       `json:"ink,omitempty"` // (pictures)
 	Frames  int       `json:"frames"`
+	Crew    []uint64  `json:"crew,omitempty"`    // the players of its session when it arrived
+	Players int       `json:"players,omitempty"` // how many of them it shows
+}
+
+func (u *coopUpload) start() time.Time { return u.At.Add(-time.Duration(u.Frames) * time.Second / 60) }
+
+func (u *coopUpload) of(crew map[uint64]bool) bool {
+	return crew[u.Owner] || slices.ContainsFunc(u.Crew, func(p uint64) bool { return crew[p] })
 }
 
 func (u *coopUpload) id() uint64 { return coopReplays + u.N }
@@ -85,10 +95,31 @@ func (s *coopStore) get(id uint64) *coopUpload {
 	return nil
 }
 
-func (s *coopStore) add(u *coopUpload, rec, ink []byte) error {
+// add keeps a recording. The crew sends the same shift at the same moment: the first one stays, unless a later one shows more (a player who
+// left early, an older game that knows four players only). false: it was there already
+func (s *coopStore) add(u *coopUpload, rec, ink []byte) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u.N = s.next
+	if len(u.Crew) > 1 {
+		crew := map[uint64]bool{}
+		for _, p := range u.Crew {
+			crew[p] = true
+		}
+		for _, o := range s.all {
+			if len(o.Crew) > 1 && o.of(crew) && o.start().Sub(u.start()).Abs() <= coopSameStart {
+				if u.Players <= o.Players && (u.Players < o.Players || u.Frames <= o.Frames+300) {
+					return false, nil
+				}
+				u.N = o.N
+				break
+			}
+		}
+	}
+	return true, s.write(u, rec, ink)
+}
+
+func (s *coopStore) write(u *coopUpload, rec, ink []byte) error {
 	b, _ := json.MarshalIndent(u, "", " ")
 	if err := os.WriteFile(s.path(u.N, "cor"), rec, 0o600); err != nil {
 		return err
@@ -101,7 +132,10 @@ func (s *coopStore) add(u *coopUpload, rec, ink []byte) error {
 	if err := os.WriteFile(s.path(u.N, "json"), b, 0o600); err != nil {
 		return err
 	}
-	s.next++
+	if len(ink) == 0 {
+		os.Remove(s.path(u.N, "ink")) // (of the one it replaces)
+	}
+	s.next = max(s.next, u.N+1)
 	s.all[u.N] = u
 	for n := range s.all {
 		if n+coopReplaysKept < s.next {
@@ -114,7 +148,7 @@ func (s *coopStore) add(u *coopUpload, rec, ink []byte) error {
 	return nil
 }
 
-// near: the recordings sent around t, by one of these players
+// near: the recording sent around t, by one of these players or by one of their crew
 func (s *coopStore) near(t time.Time, owners map[uint64]bool) *coopUpload {
 	if s == nil {
 		return nil
@@ -123,7 +157,7 @@ func (s *coopStore) near(t time.Time, owners map[uint64]bool) *coopUpload {
 	defer s.mu.Unlock()
 	var best *coopUpload
 	for _, u := range s.all {
-		if d := u.At.Sub(t).Abs(); owners[u.Owner] && d <= coopSameShift && (best == nil || d < best.At.Sub(t).Abs() || (d == best.At.Sub(t).Abs() && u.N < best.N)) {
+		if d := u.At.Sub(t).Abs(); u.of(owners) && d <= coopSameShift && (best == nil || d < best.At.Sub(t).Abs() || (d == best.At.Sub(t).Abs() && u.N < best.N)) {
 			best = u
 		}
 	}
@@ -137,12 +171,27 @@ func (s *coopStore) near(t time.Time, owners map[uint64]bool) *coopUpload {
 // coopCrew: the accounts of a shift's players
 func (w *Web) coopCrew(pid uint64, c *CoopResult) map[uint64]bool {
 	m := map[uint64]bool{pid: true}
-	for _, p := range c.Team {
+	for _, p := range w.coopTeam(pid, c) {
 		if a := w.store.ByNSA(fmt.Sprintf("%016x", p.ID)); a != nil {
 			m[a.PID] = true
 		}
 	}
 	return m
+}
+
+// crewNow: the players of the Salmon Run session pid is in
+func (w *Web) crewNow(pid uint64) []uint64 {
+	if w.app == nil {
+		return nil
+	}
+	w.app.mm.mu.Lock()
+	defer w.app.mm.mu.Unlock()
+	for _, s := range w.app.mm.sessions {
+		if s.GameMode == coopMode && slices.Contains(s.Participants, pid) {
+			return slices.Clone(s.Participants)
+		}
+	}
+	return nil
 }
 
 // coopReplayOf: the address of a shift's replay, 0 when there is none. c: one of its results, that pid's console sent at c.Sent
@@ -167,7 +216,7 @@ func (w *Web) uploadCoop(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, coopHeader+coopRecMax+inkMaxFile+1))
-	u := &coopUpload{Owner: me.PID, At: time.Now().UTC()}
+	u := &coopUpload{Owner: me.PID, At: time.Now().UTC(), Crew: w.crewNow(me.PID)}
 	var rec, ink []byte
 	if err == nil {
 		rec, ink, err = splitCoopUpload(body, u)
@@ -177,22 +226,28 @@ func (w *Web) uploadCoop(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "bad upload", http.StatusBadRequest)
 		return
 	}
-	// another player of the crew was first
+	// another player of the crew was first (without a session, known by the shift's results when they are there already)
 	seen := false
-	w.eachShift(me.PID, 1, func(c *CoopResult) {
-		if !c.Sent.IsZero() && u.At.Sub(c.Sent).Abs() <= coopSameShift {
-			seen = w.coops.near(c.Sent, w.coopCrew(me.PID, c)) != nil
+	if len(u.Crew) < 2 {
+		w.eachShift(me.PID, 1, func(c *CoopResult) {
+			if !c.Sent.IsZero() && u.At.Sub(c.Sent).Abs() <= coopSameShift {
+				seen = w.coops.near(c.Sent, w.coopCrew(me.PID, c)) != nil
+			}
+		})
+	}
+	if !seen {
+		kept, err := w.coops.add(u, rec, ink)
+		if err != nil {
+			http.Error(rw, "storage", http.StatusInternalServerError)
+			return
 		}
-	})
+		seen = !kept
+	}
 	if seen {
 		rw.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err := w.coops.add(u, rec, ink); err != nil {
-		http.Error(rw, "storage", http.StatusInternalServerError)
-		return
-	}
-	log.Printf("[replay] pid %d: Salmon Run shift %d, %d s, %d bytes, %d pictures of its ink in %d", me.PID, u.N, u.Frames/60, len(rec), u.Ink, len(ink))
+	log.Printf("[replay] pid %d: Salmon Run shift %d, %d players, %d s, %d bytes, %d pictures of its ink in %d", me.PID, u.N, u.Players, u.Frames/60, len(rec), u.Ink, len(ink))
 	rw.WriteHeader(http.StatusNoContent)
 }
 
@@ -212,7 +267,12 @@ func splitCoopUpload(b []byte, u *coopUpload) (rec, ink []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	u.Frames = d.Frames
+	u.Frames, u.Players = d.Frames, 0
+	for _, t := range d.Slots {
+		if len(t.Pos) > 0 {
+			u.Players++
+		}
+	}
 	if len(ink) > 0 {
 		if len(ink) > inkMaxFile {
 			return nil, nil, errors.New("too much ink")
@@ -243,6 +303,8 @@ type coopTrack struct {
 	Carry  [][2]int     // frame, 1: with a golden egg
 	Pos    [][4]float64 // frame, x, y, z
 	Counts []coopCount
+
+	wave, before int // golden eggs of the wave being read, of those before it
 }
 
 type coopActor struct {
@@ -260,7 +322,7 @@ type coopRecording struct {
 	Start        time.Time
 	Frames       int
 	Waves        []coopWave
-	Slots        [4]coopTrack
+	Slots        [coopCrewMost]coopTrack
 	Actors       []*coopActor
 }
 
@@ -280,7 +342,7 @@ func decodeCoop(b []byte) (*coopRecording, error) {
 	}
 	slot := func() *coopTrack {
 		s := r.u8()
-		if s > 3 {
+		if int(s) >= coopCrewMost {
 			r.err = fmt.Errorf("slot %d at %d", s, r.o)
 			s = 0
 		}
@@ -322,7 +384,13 @@ func decodeCoop(b []byte) (*coopRecording, error) {
 			}
 		case 'C':
 			s := slot()
-			s.Counts = append(s.Counts, coopCount{f, int(r.u16()), int(r.u16()), int(r.u8()), int(r.u8()), int(r.u16()), int(r.u8())})
+			c := coopCount{f, int(r.u16()), int(r.u16()), int(r.u8()), int(r.u8()), int(r.u16()), int(r.u8())}
+			if c.Golden < s.wave { // (the game counts them from nothing in each wave)
+				s.before += s.wave
+			}
+			s.wave = c.Golden
+			c.Golden += s.before
+			s.Counts = append(s.Counts, c)
 		case 'L':
 			s := slot()
 			st, p := r.u8(), pos()
@@ -561,23 +629,36 @@ func (w *Web) coopResultNear(u *coopUpload, d *coopRecording) *CoopResult {
 			best = c
 		}
 	})
+	if best != nil {
+		best.Team = w.coopTeam(u.Owner, best)
+	}
 	return best
 }
 
 // coopSlots: who played in each slot. The recording's own slot is the results' "me"; the others are told by what they collected
-func coopSlots(d *coopRecording, c *CoopResult) (who [4]*coopPlayer) {
+func coopSlots(d *coopRecording, c *CoopResult) (who [coopCrewMost]*coopPlayer) {
 	if c == nil {
 		return
 	}
-	if d.Own < 4 {
-		who[d.Own] = &c.Me
+	crew := []*coopPlayer{&c.Me}
+	for i := range c.Team {
+		crew = append(crew, &c.Team[i])
+	}
+	// (until 2026-12-31 the game told only four of a larger crew, and the own slot modulo four)
+	own := d.Players <= 4
+	for _, t := range d.Slots[4:] {
+		own = own || len(t.Counts) > 0
+	}
+	taken := map[int]bool{}
+	if own && d.Own < len(who) {
+		who[d.Own], taken[0] = &c.Me, true
 	}
 	type pair struct{ slot, mate, far int }
 	var all []pair
 	for s := range d.Slots {
-		if t := d.Slots[s].Counts; s != d.Own && len(t) > 0 {
+		if t := d.Slots[s].Counts; who[s] == nil && len(t) > 0 {
 			z := t[len(t)-1]
-			for m, p := range c.Team {
+			for m, p := range crew {
 				far := 20*abs(z.Golden-int(p.GoldenEggs)) + abs(z.Power-int(p.PowerEggs))
 				if k := len(p.Weapons); k == 0 || int(p.Weapons[k-1]) != z.Weapon {
 					far += 1000
@@ -587,10 +668,9 @@ func coopSlots(d *coopRecording, c *CoopResult) (who [4]*coopPlayer) {
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].far < all[j].far })
-	taken := map[int]bool{}
 	for _, p := range all {
 		if who[p.slot] == nil && !taken[p.mate] {
-			who[p.slot], taken[p.mate] = &c.Team[p.mate], true
+			who[p.slot], taken[p.mate] = crew[p.mate], true
 		}
 	}
 	return

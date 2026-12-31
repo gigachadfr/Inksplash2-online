@@ -23,7 +23,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
+	"sync"
 	"time"
 )
 
@@ -201,7 +204,7 @@ func decodeCoopResult(raw []byte) (*CoopResult, error) {
 		c.Waves = append(c.Waves, vals)
 	}
 	c.Me = readCoopPlayer(r)
-	for n, i := r.count(3), 0; i < n && r.err == nil; i++ {
+	for n, i := r.count(coopCrewMost-1), 0; i < n && r.err == nil; i++ {
 		if p := readCoopPlayer(r); p.Name != "" || p.PowerEggs > 0 {
 			c.Team = append(c.Team, p)
 		}
@@ -279,7 +282,7 @@ func (w *Web) coopResults(pid uint64, n int, lang string) []coopView {
 			}
 		}
 		sort.Slice(v.Kills, func(i, j int) bool { return v.Kills[i].Count > v.Kills[j].Count })
-		for _, t := range c.Team {
+		for _, t := range w.coopTeam(pid, c) {
 			v.Team = append(v.Team, t.Name)
 		}
 		v.Replay = w.coopReplayOf(pid, c)
@@ -308,10 +311,135 @@ func (w *Web) eachShift(pid uint64, n int, f func(c *CoopResult)) {
 			continue
 		}
 		c.Stage = w.sched.coopStageAt(c.ShiftStart)
+		if a := w.accountOf(pid); a != nil && c.Me.ID == 0 { // (a Great War's players above the fourth sent nothing about themselves, until 2026-12-31)
+			c.Me.Name = a.Name
+			fmt.Sscanf(a.NSAID, "%x", &c.Me.ID)
+		}
 		if s := filepath.Base(name); len(s) > 19 {
 			c.Sent, _ = time.Parse("20060102-150405.000", s[:19])
 		}
 		f(c)
 		n--
 	}
+}
+
+func (w *Web) accountOf(pid uint64) *Account {
+	if w.store == nil {
+		return nil
+	}
+	return w.store.ByPID(pid)
+}
+
+// ---- crews of more than four (Great War). A result tells of four players at most: the others are found in what they sent themselves.
+
+const (
+	coopCrewMost   = 10
+	coopResultsGap = time.Minute // the crew's results arrive together
+)
+
+type shiftFileAt struct {
+	pid  uint64
+	sent time.Time
+	path string
+}
+
+// shiftIndex: when each player sent the results of a shift; a player's folder is read again when it has changed
+type shiftIndex struct {
+	mu   sync.Mutex
+	dirs map[string]*shiftDir
+}
+
+type shiftDir struct {
+	mod   time.Time
+	files []shiftFileAt // (by date)
+}
+
+// around: the results sent within gap of t
+func (x *shiftIndex) around(dir string, t time.Time, gap time.Duration) (out []shiftFileAt) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.dirs == nil {
+		x.dirs = map[string]*shiftDir{}
+	}
+	players, _ := os.ReadDir(dir)
+	for _, p := range players {
+		pid, err := strconv.ParseUint(p.Name(), 10, 64)
+		if err != nil {
+			continue
+		}
+		at := filepath.Join(dir, p.Name())
+		st, err := os.Stat(at)
+		if err != nil {
+			continue
+		}
+		d := x.dirs[p.Name()]
+		if d == nil || !d.mod.Equal(st.ModTime()) || time.Since(d.mod) < 2*time.Second { // (two files in the same tick of the clock)
+			d = &shiftDir{mod: st.ModTime()}
+			names, _ := filepath.Glob(filepath.Join(at, "*-69-*.bin"))
+			sort.Strings(names)
+			for _, n := range names {
+				if s := filepath.Base(n); len(s) > 19 {
+					if sent, err := time.Parse("20060102-150405.000", s[:19]); err == nil {
+						d.files = append(d.files, shiftFileAt{pid, sent, n})
+					}
+				}
+			}
+			x.dirs[p.Name()] = d
+		}
+		for i := sort.Search(len(d.files), func(i int) bool { return !d.files[i].sent.Before(t.Add(-gap)) }); i < len(d.files) && !d.files[i].sent.After(t.Add(gap)); i++ {
+			out = append(out, d.files[i])
+		}
+	}
+	return out
+}
+
+// sameShift: two results of one shift (its waves are the same; the crew's power eggs, the third number, can differ by one)
+func sameShift(a, b *CoopResult) bool {
+	if !a.ShiftStart.Equal(b.ShiftStart) || len(a.Waves) != len(b.Waves) || len(a.Waves) == 0 {
+		return false
+	}
+	for i := range a.Waves {
+		if len(a.Waves[i]) != len(b.Waves[i]) {
+			return false
+		}
+		for k := range a.Waves[i] {
+			if k != 2 && a.Waves[i][k] != b.Waves[i][k] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// coopTeam: the players with whom pid worked the shift c
+func (w *Web) coopTeam(pid uint64, c *CoopResult) []coopPlayer {
+	if len(c.Team) < 3 || c.Sent.IsZero() || w.app == nil || w.app.resultsDir == "" { // (three: four players, perhaps more)
+		return c.Team
+	}
+	team, known := slices.Clone(c.Team), map[uint64]bool{0: true, c.Me.ID: true}
+	for _, p := range team {
+		known[p.ID] = true
+	}
+	for _, f := range w.shifts.around(w.app.resultsDir, c.Sent, coopResultsGap) {
+		if f.pid == pid || len(team) >= coopCrewMost-1 {
+			continue
+		}
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		o, err := decodeCoopResult(raw)
+		if err != nil || !sameShift(c, o) {
+			continue
+		}
+		if a := w.accountOf(f.pid); a != nil && o.Me.ID == 0 {
+			o.Me.Name = a.Name
+			fmt.Sscanf(a.NSAID, "%x", &o.Me.ID)
+		}
+		if o.Me.Name != "" && !known[o.Me.ID] {
+			known[o.Me.ID] = true
+			team = append(team, o.Me)
+		}
+	}
+	return team
 }

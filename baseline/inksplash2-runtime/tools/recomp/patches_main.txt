@@ -125,3 +125,12 @@
 14cf2d4 after c->x[2] = 10;
 14cf370 after c->x[2] = 10;
 14ce29c after c->x[2] = 10;
+
+// What the game sends to the server after a shift (740904): the own player and the others, by their slots 0 to 3. A player above slot four was
+// not found: no name, no eggs, no weapons in the own results. When the last wave's sheet (*(sp + 0x28): four lines, +0x114 the slot; the own
+// player always on it, hook_f_73f994) has a slot above four, the four are its lines, in their order. Nothing changes otherwise.
+740e9c after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[11] = gw_line(c->x[11]); }
+740f98 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[8] = gw_line(c->x[8]); }
+740fe8 after { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n >= 0x1000 && c->x[22] < ld32(n)) { const u64 a = ld64(l); bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; } if (more) c->x[0] = ld32(ld64(a + 8 * c->x[22]) + 0x114); } }
+7410b4 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }
+7412bc after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }

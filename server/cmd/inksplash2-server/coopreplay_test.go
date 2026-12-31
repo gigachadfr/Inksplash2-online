@@ -64,7 +64,8 @@ func madeShift() []byte {
 	count(1000, 0, 1, 30, 0, 0, 40)
 	s.put(uint8('B'), uint16(1000), uint16(1))
 	wave(2500, 1, 2500, 8500, 7)
-	count(2500, 0, 1, 30, 0, 0, 200)
+	count(2500, 0, 0, 30, 0, 0, 200) // (the eggs of the new wave)
+	count(2550, 0, 2, 30, 0, 0, 200)
 	walk(2600, 0, 1, 100)
 	s.put(uint8('E'), uint16(2700))
 	return s.Bytes()
@@ -91,6 +92,9 @@ func TestShiftRecording(t *testing.T) {
 	}
 	if s := d.Slots[0]; len(s.Pos) != 3 || s.Pos[1] != [4]float64{750, 380, 100, 50} || !reflect.DeepEqual(s.Carry, [][2]int{{0, 0}, {750, 1}, {2500, 0}}) {
 		t.Errorf("player: %+v", s)
+	}
+	if c := d.Slots[0].Counts; c[len(c)-1].Golden != 3 {
+		t.Errorf("golden eggs: %+v", c)
 	}
 	if a := d.Actors[2]; a.Kind != "CoopEnemySakelienBomber" || a.From != 300 || a.To != 700 || !reflect.DeepEqual(a.Pos, []float64{300, 500, 0, 700, 400, 0}) {
 		t.Errorf("Steelhead: %+v", a)
@@ -126,7 +130,7 @@ func TestShiftRecording(t *testing.T) {
 	}
 
 	// who is who: the recorder's own slot, the others by their eggs and their weapon
-	res := &CoopResult{Me: coopPlayer{Name: "Bob", Weapons: []uint32{1010}}, Team: []coopPlayer{{Name: "Zoe", GoldenEggs: 9, Weapons: []uint32{10}}, {Name: "Ana", GoldenEggs: 1, PowerEggs: 30, Weapons: []uint32{40, 200}}}}
+	res := &CoopResult{Me: coopPlayer{Name: "Bob", Weapons: []uint32{1010}}, Team: []coopPlayer{{Name: "Zoe", GoldenEggs: 9, Weapons: []uint32{10}}, {Name: "Ana", GoldenEggs: 3, PowerEggs: 30, Weapons: []uint32{40, 200}}}}
 	if who := coopSlots(d, res); who[1] == nil || who[1].Name != "Bob" || who[0] == nil || who[0].Name != "Ana" || who[2] != nil {
 		t.Errorf("names: %+v", who)
 	}
@@ -183,7 +187,7 @@ func TestShiftReplays(t *testing.T) {
 			t.Errorf("boss: %v", e)
 		}
 	}
-	for k, n := range map[string]int{"boss": 1, "death": 1, "spawn": 1, "egg": 1, "wave": 2} {
+	for k, n := range map[string]int{"boss": 1, "death": 1, "spawn": 1, "egg": 2, "wave": 2} {
 		if kinds[k] != n {
 			t.Errorf("%s: %d events, want %d (%v)", k, kinds[k], n, kinds)
 		}

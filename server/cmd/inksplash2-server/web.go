@@ -52,6 +52,7 @@ type Web struct {
 	posts      *dataStore   // (posts.go: DataStore objects, the upload URL)
 	replays    *replayStore // (replay.go: the consoles' play logs)
 	coops      *coopStore   // (coopreplay.go: Salmon Run shifts)
+	shifts     shiftIndex   // (coopresult.go: when their results were sent)
 	crashDay   string       // (crash.go: reports per player and day)
 	crashCount map[uint64]int
 	graph      *friendGraph // (friendstore.go: friend lists)
