@@ -145,6 +145,13 @@ static void script_step() {
         char tab[64] = "";
         sscanf(a.c_str(), "%d %llu %63s", &p, &id, tab);
         launcher_go(p, id, tab);
+    } else if (c == "drop") {   // (a file put on the window)
+        static string keep;
+        keep = a;
+        e.type = SDL_EVENT_DROP_FILE;
+        e.drop.windowID = SDL_GetWindowID(g_win);
+        e.drop.data = keep.c_str();
+        SDL_PushEvent(&e);
     } else if (c == "shot") g_script_shot = a;
     else if (c == "close") {
         e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;

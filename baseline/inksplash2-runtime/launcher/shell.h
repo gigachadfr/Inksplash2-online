@@ -4,7 +4,7 @@
 #include "net.h"
 #include "widgets.h"
 
-enum Page { PG_PLAY, PG_ROTATIONS, PG_FESTIVAL, PG_PROFILE, PG_FRIENDS, PG_RANKINGS, PG_PLAZA, PG_ALBUM, PG_SETTINGS, PG_STATUS, PG_REPLAY, PG_COUNT };
+enum Page { PG_PLAY, PG_ROTATIONS, PG_FESTIVAL, PG_PROFILE, PG_FRIENDS, PG_RANKINGS, PG_PLAZA, PG_ALBUM, PG_SETTINGS, PG_STATUS, PG_REPLAY, PG_MODS, PG_COUNT };
 struct Route {
     Page page = PG_PLAY;
     uint64_t id = 0;      // a player (0: me), a replay
@@ -27,6 +27,11 @@ void page_album();
 void page_settings();
 void page_status();
 void page_replay();
+void page_mods();                    // page_mods.cpp
+void mods_import(const string& file);   // an .inkmod file: into the folder, on
+void mods_leave();                   // (its sound stops)
+void sound_frame();                  // modlib.cpp
+string mods_dir();
 bool replay_event(const SDL_Event& e);   // (the replay's keys)
 void replay_leave();
 bool replay_is_shift();

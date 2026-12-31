@@ -7,7 +7,7 @@
 #   build_launcher.sh windows  llvm-mingw and a static SDL3 -> Inksplash2-Setup.exe
 # Environment: WORK (default ~/Documents/splat/work), OUT (default $WORK/release/out), KIT (the unpacked Linux kit),
 # SDL_STATIC_LINUX / SDL_STATIC_WIN (static SDL3 installs), LLVM_MINGW (default $WORK/llvm-mingw).
-# Third-party sources ($WORK/release/launcherdeps, fetched by hand, sha256 below): Dear ImGui 1.92.9b, stb, Rubik (google/fonts
+# Third-party sources ($WORK/release/launcherdeps, fetched by hand, sha256 below): Dear ImGui 1.92.9b, stb, dr_libs (public domain), Rubik (google/fonts
 # e09ebe4, ofl/rubik; OFL), Inter 4.1 (OFL), Phosphor icons 2.1.2 (MIT), Noto Sans JP Medium / Bold (notofonts/noto-cjk f8d1575,
 # Sans/SubsetOTF/JP; OFL). fonttools makes Rubik's three weights and cuts the icons down to those of launcher/icons.h, and the
 # bold Japanese font to the texts of launcher/i18n.txt (the medium one is whole: the players' names).
@@ -34,6 +34,10 @@ dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020  stb_image.h
 5d89edc8bffd848f3e138b2a1dbec67aadbed591894bde16ade7c83dc233af9b  stb_image_write.h
 f396a3b57256e4515be9cb41f7aac54766d654890082a9f1b5c2451b5c093d8a  notojp/NotoSansJP-Medium.otf
 1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f  notojp/NotoSansJP-Bold.otf
+63ad404f8ef7b46effd0ad467d3838252a5de5e777a823ecc6b779da11794183  dr_flac.h
+05a30002bb6e9537d95d3ed2f9e742969908fa9d7bb019a8793d2afff92b6f8d  dr_mp3.h
+927ffff228635c21e6e5d46bb954bc85fcbc4177ddc1c80e0921b0602fad2f3f  dr_wav.h
+97a8febc738e6a29fafc8d8bc557c7f17ad3db7ba6544485f59395cc6008b764  stb_vorbis.c
 EOF
 )
 
@@ -149,7 +153,7 @@ FLAGS="-std=c++17 $CXXFLAGS -I$IM -I$IM/backends -I$D -I$SDL/include -I$OBJ/gen 
 
 # (what changed only; a launcher source also when one of its headers did)
 JOBS="${JOBS:-$(nproc)}"
-HEADERS="$(ls -t "$SRC"/*.h "$SRC"/../runtime/pad_keys.h "$SRC"/../runtime/kbm_keys.h "$OBJ/gen/embed.h" | head -1)"
+HEADERS="$(ls -t "$SRC"/*.h "$SRC"/../runtime/pad_keys.h "$SRC"/../runtime/kbm_keys.h "$SRC"/../runtime/{modpack,qoa,sound_index,json_lite}.h "$OBJ/gen/embed.h" | head -1)"
 objs=()
 compile() {   # SOURCE OBJECT FLAGS...
   local f="$1" o="$2"

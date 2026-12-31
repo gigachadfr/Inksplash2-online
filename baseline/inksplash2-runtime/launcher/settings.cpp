@@ -603,4 +603,11 @@ void page_settings() {
     ImGui::PopStyleVar();
 }
 
-bool launcher_event(const SDL_Event& e) { return controls_event(e) || replay_event(e); }
+bool launcher_event(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {   // (a mod or shaders put on the window: like opening the file)
+        const string f = e.drop.data, l = lower(f);
+        if ((l.size() > 7 && l.substr(l.size() - 7) == ".inkmod") || (l.size() > 11 && l.substr(l.size() - 11) == ".inkshaders")) launcher_message("open " + f);
+        return true;
+    }
+    return controls_event(e) || replay_event(e);
+}

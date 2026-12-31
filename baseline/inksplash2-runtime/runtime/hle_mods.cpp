@@ -4,7 +4,8 @@
 // (a loop follows the game's pitch). The original is still read underneath: the game keeps its own time, and it comes back in place when the mod is turned off.
 //  - the original loops: ours loops too (loop_start, loop_end). It does not: ours is played once, and may be longer (the voice is held).
 //  - several mods for one sound: the first of the list.
-// INKSPLASH_MODS_DIR: the folder (the launcher gives it); 0: none.
+// INKSPLASH_MODS_DIR: the folder (the launcher gives it); 0: none. INKSPLASH_MODS_HEARD=1 (somebody makes a mod in the launcher): the
+// sounds played are written down in heard.txt, the last one first, "TIMES NAME".
 #include "hle.h"
 #include "mods.h"
 #include "sound_index.h"
@@ -27,6 +28,8 @@ std::shared_ptr<const Set> g_set;                // (audio_lock)
 uint32_t g_gen = 1;                              // (audio_lock)
 SoundIndex g_index;                              // ready once g_ready
 std::atomic<bool> g_ready{false};
+const bool g_note = getenv("INKSPLASH_MODS_HEARD") && !strcmp(getenv("INKSPLASH_MODS_HEARD"), "1");
+std::vector<int> g_heard;                        // (audio_lock) since the watcher last looked
 
 std::mutex g_mu;                                 // what follows
 std::condition_variable g_wake;
@@ -60,6 +63,26 @@ std::string stamp() {   // (cheap: looked at twice a second)
     }
     return s;
 }
+void write_heard() {
+    static std::map<std::string, std::pair<int, uint64_t>> all;    // times, when (counted)
+    static uint64_t when;
+    static bool changed;
+    static std::chrono::steady_clock::time_point last;
+    std::vector<int> now;
+    { std::lock_guard<std::mutex> l(audio_lock()); now.swap(g_heard); }
+    for (int i : now) { auto& a = all[g_index.all[(size_t)i].name]; a.first++; a.second = ++when; changed = true; }
+    if (!changed || std::chrono::steady_clock::now() - last < std::chrono::seconds(4)) return;
+    changed = false;
+    last = std::chrono::steady_clock::now();
+    std::vector<std::pair<uint64_t, std::string>> v;
+    for (auto& [n, a] : all) v.push_back({a.second, std::to_string(a.first) + " " + n});
+    std::sort(v.rbegin(), v.rend());
+    if (v.size() > 500) v.resize(500);
+    const auto p = std::filesystem::u8path(folder() + "/heard.txt"), t = std::filesystem::u8path(folder() + "/heard.txt.new");
+    std::error_code ec;
+    { std::ofstream f(t); for (auto& x : v) f << x.second << "\n"; f.close(); if (!f) return; }
+    std::filesystem::rename(t, p, ec);
+}
 void watch() {
     std::string seen = "?";
     std::map<std::string, std::pair<std::string, std::shared_ptr<Loaded>>> kept;   // by id: its file's date and size, and the mod when it is on
@@ -71,12 +94,13 @@ void watch() {
             if (g_changed) { g_changed = false; if (!g_list.save(folder())) printf("[mods] can't write %s/mods.txt\n", folder().c_str()); }
         }
         old.erase(std::remove_if(old.begin(), old.end(), [](auto& s) { return s.use_count() == 1; }), old.end());   // (freed here, not by the audio)
+        if (g_note && g_ready) write_heard();
         const std::string now = stamp();
         if (now == seen) continue;
         seen = now;
         ModList list;
         list.load(folder());
-        if (list.mods.empty() && !g_ready) continue;
+        if (list.mods.empty() && !g_ready && !g_note) continue;
         if (!g_ready) {
             const auto t0 = std::chrono::steady_clock::now();
             if (!g_index.open(folder() + "/sounds.idx", SoundIndex::sound_roots(fs_rom_dir(), fs_aoc_dir()))) { printf("[mods] the game's sounds were not found\n"); return; }
@@ -169,6 +193,7 @@ void begin(Play& p, const void* data, size_t size) {
     if (!n) return;
     static uint32_t turn;                                // (left and right are the same: one each)
     p.ch = chans == 3 && p.of == 2 ? (int)(turn++ & 1) : first;
+    if (g_note && g_heard.size() < 4096 && !p.ch) g_heard.push_back(p.sound[0]);
     p.gen = g_gen;
     const auto w = wanted(p);
     take(p, w.first, w.second);

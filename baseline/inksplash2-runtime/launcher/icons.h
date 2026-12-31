@@ -157,3 +157,9 @@
 #define ICO_LINUX_LOGO "\xee\xac\x82"  // U+EB02
 #define ICO_HOUSE "\xee\x8b\x82"  // U+E2C2
 #define ICO_CALENDAR_CHECK "\xee\x9c\x92"  // U+E712
+#define ICO_PUZZLE_PIECE "\xee\x96\x96"  // U+E596
+#define ICO_PENCIL "\xee\x8e\xb4"  // U+E3B4
+#define ICO_MUSIC_NOTES "\xee\x8d\x80"  // U+E340
+#define ICO_ARROW_UP "\xee\x82\x8e"  // U+E08E
+#define ICO_ARROW_DOWN "\xee\x80\xbe"  // U+E03E
+#define ICO_REPEAT "\xee\x8f\xb6"  // U+E3F6

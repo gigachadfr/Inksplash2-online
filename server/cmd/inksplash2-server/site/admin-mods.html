@@ -15,10 +15,10 @@
 
 {{define "mod"}}{{$m := .M}}{{$waits := and $m.Wait true}}
 <article class="amod" data-mod="/admin/mods/{{$m.ID}}/{{$m.Rev}}/file">
-  {{if $m.Icon}}<img src="/admin/mods/{{$m.ID}}/{{$m.Rev}}/icon" alt="" width="84" height="84" loading="lazy">{{else}}<span class="amod-none">{{icon "play"}}</span>{{end}}
+  {{if $m.Icon}}<img src="/admin/mods/{{$m.ID}}/{{$m.Rev}}/icon" alt="" width="84" height="84" loading="lazy">{{else}}<span class="amod-none">{{icon "puzzle-piece"}}</span>{{end}}
   <div>
     <h3>{{$m.Name}}</h3>
-    <p class="muted">de <a href="/profil/{{$m.PID}}">{{$m.By}}</a> · {{when $m.At}} · {{printf "%.1f" $m.MB}} Mo · version {{$m.Rev}}{{if not $waits}} · {{$m.Downloads}} téléchargement{{if gt $m.Downloads 1}}s{{end}}{{end}}</p>
+    <p class="muted">de <a href="/profil/{{$m.PID}}">{{$m.By}}</a> · {{when $m.At}} · {{if lt $m.MB 0.1}}moins de 0.1{{else}}{{printf "%.1f" $m.MB}}{{end}} Mo · version {{$m.Rev}}{{if not $waits}} · {{$m.Downloads}} téléchargement{{if gt $m.Downloads 1}}s{{end}}{{end}}</p>
     {{if and $waits $m.Live}}<p><span class="tag orange">Nouvelle version d'un mod déjà en ligne</span></p>{{end}}
     {{if $m.About}}<p class="amod-about">{{$m.About}}</p>{{end}}
     {{range $i, $r := $m.Reports}}<p class="flash">Signalé par {{index $m.Names $i}}{{if $r.Text}} : « {{$r.Text}} »{{end}}</p>{{end}}

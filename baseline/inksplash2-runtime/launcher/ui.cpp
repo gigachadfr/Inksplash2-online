@@ -472,7 +472,8 @@ static void SDLCALL pick_cb(void* ud, const char* const* files, int) {
     PickCtx* c = (PickCtx*)ud;
     vector<string> v;
     if (files)
-        for (int i = 0; files[i]; i++) v.push_back(files[i]);
+        for (int i = 0; files[i]; i++)
+            if (*files[i]) v.push_back(files[i]);   // (a dialog program that could not start gives an empty name)
     if (!v.empty()) {
         std::lock_guard<std::mutex> g(g_pick_mu);
         g_picks[c->id] = v;

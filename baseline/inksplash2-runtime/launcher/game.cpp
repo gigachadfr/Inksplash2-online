@@ -168,6 +168,8 @@ Env game_env() {
         {"LARECOMP_SYNC_SHADERS", "persistent"},
         {"LARECOMP_OCCLUSION", "real"},
         {"INKSPLASH_SETTINGS_FILE", state("recomp_settings.ini")},   // (the same for every account)
+        {"INKSPLASH_MODS_DIR", mods_dir()},                          // (the same for every account)
+        {"INKSPLASH_MODS_HEARD", C.on("mods_creator") ? "1" : "0"},   // (page_mods.cpp: the sounds of the last game)
         {"INKSPLASH_MENU_INK", hex(theme().a) + "," + hex(theme().b)},
     };
     settings_env(env);   // (the launcher's settings; the graphics ones are in recomp_settings.ini)

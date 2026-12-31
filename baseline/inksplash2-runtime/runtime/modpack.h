@@ -109,7 +109,9 @@ struct ModPack {
         std::vector<uint8_t> o, dir;
         const auto p16 = [](std::vector<uint8_t>& b, uint32_t v) { b.push_back((uint8_t)v); b.push_back((uint8_t)(v >> 8)); };
         const auto p32 = [&](std::vector<uint8_t>& b, uint32_t v) { p16(b, v); p16(b, v >> 16); };
-        for (auto& [name, d] : files) {
+        for (auto& file : files) {
+            const auto& name = file.first;
+            const auto& d = file.second;
             uint32_t c = ~0u;
             for (uint8_t x : d) c = crc[(c ^ x) & 255] ^ c >> 8;
             c = ~c;

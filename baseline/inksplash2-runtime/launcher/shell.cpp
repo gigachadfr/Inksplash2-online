@@ -19,10 +19,11 @@ struct NavItem { Page page; const char *icon, *label; };
 const NavItem kNav[] = {
     {PG_PLAY, ICO_GAME_CONTROLLER, "nav2.play"}, {PG_ROTATIONS, ICO_MAP_TRIFOLD, "nav.rotations"}, {PG_FESTIVAL, ICO_CONFETTI, "nav.festival"},
     {PG_PROFILE, ICO_USER_CIRCLE, "nav.profile"}, {PG_FRIENDS, ICO_USERS_THREE, "nav.friends"}, {PG_RANKINGS, ICO_TROPHY, "nav.rankings"},
-    {PG_PLAZA, ICO_PAINT_BRUSH, "nav.plaza"}, {PG_ALBUM, ICO_IMAGES_SQUARE, "nav2.album"}, {PG_SETTINGS, ICO_GEAR_SIX, "tab.settings"},
+    {PG_PLAZA, ICO_PAINT_BRUSH, "nav.plaza"}, {PG_MODS, ICO_PUZZLE_PIECE, "nav2.mods"}, {PG_ALBUM, ICO_IMAGES_SQUARE, "nav2.album"}, {PG_SETTINGS, ICO_GEAR_SIX, "tab.settings"},
 };
 void open_route(const Route& r) {
     if (g_route.page == PG_REPLAY) replay_leave();
+    if (g_route.page == PG_MODS) mods_leave();
     g_route = r;
     g_opened_next = true;
     g_page_at = anim::now();
@@ -84,9 +85,9 @@ void toast(ToastKind k, const string& text, const char* icon, ImVec4 colour) {
 
 // ---------------------------------------------------------------- side bar
 namespace {
-bool nav_item(const NavItem& n, float w, bool wide, int badge) {
+bool nav_item(const NavItem& n, float w, float row, bool wide, int badge) {
     bool on = g_route.page == n.page || (g_route.page == PG_REPLAY && n.page == PG_PROFILE);
-    ImVec2 p = ImGui::GetCursorScreenPos(), s(w, px(46));
+    ImVec2 p = ImGui::GetCursorScreenPos(), s(w, row);
     bool r = ImGui::InvisibleButton(n.label, s, ImGuiButtonFlags_EnableNav);
     ImGuiID id = ImGui::GetItemID();
     float h = anim::to(id, ImGui::IsItemHovered() ? 1.f : 0.f), o = anim::to(id + 1, on ? 1.f : 0.f, 16);
@@ -95,7 +96,7 @@ bool nav_item(const NavItem& n, float w, bool wide, int badge) {
     ImVec4 c = mix(mix(COL_DIM, COL_TEXT, 0.45f + 0.55f * h), over(mix(theme().a, theme().b, 0.3f)), o);
     float nudge = px(3) * h * (1 - o), cy = p.y + s.y / 2;
     ImVec2 ic(wide ? p.x + px(27) + nudge : p.x + s.x / 2, cy);
-    icon_at(dl, ic, 23 + 1.5f * h, U(c), n.icon);
+    icon_at(dl, ic, std::min(23.f, s.y / g_scale * 0.74f) + 1.5f * h, U(c), n.icon);
     if (wide) {
         Font f(F_bold, 18.5f);
         text_at(dl, ImVec2(p.x + px(50) + nudge, cy - ImGui::GetFontSize() / 2), U(c), elide(T(n.label), w - px(badge ? 84 : 58)));
@@ -134,21 +135,23 @@ void sidebar(float x, float y, float w, float h, bool wide) {
         text_at(dl, ImVec2(x + px(70) + tw + px(1), ty), U(theme().a), "2");
     }
     // the pages; the coloured pill slides from one to the next
-    float iy = y + px(92), step = std::min(px(50), (h - px(92) - px(60)) / (float)IM_ARRAYSIZE(kNav)), m = px(wide ? 12 : 10);
+    const float n_ = (float)IM_ARRAYSIZE(kNav), room = h - px(152);
+    const bool tight = room < px(34) * n_;   // (a small window at a big scale: smaller entries, closer to the logo and the server)
+    float iy = y + px(tight ? 74 : 92), step = std::min(px(50), (room + px(tight ? 22 : 0)) / n_), rh = std::min(px(46), step - px(2)), m = px(wide ? 12 : 10);
     int sel = -1;
     for (int i = 0; i < (int)IM_ARRAYSIZE(kNav); i++)
         if (kNav[i].page == g_route.page || (g_route.page == PG_REPLAY && kNav[i].page == PG_PROFILE)) sel = i;
     ImGuiID k = ImGui::GetID("navpill");
     float py = anim::spring(k, sel < 0 ? iy : iy + step * (float)sel, 300, 27), pa = anim::to(k + 1, sel < 0 ? 0.f : 1.f);
     if (pa > 0.01f) {
-        ImVec2 q0(x + m, py), q1(x + w - m, py + px(46));
+        ImVec2 q0(x + m, py), q1(x + w - m, py + rh);
         fx_glow(dl, ImVec2((q0.x + q1.x) / 2, (q0.y + q1.y) / 2), w * 0.62f, theme().a, 0.30f * pa);
-        grad_rect(dl, q0, q1, alpha(theme().a, pa), alpha(theme().b, pa), px(14));
+        grad_rect(dl, q0, q1, alpha(theme().a, pa), alpha(theme().b, pa), std::min(px(14), rh * 0.4f));
     }
     for (int i = 0; i < (int)IM_ARRAYSIZE(kNav); i++) {
         ImGui::SetCursorScreenPos(ImVec2(x + m, iy + step * (float)i));
         int badge = kNav[i].page == PG_FRIENDS ? (int)feed()["friends"]["incoming"].size() : 0;
-        if (nav_item(kNav[i], w - 2 * m, wide, badge)) go(kNav[i].page);
+        if (nav_item(kNav[i], w - 2 * m, rh, wide, badge)) go(kNav[i].page);
     }
     // the server, at the bottom
     ImGui::SetCursorScreenPos(ImVec2(x + m, b.y - px(54)));
@@ -523,7 +526,7 @@ void launcher_go(int page, uint64_t id, const string& tab) { go((Page)page, id, 
 void launcher_init() {   // (launcher.ini: loaded by main.cpp)
     std::error_code ec;
     fs::remove(u8path(plat::exe_path() + ".old"), ec);   // (left by an update of the launcher while it ran)
-    static const Page order[] = {PG_PLAY, PG_ROTATIONS, PG_FESTIVAL, PG_PROFILE, PG_FRIENDS, PG_RANKINGS, PG_PLAZA, PG_ALBUM, PG_SETTINGS, PG_STATUS, PG_REPLAY};
+    static const Page order[] = {PG_PLAY, PG_ROTATIONS, PG_FESTIVAL, PG_PROFILE, PG_FRIENDS, PG_RANKINGS, PG_PLAZA, PG_ALBUM, PG_SETTINGS, PG_STATUS, PG_REPLAY, PG_MODS};
     if (g_shot_page >= 0) g_route = {order[std::min(g_shot_page, (int)PG_COUNT - 1)], g_shot_id, g_shot_tab};
     accounts_load();
     settings_init();
@@ -548,8 +551,11 @@ void launcher_message(const string& m) {   // another launcher was started: what
         return;
     }
     if (starts_with(m, "open ")) {
-        go(PG_SETTINGS, 0, "install");
-        start_shader_import_file(m.substr(5));
+        if (const string f = m.substr(5); f.size() > 7 && lower(f.substr(f.size() - 7)) == ".inkmod") mods_import(f);
+        else {
+            go(PG_SETTINGS, 0, "install");
+            start_shader_import_file(f);
+        }
     }
     if (g_shot_page < 0 && g_win) show_window();
 }
@@ -640,6 +646,7 @@ void launcher_frame() {
     setup_tray();
     g_opened = g_opened_next || g_page_at == 0;
     g_opened_next = false;
+    sound_frame();
     anim::calm(G.running || (g_job.running && job_is_rebuild()) || !(window_in_use() || g_shot_page >= 0));
     theme_frame();
 
@@ -688,6 +695,7 @@ void launcher_frame() {
     case PG_SETTINGS: page_settings(); break;
     case PG_STATUS: page_status(); break;
     case PG_REPLAY: page_replay(); break;
+    case PG_MODS: page_mods(); break;
     default: break;
     }
     if (scrolls) gap(26);

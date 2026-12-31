@@ -64,11 +64,11 @@ void on_desktop(const string& title, const string& text, Page page, uint64_t arg
 
 const vector<NoteType>& note_types() {
     static const vector<NoteType> v = {{"update", ICO_DOWNLOAD_SIMPLE, true}, {"build", ICO_WRENCH, true}, {"request", ICO_USER_PLUS, true}, {"accepted", ICO_HANDSHAKE, true}, {"online", ICO_WIFI_HIGH, false},
-                                       {"fest", ICO_CONFETTI, true}, {"order", ICO_SHOPPING_BAG, true}, {"save", ICO_CLOUD, true}, {"news", ICO_MEGAPHONE, true}};
+                                       {"fest", ICO_CONFETTI, true}, {"order", ICO_SHOPPING_BAG, true}, {"save", ICO_CLOUD, true}, {"mods", ICO_PUZZLE_PIECE, true}, {"news", ICO_MEGAPHONE, true}};
     return v;
 }
 static ImVec4 type_colour(const string& t) {
-    return t == "update" ? COL_PURPLE : t == "build" ? COL_ORANGE : t == "request" || t == "accepted" ? COL_PINK : t == "online" ? COL_OK : t == "fest" ? theme().a : t == "order" ? COL_ORANGE : t == "save" ? COL_CYAN : theme().b;
+    return t == "update" ? COL_PURPLE : t == "build" ? COL_ORANGE : t == "request" || t == "accepted" ? COL_PINK : t == "online" ? COL_OK : t == "fest" ? theme().a : t == "order" ? COL_ORANGE : t == "save" ? COL_CYAN : t == "mods" ? COL_PURPLE : theme().b;
 }
 int notes_unread() {
     int n = 0;
@@ -127,6 +127,8 @@ struct Seen {              // of one account
     std::set<uint64_t> in, friends;
     std::map<uint64_t, bool> on;
     string fest, order;
+    std::set<string> mods;   // what became of those I sent: "ID live 2"
+    int64_t mods_wait = 0;
     int64_t news = -1;
     bool known = false;
 };
@@ -141,6 +143,8 @@ void seen_load(const string& who) {
     g_s.fest = x["fest"].str();
     g_s.order = x["order"].str();
     g_s.news = x["news"].i(-1);
+    for (size_t i = 0; i < x["mods"].size(); i++) g_s.mods.insert(x["mods"].at(i).str());
+    g_s.mods_wait = x["mods_wait"].i();
 }
 string dump(const J& j) {
     switch (j.k) {
@@ -155,7 +159,9 @@ string dump(const J& j) {
 void seen_save(const string& who) {
     if (g_shot_page >= 0) return;
     auto ids = [](const std::set<uint64_t>& s) { string o = "["; for (uint64_t x : s) o += (o.size() > 1 ? "," : "") + std::to_string(x); return o + "]"; };
-    J x = json_parse("{\"in\":" + ids(g_s.in) + ",\"friends\":" + ids(g_s.friends) + ",\"fest\":" + json_quote(g_s.fest) + ",\"order\":" + json_quote(g_s.order) + ",\"news\":" + std::to_string(g_s.news) + "}");
+    string mods = "[";
+    for (auto& m : g_s.mods) mods += (mods.size() > 1 ? "," : "") + json_quote(m);
+    J x = json_parse("{\"mods\":" + mods + "],\"mods_wait\":" + std::to_string(g_s.mods_wait) + ",\"in\":" + ids(g_s.in) + ",\"friends\":" + ids(g_s.friends) + ",\"fest\":" + json_quote(g_s.fest) + ",\"order\":" + json_quote(g_s.order) + ",\"news\":" + std::to_string(g_s.news) + "}");
     if (g_seen.k != J::OBJ) g_seen = J(), g_seen.k = J::OBJ;
     bool found = false;
     for (auto& [k, v] : g_seen.o)
@@ -204,6 +210,24 @@ void compare(const J& f) {   // what changed since the last time
             note_add("order", "order-" + o, T("order.title"), TF("note.order_h", name_of(tables[std::clamp<int64_t>(f["order"]["kind"].i(), 0, 2)], f["order"]["id"].i()).c_str()), PG_PROFILE);
         }
         g_s.order = o;
+    }
+    if (const J& x = f["mods"]; x) {   // mine: ID -> "live 2 NAME", "refused 3 NAME"
+        std::set<string> now;
+        for (auto& [id, v] : x["mine"].o) {
+            const string s = v.str();
+            const size_t a = s.find(' '), b = a == string::npos ? a : s.find(' ', a + 1);
+            if (b == string::npos) continue;
+            const string key = id + " " + s.substr(0, b), name = s.substr(b + 1);
+            now.insert(key);
+            if (first || g_s.mods.count(key)) continue;
+            if (starts_with(s, "live ")) note_add("mods", "mod-" + key, TF("note.mod_live", name.c_str()), T("note.mod_live_h"), PG_MODS, strtoull(id.c_str(), nullptr, 16), "all");
+            else note_add("mods", "mod-" + key, TF("note.mod_no", name.c_str()), T("note.mod_no_h"), PG_MODS, 0, "make");
+            net::refresh("/api/app/mods");
+        }
+        g_s.mods = now;
+        const int64_t n = x["waiting"].i();   // (an administrator's)
+        if (n > g_s.mods_wait) note_add("mods", "mods-wait-" + std::to_string(now_s()), TF("note.mod_wait", (int)n), T("note.mod_wait_h"), PG_MODS, 0, "all"), net::refresh("/api/app/mods");
+        g_s.mods_wait = n;
     }
     if (const J& x = f["fest"]; x) {
         string st = x["state"].str(), k = std::to_string(x["id"].i()) + ":" + st;
