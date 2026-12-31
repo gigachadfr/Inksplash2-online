@@ -569,6 +569,65 @@ static int gw_most() {   // players in a Great War
 }
 static bool great_war() { return great_war_env() == 1 || g_great_war; }
 u32 gw_extra(int kind) { return (kind ? g_crew > 10 : great_war() && gw_most() > 10) ? 2 : 0; }   // (patches_main.txt "lim")
+
+// How many machines a session has room for. The library makes its room once, when the game starts: for twelve (patches_main.txt 39ccfc).
+// But the number is also part of what the machines say to each other:
+//  - the mesh (+0xa8: a byte of the message to come in, the length of the list of machines) and the protocol of the clones (+0x2c): a
+//    machine that says twelve is refused by those that say ten, in every mode (error 2618-0502). Who comes in is compared with what
+//    we say: patches_main.txt 15ba7dc.
+//  - the two transports of the game (manager *0x2d37200, +0x760 and +0x770): their lists are numbered in rounds of 2n-1; with another n
+//    the machines come in but never agree ("A communication error has occurred").
+// So all these say ten, and twelve only from the search for a Great War to the end of the shift. The room itself stays for twelve. (The
+// library's own number, *0x2d03320 +0x48, stays twelve too: with ten there, nobody connects any more.)
+static u64 g_protocol = 0, g_protocol_type = 0;
+void gw_protocol(u64 p) { g_protocol_type = ld64(p); g_protocol = p; }   // (153e8d0: it is made)
+static bool protocol_lives() {   // (the library lets go of it when the player goes offline: its memory may be something else now)
+    if (!g_protocol || ld64(g_protocol) != g_protocol_type) return false;
+    const u32 n = ld32(g_protocol + 0x2c);
+    return n == 10 || n == 12;
+}
+struct Count { u64 at; u8 kind; };            // kind 0: n, 1: n+1, 2: 2n, 3: 2n-1
+static u32 count_of(u32 n, u8 kind) { return kind == 0 ? n : kind == 1 ? n + 1 : kind == 2 ? 2 * n : 2 * n - 1; }
+static const std::vector<Count>& transport_counts() {   // the counts of the two transports (made at the start for twelve, never made again)
+    static std::vector<Count> v;
+    static bool done = false;
+    const u64 m = done ? 0 : ld64(ld64(0x7102d37200ull)), p = m ? ld64(m + 0x760) : 0, r = m ? ld64(m + 0x770) : 0;
+    const u64 q = p ? ld64(p + 0xf0) : 0, l = r ? ld64(r + 0xc0) : 0, k = r ? ld64(r + 0xc8) : 0, rounds = l ? ld64(l + 0x4b0) : 0;
+    if (!q || !k || !rounds) return v;
+    done = true;
+    const auto add = [&](u64 base, u8 kind, std::initializer_list<u32> at) { for (u32 o : at) v.push_back({base + o, kind}); };
+    add(p, 0, {8, 0x1f4}); add(p, 1, {0x228}); add(p, 2, {0x120, 0x150, 0x180});
+    add(q, 0, {0x118, 0x128, 0x160}); add(q, 3, {8, 0xc, 0x2c, 0x3c, 0x4c, 0x5c, 0x6c, 0xec, 0xfc, 0x10c, 0x168});
+    add(r, 2, {0xd4, 0x100}); add(r, 3, {0xd0});
+    add(l, 0, {0x4b8, 0x520, 0x56c, 0x590}); add(l, 2, {0x10, 0x14, 0x38, 0x48}); add(l, 3, {0x488, 0x498, 0x4a8, 0x4f8, 0x538, 0x544});
+    add(k, 2, {0x10, 0x14, 0x38, 0x48});
+    for (u32 i = 0; i < 2 * kSlots - 1; i++) add(rounds + 0x70 * i, 0, {0x58}), add(rounds + 0x70 * i, 3, {0x30});
+    for (const Count& c : v) if ((ld32(c.at) & 0xffff) != count_of(kSlots, c.kind)) {   // (not what we know: hands off)
+        printf("[gwar] the transports are not as expected (%u instead of %u)\n", ld32(c.at) & 0xffff, count_of(kSlots, c.kind));
+        v.clear();
+        break;
+    }
+    return v;
+}
+static void say_machines(u32 n) {
+    const auto& counts = transport_counts();
+    if (counts.empty()) return;
+    static u32 transports = kSlots;
+    if (transports != n) for (const Count& c : counts) st16(c.at, (u16)count_of(n, c.kind));   // (one of them is a u16)
+    transports = n;
+    // The mesh and the protocol are made again, for twelve, each time the player goes online.
+    const u64 mesh = ld64(ld64(0x7102d39128ull));
+    const u32 now = mesh ? ld16(mesh + 0xa8) : 0;
+    if (!protocol_lives() || (now != 10 && now != 12) || (now == n && ld32(g_protocol + 0x2c) == n)) return;
+    st16(mesh + 0xa8, (u16)n);
+    st32(g_protocol + 0x2c, n);
+    printf("[gwar] sessions of %u machines\n", n);
+}
+static int scene_now() { const u64 seq = ld64(ld64(0x7102cfeea0ull)); return seq ? (int)ld32(seq + 0x340) : -1; }
+void gw_tick() {   // each frame
+    const int scene = scene_now();
+    if (scene > 0) say_machines((scene == 23 || scene == 3) && gw_extra(0) ? 12 : 10);   // ("Match/Coop", "Coop")
+}
 u64 gw_side(u64 table, u32 which, u32 step, int kind) {   // (patches_main.txt "side": where slot 10 + which has its place; kind 0 in the twin, 1 zeros, 2 minus ones)
     const u64 t = !kind ? twin_of(table) : g_crew > 10 && 2 * step <= kSpareSize ? spare(table, kind) : 0;
     return t ? t + which * step : table;
@@ -685,6 +744,7 @@ void gw_test_tick(Ctx* c) {
     static const bool on = [] { const char* e = getenv("INKSPLASH_TEST_GOTO"); return e && *e == '1'; }();
     static int gone = 0;   // (again when the game comes back to the Square: the notice after a cut connection does it)
     static int ticks = 0, scene = -1;
+    gw_tick();
     if (!on) return;
     const u64 seq = ld64(ld64(0x7102cfeea0ull)), names = ld64(ld64(0x7102cfefc0ull)), all = ld64(ld64(0x7102cfcf88ull));
     if (!seq || !names || !all) return;

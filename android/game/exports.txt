@@ -53,3 +53,4 @@ _Z7gw_sidemjji
 _Z8gw_extrai
 _Z11gw_channelsv
 _Z14gw_board_emptyP3Ctxm
+_Z11gw_protocolm

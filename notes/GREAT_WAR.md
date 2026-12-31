@@ -135,6 +135,13 @@ and twelve" of `patches_main.txt`, `hle_greatwar.cpp`):
   the author of a hit (`b53410`, `b53418`). Objects start at twelve there in a crew above ten. The second was found by a crash: a fall
   in the water is a hit by oneself, and slot eleven was looked up as an object that a shift does not have.
 - The search asks for 12 players at most: it never meets the crews of ten of the versions before.
+- **The number of machines a session has room for** is written once, when the game starts (`39ccfc`: 12, for every mode), and is part of
+  what the machines say to each other. Said as twelve in a Turf War, the published versions refuse the player (2618-0502). So the room is
+  made for twelve and the game **says ten**, and twelve only in a Great War (`say_machines`, each frame): the mesh (+0xa8) and the
+  protocol of the clones (+0x2c), both made again each time the player goes online, and 76 counts of the game's two transports (lists
+  numbered in rounds of 2n-1), made once. **After any change here, play a new version against a published one**, in a Turf War and a
+  normal shift: two new versions together show nothing. Checked in both directions, and in one run of the game Great War, Turf War,
+  Great War again.
 
 `csel` and branches on ten were read one by one in the whole game; what is left shares slot zero's place: `371080`, ink rings `fad468`
 `fad6b8` `fb7270`, `1003dbc`, `100c344`, `10e7050`, `117623c`, interface `1286904` `128691c` `1286934`, `12d84b8`, `728864` `728a28`,

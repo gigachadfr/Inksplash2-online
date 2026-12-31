@@ -140,8 +140,10 @@
 
 // Crews of eleven and twelve. The game's own tables have ten places; a slot out of a table is given its first place, so nothing is written
 // outside of it, but two players share one. What was looked at and stays so: ink shots, sounds, lists of abilities.
-// How many machines a session may have (the network library: 32)
+// How many machines a session may have (the network library: 32). Room for twelve, but ten are announced (hle_greatwar.cpp say_machines)
 39ccfc before c->x[8] = (c->x[8] & 0xffffffffull) | 12ull << 32;
+153e8d0 after { void gw_protocol(u64); gw_protocol(c->x[21]); }
+15ba7dc after c->x[9] = ld16(ld64(ld64(0x7102d39128ull)) + 0xa8);
 // The sheets of the players: twelve (made in hook_f_1b2e64)
 b8de4 imm 0x58 0x68
 1b30f4 before for (u64 o = 0x58; o < 0x68; o += 8) if (const u64 s = ld64(c->x[0] + o)) c->x[8] = (u32)(c->x[8] + ld8(s + 0x14));
