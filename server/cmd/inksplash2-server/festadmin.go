@@ -114,10 +114,18 @@ var festSpecials = []struct{ Key, Label string }{
 	{"SAI", "Final Fest (barbelés, drapeaux Ordre / Chaos)"},
 }
 
-// migrate: the older one-script format ("news": {kind: [[speaker, emotion, {fr, en}]]}) -> Script fr / en
+// migrate: no nil map (a new festival, or "name": null in its file), and the older one-script format ("news": {kind: [[speaker, emotion, {fr, en}]]}) -> Script fr / en
 func (s *festSpec) migrate() {
 	if s.Script == nil {
 		s.Script = map[string]map[string][]festLine{}
+	}
+	for i := range s.Teams {
+		if s.Teams[i].Name == nil {
+			s.Teams[i].Name = map[string]string{}
+		}
+		if s.Teams[i].Short == nil {
+			s.Teams[i].Short = map[string]string{}
+		}
 	}
 	if len(s.News) == 0 {
 		return
@@ -143,14 +151,6 @@ func (s *festSpec) migrate() {
 		}
 	}
 	s.News = nil
-	for i := range s.Teams {
-		if s.Teams[i].Name == nil {
-			s.Teams[i].Name = map[string]string{}
-		}
-		if s.Teams[i].Short == nil {
-			s.Teams[i].Short = map[string]string{}
-		}
-	}
 }
 
 func (s *festSpec) times() (a, st, e, r time.Time, err error) {
@@ -243,6 +243,12 @@ type builtInfo struct {
 	ID       int       `json:"id"`
 	Announce time.Time `json:"announce"`
 	At       time.Time `json:"at"`
+}
+
+// lock returns the unlock, to be deferred too: net/http catches a handler's panic, and a lock it kept would hold up every later save
+func (fs *festStore) lock() func() {
+	fs.mu.Lock()
+	return sync.OnceFunc(fs.mu.Unlock)
 }
 
 type festStore struct {
@@ -623,7 +629,8 @@ func (w *Web) postAdminFests(rw http.ResponseWriter, r *http.Request) {
 			for i := range s.Teams { // (the pictures are copied below, under the new folder)
 				s.Teams[i].Art = filepath.Base(s.Teams[i].Art)
 			}
-			w.fests.mu.Lock()
+			unlock := w.fests.lock()
+			defer unlock()
 			slug := w.newSlug(title)
 			os.MkdirAll(w.fests.path(slug), 0o700)
 			for _, t := range s.Teams {
@@ -633,7 +640,7 @@ func (w *Web) postAdminFests(rw http.ResponseWriter, r *http.Request) {
 			}
 			s.Title, s.ID = title, w.fests.nextID()
 			err = w.fests.save(slug, s)
-			w.fests.mu.Unlock()
+			unlock()
 			if err != nil {
 				http.Error(rw, err.Error(), 500)
 				return
@@ -647,12 +654,13 @@ func (w *Web) postAdminFests(rw http.ResponseWriter, r *http.Request) {
 		s = &festSpec{Title: title, Special: "SEL", TeeTint: 0.45}
 		s.migrate()
 		s.Teams[0].Color, s.Teams[1].Color = "#ff4fa3", "#c6f432"
-		w.fests.mu.Lock()
+		unlock := w.fests.lock()
+		defer unlock()
 		slug := w.newSlug(title)
 		os.MkdirAll(w.fests.path(slug), 0o700)
 		s.ID = w.fests.nextID()
 		err := w.fests.save(slug, s)
-		w.fests.mu.Unlock()
+		unlock()
 		if err != nil {
 			http.Error(rw, err.Error(), 500)
 			return
@@ -665,9 +673,10 @@ func (w *Web) postAdminFests(rw http.ResponseWriter, r *http.Request) {
 			http.Redirect(rw, r, "/admin/festivals/"+slug, http.StatusSeeOther)
 			return
 		}
-		w.fests.mu.Lock()
+		unlock := w.fests.lock()
+		defer unlock()
 		err := os.RemoveAll(w.fests.path(slug))
-		w.fests.mu.Unlock()
+		unlock()
 		if err != nil {
 			http.Error(rw, err.Error(), 500)
 			return
@@ -774,10 +783,11 @@ func (w *Web) postAdminFest(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug := r.PathValue("slug")
-	w.fests.mu.Lock()
+	unlock := w.fests.lock()
+	defer unlock()
 	s, err := w.fests.load(slug)
 	if err != nil {
-		w.fests.mu.Unlock()
+		unlock()
 		http.NotFound(rw, r)
 		return
 	}
@@ -881,7 +891,7 @@ func (w *Web) postAdminFest(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	err = w.fests.save(slug, s)
-	w.fests.mu.Unlock()
+	unlock()
 	if err != nil {
 		http.Error(rw, err.Error(), 500)
 		return
