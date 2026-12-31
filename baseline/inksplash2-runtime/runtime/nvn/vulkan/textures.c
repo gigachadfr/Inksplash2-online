@@ -925,6 +925,16 @@ static TexBackend *recycle_get(NvnTexture *t) {
     if (same) {   // same memory: keep contents and state (only the live-list slot is new)
         b->reg = 0;   // (write-back state kept: a target re-created over the same storage every frame stays "per-frame";
                       // run377: a 144x144 R8 target at 100762b000 was written back every frame, 2.9 ms GPU wait each)
+        // ... but not over a reload. The same level loaded again puts its textures at the same addresses: one drawn once and read by the
+        // CPU was "written back already", so the game read whatever the heap held there. Octo Expansion (crash of 2026-12-31): the mesh cut
+        // out of a 128x128 picture (Kamaboko_Octa, MeshExtracter) came out as 80496 indices and did not fit in its 4 MB heap.
+        if (b->wb_state != 1 && renderer_present_count() > b->used_frame + 30) {
+            static int nlog;
+            if (b->wb_state && nlog++ < 40)
+                LOG("[wb] %p addr %llx %ux%u f%#x: made again after %llu frames, written back again (was %d)\n", (void *)t, (unsigned long long)t->addr,
+                    t->width, t->height, t->format, (unsigned long long)(renderer_present_count() - b->used_frame), b->wb_state);
+            b->wb_state = 0; b->wb_frame = 0;
+        }
         b->zero_on_write = false;
         b->gpu_owned = owned;
         prof_img_same_addr++;

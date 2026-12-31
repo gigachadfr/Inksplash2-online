@@ -778,6 +778,21 @@ void gw_test_tick(Ctx* c) {
     static int gone = 0;   // (again when the game comes back to the Square: the notice after a cut connection does it)
     static int ticks = 0, scene = -1;
     gw_tick();
+    // INKSPLASH_TEST_MISSION=<map>: from the Square into this mission of the Octo Expansion, then loaded again every 25 s
+    static const char* mission = getenv("INKSPLASH_TEST_MISSION");
+    if (mission) {
+        static int wait = 0, times = 0;
+        const u64 all = ld64(ld64(0x7102cfcf88ull));
+        const u64 seq = ld64(ld64(0x7102cfeea0ull));
+        if (!all || !seq || (!times && ld32(seq + 0x340) != 16) || ++wait < (times ? 1500 : 300)) return;
+        wait = 0;
+        const Ctx keep = *c;
+        const u64 name = ld64(all + 0x280);
+        snprintf((char*)name, ld32(all + 0x288), "%s", mission);
+        { Scratch m(c); st64(m.at, ld64(0x7102cfce28ull) + 0x10); st64(m.at + 8, 0x7100000000ull + 0x2416df5ull); printf("[gwar] test: mission %s, load %d\n", mission, ++times); call(c, 0x19f3f88, m.at, 0); }
+        *c = keep;
+        return;
+    }
     if (!on) return;
     const u64 seq = ld64(ld64(0x7102cfeea0ull)), names = ld64(ld64(0x7102cfefc0ull)), all = ld64(ld64(0x7102cfcf88ull));
     if (!seq || !names || !all) return;
