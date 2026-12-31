@@ -13,6 +13,7 @@
 // looping buffer spun under the lock. Both handled below (event ticks per frame; empty loops produce silence).
 #include "hle.h"
 #include "live.h"
+#include "mods.h"
 #define NOMINMAX
 #include <windows.h>
 #ifdef _WIN32
@@ -43,6 +44,9 @@ void hle_sysevent_signal(u64 ev);
 namespace {
 constexpr int kMaxCh = 24, kMaxVoiceCh = 6, kFrameMax = 1024;
 std::mutex g_mtx;
+}
+std::mutex& mods::audio_lock() { return g_mtx; }
+namespace {
 int g_rate = 48000, g_count = 240;
 std::atomic<u64> g_event{0}, g_frames{0}, g_appends{0}, g_releases{0};
 std::atomic<bool> g_running{false};
@@ -134,6 +138,7 @@ struct Voice {
     double frac = 0;
     u64 played = 0;
     bool started_once = false;
+    mods::Play mod;                        // the player's own sound instead (hle_mods.cpp)
 };
 std::unordered_map<u64, Voice> g_voices;
 
@@ -164,12 +169,13 @@ bool next_sample(Voice& v, float* out) {
                     out[0] = val * (1.0f / 32768.0f);
                 }
             } else { for (int c = 0; c < v.nch; c++) out[c] = 0; }
-            v.played++;
+            v.played++; v.mod.heard++;
             return true;
         }
         // buffer finished
         if (w.loop && w.end > w.start) { v.cur = w.start; if (v.fmt == 6) adpcm_load_ctx(v, w); continue; }
         if (w.loop) return false;              // empty looping buffer: silence (run84)
+        if (v.pending.size() == 1 && mods::holds(v.mod)) return false;   // (silence under the mod's longer sound)
         if (w.eos) v.played = 0;
         v.released.push_back(w); v.pending.pop_front(); v.cur = -1; g_releases++;
     }
@@ -213,6 +219,7 @@ void voice_render(Voice& v, int n, float out[][kFrameMax]) {
         for (int k = adv; k < have; k++) keep.push_back(T[c][k + 1]);
         v.look[c].insert(v.look[c].begin(), keep.begin(), keep.end());
     }
+    if (v.nch == 1) mods::render(v.mod, out[0], n, v.pitch, g_rate);
     // biquads (Q14, transposed direct form II with the denominator already negated, as the DSP)
     for (int b = 0; b < 2; b++) {
         if (!v.bq[b].on) continue;
@@ -396,6 +403,34 @@ void effect_run(Effect& e, Mix* m, int n) {
     }
 }
 
+// A song of the game can be several stereo tracks heard together or in turn (a shop's variants, a shift's layers): a mod has one. Each track
+// plays it, at a level that makes the whole as loud as the loudest of them: it stays there whichever the game lets through.
+float voice_level(const Voice& v) {
+    float m = 0;
+    const auto look = [&](const Matrix& x) { for (int d = 0; d < kMaxCh; d++) m = std::max(m, std::fabs(x.v[0][d])); };
+    if (!v.dest_splitter) look(v.mat);
+    else if (auto it = g_splitters.find(v.dest); it != g_splitters.end()) for (auto& [i, d] : it->second.dests) if (d.mix) look(d.m);
+    return std::fabs(v.volume) * m;
+}
+void share_tracks() {
+    struct Sum { int sound, side; float all, most; };
+    static std::vector<Sum> sums;
+    sums.clear();
+    const auto of = [&](const Voice& v) -> Sum& {
+        for (auto& x : sums) if (x.sound == v.mod.sound[0] && x.side == (v.mod.ch & 1)) return x;
+        sums.push_back({v.mod.sound[0], v.mod.ch & 1, 0, 0});
+        return sums.back();
+    };
+    static const bool log = getenv("INKSPLASH_MODS_LOG") != nullptr;
+    static int tick; const bool show = log && ++tick % 200 == 0;
+    for (auto& [a, v] : g_voices) if (v.state == 0 && v.mod.of > 2 && (v.mod.what || show)) {
+        const float l = voice_level(v); Sum& x = of(v);
+        x.all += l; x.most = std::max(x.most, l);
+        if (show) printf("[mods] track %d.%d level %.3f vol %.3f played %llu\n", v.mod.sound[0], v.mod.ch, l, v.volume, (unsigned long long)v.mod.heard);
+    }
+    for (auto& [a, v] : g_voices) if (v.state == 0 && v.mod.of > 2 && v.mod.what) { const Sum& x = of(v); v.mod.share = x.all > 0 ? x.most / x.all : 1; }
+}
+
 // One renderer frame: n samples per channel into the device sink's channels (out: interleaved, out_ch channels)
 bool g_mix_off = getenv("INKSPLASH_AUDIO_MIX") && !strcmp(getenv("INKSPLASH_AUDIO_MIX"), "0");   // A/B: skip mixing (silence)
 void render_frame(int n, float* out, int out_ch) {
@@ -403,6 +438,7 @@ void render_frame(int n, float* out, int out_ch) {
     std::lock_guard<std::mutex> l(g_mtx);
     for (auto& [a, m] : g_mixes) for (int b = 0; b < m->nbuf && b < kMaxCh; b++) memset(m->buf[b], 0, n * sizeof(float));
     static float vbuf[kMaxVoiceCh][kFrameMax];
+    share_tracks();
     for (auto& [a, v] : g_voices) {
         if (v.state != 0) continue;
         voice_render(v, n, vbuf);
@@ -607,7 +643,7 @@ HLE_AS(audio_OpenAudioRenderer, "_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRen
     hle_sysevent_init(c->x[1], true);
     g_event = c->x[1];
     static std::once_flag once;
-    std::call_once(once, [] { std::thread(output_thread).detach(); });
+    std::call_once(once, [] { std::thread(output_thread).detach(); mods::start(); });
     printf("[audio] OpenAudioRenderer: %d Hz, %d samples/frame, %u mix buffers, %u sub mixes, %u voices, %u effects, %u splitters, event %llx\n",
            g_rate, g_count, p[2], p[3], p[4], p[6], p[9], (unsigned long long)c->x[1]);
     c->x[0] = 0;
@@ -687,6 +723,7 @@ HLE_AS(audio_AppendWaveBuffer, "_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEP
     u64 wb = c->x[1];
     WaveBuf w{wb, *(const u64*)wb, *(const u64*)(wb + 8), (s32)rd32(wb + 0x10), (s32)rd32(wb + 0x14), *(const u8*)(wb + 0x18) != 0,
               *(const u8*)(wb + 0x19) != 0, *(const u64*)(wb + 0x20), *(const u64*)(wb + 0x28), false};
+    if (it->second.mod.fresh) mods::begin(it->second.mod, (const void*)w.data, w.size);
     it->second.pending.push_back(w); g_appends++;
     if (g_appends <= 12) ALOG("[audio] AppendWaveBuffer %llx: data %llx size %llu samples %d..%d loop %d eos %d ctx %llx+%llu\n", (unsigned long long)c->x[0], (unsigned long long)w.data,
                               (unsigned long long)w.size, w.start, w.end, w.loop, w.eos, (unsigned long long)w.ctx, (unsigned long long)w.ctx_size);

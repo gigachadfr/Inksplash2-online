@@ -11,6 +11,7 @@ enum OsdText {
     OT_SHADERS, OT_COMPILING,   // (hle_osd.cpp: %d: percent; how many are left)
     OT_CHAT, OT_CHAT_H, OT_CHAT_TEXT, OT_CHAT_GIFS, OT_CHAT_ALL, OT_CHAT_MATCH, OT_CHAT_N, OT_CHAT_SAY, OT_CHAT_SAY_MATCH, OT_CHAT_WAIT, OT_CHAT_SIGN, OT_CHAT_EMPTY, OT_CHAT_SLOW, OT_CHAT_SILENCED, OT_CHAT_BAD, OT_CHAT_MUTE, OT_CHAT_SHOW, OT_CHAT_MUTED, OT_CHAT_DEL, OT_CHAT_SILENCE, OT_CHAT_NEW, OT_CHAT_HINT, OT_GIF_FAVS, OT_GIF_NONE, OT_GIF_OFF, OT_GIF_NOFAV, OT_GIF_PASTE, OT_GIF_ADDED, OT_GIF_FAV, OT_GIF_UNFAV,   // (hle_chat.cpp)
     OT_SAVE_FIXED,   // (hle_saveguard.cpp)
+    OT_MODS, OT_MODS_ALL, OT_MODS_ALL_H, OT_MODS_NONE, OT_MODS_BY,   // (%s: who made it, %d: how many sounds)
     OT_COUNT
 };
 static const char* const kOsdText[OT_COUNT][8] = {
@@ -154,4 +155,16 @@ static const char* const kOsdText[OT_COUNT][8] = {
      "Bearbeiteter Spielstand: Was nicht aus dem Spiel stammt, wurde entfernt. Der alte bleibt erhalten.", "Salvataggio modificato: ciò che non veniva dal gioco è stato rimosso. Il vecchio è conservato.",
      "Partida modificada: se ha quitado lo que no venía del juego. La anterior se conserva.", "Bewerkte save: wat niet uit de game kwam, is verwijderd. De oude blijft bewaard.",
      "Изменённое сохранение: всё, что получено не в игре, убрано. Старое сохранено.", "セーブデータが改変されていたため、ゲーム外で得たものを取り除きました。元のデータは保存されています。"},
+    {"Mods", "Mods", "Mods", "Mod", "Mods", "Mods", "Моды", "MOD"},
+    {"Mods audio", "Audio mods", "Audio-Mods", "Mod audio", "Mods de audio", "Audiomods", "Звуковые моды", "サウンドMOD"},
+    {"Coupe ou remet tous les mods d'un coup. Chacun garde son réglage.", "Turns all the mods off or on at once. Each one keeps its own setting.",
+     "Schaltet alle Mods auf einmal aus oder ein. Jede behält ihre Einstellung.", "Disattiva o riattiva tutti i mod insieme. Ognuno mantiene la sua impostazione.",
+     "Desactiva o activa todos los mods a la vez. Cada uno conserva su ajuste.", "Zet alle mods tegelijk uit of aan. Elke mod houdt zijn eigen instelling.",
+     "Выключает или включает все моды сразу. Настройка каждого сохраняется.", "すべてのMODをまとめてオン／オフします。それぞれの設定は残ります。"},
+    {"Aucun mod installé. La page Mods du launcher permet d'en ajouter.", "No mod installed. The launcher's Mods page is where to add some.",
+     "Keine Mod installiert. Auf der Seite „Mods“ des Launchers kannst du welche hinzufügen.", "Nessun mod installato. Puoi aggiungerne dalla pagina Mod del launcher.",
+     "Ningún mod instalado. Puedes añadirlos en la página Mods del launcher.", "Geen mod geïnstalleerd. Op de pagina Mods van de launcher kun je er toevoegen.",
+     "Моды не установлены. Добавить их можно на странице «Моды» в лаунчере.", "MODはまだありません。ランチャーの「MOD」ページで追加できます。"},
+    {"Par %s · sons remplacés : %d", "By %s · sounds replaced: %d", "Von %s · ersetzte Töne: %d", "Di %s · suoni sostituiti: %d", "De %s · sonidos reemplazados: %d", "Van %s · vervangen geluiden: %d",
+     "Автор: %s · заменено звуков: %d", "作者：%s · 差しかえた音：%d"},
 };

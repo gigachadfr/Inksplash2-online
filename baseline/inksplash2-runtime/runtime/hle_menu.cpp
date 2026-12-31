@@ -8,6 +8,7 @@
 // Kept in recomp_settings.ini next to the userdata folder: read here before main, over the environment. The launcher takes over what
 // the menu changed when the game is closed (launcher/settings.cpp). INKSPLASH_SETTINGS=0 ignores the file (test runs).
 #include "live.h"
+#include "mods.h"
 #include "osd_paint.h"
 #include "osd_text.h"
 #include <algorithm>
@@ -167,10 +168,10 @@ static void settings_save() {
 
 // ---------------------------------------------------------------- the menu
 static double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-struct Hit { float x0, y0, x1, y1; int row, part; };   // part: 0 the row, 1 its control's left, 2 right, 3 a slider's bar, 4 a tab (row = tab)
+struct Hit { float x0, y0, x1, y1; int row, part; };   // part: 0 the row, 1 its control's left, 2 right, 3 a slider's bar, 4 a tab (row = tab), 6 the list goes on (row: -1 / +1)
 static std::mutex g_mu;            // what is below; painted by the render thread, changed by the input threads
 static std::atomic<bool> g_open{false};
-static int g_tab, g_row[2] = {0, 0}, g_drag = -1;
+static int g_tab, g_row[3] = {0, 0, 0}, g_drag = -1;
 static uint32_t g_gen = 1;         // rises with each visible change
 static double g_moved = -10;       // when it was last opened or closed
 static double g_dirty_at;          // changes not saved yet, since
@@ -192,8 +193,27 @@ static int lang() {
 static const char* tx(OsdText t) { return kOsdText[t][lang()]; }
 const char* osd_text(int t) { return tx((OsdText)t); }   // (hle_osd.cpp, hle_chat.cpp)
 int osd_lang() { return lang(); }
+enum { TAB_MODS = 2 };             // its rows are not rows(): all of the mods, then each one (mods.h)
+static std::vector<mods::Info> g_mods;
+static bool g_mods_on = true;
+static uint32_t g_mods_gen;
+static int g_mods_top;             // the first one shown
+static void mods_look() {          // (its folder changed, or somebody turned one on or off)
+    if (g_mods_gen == mods::generation()) return;
+    g_mods_gen = mods::generation();
+    g_mods = mods::list(&g_mods_on);
+    g_gen++;
+}
+static int tabs() {
+#ifdef __ANDROID__
+    return g_mods.empty() ? 2 : 3;
+#else
+    return 3;
+#endif
+}
 static int tab_from(int t) { return t ? TAB_FIRST : 0; }
-static int tab_rows(int t) { return t ? (int)rows().size() - TAB_FIRST : TAB_FIRST; }
+static int tab_rows(int t) { return t == TAB_MODS ? (int)g_mods.size() + (g_mods.empty() ? 0 : 1) : t ? (int)rows().size() - TAB_FIRST : TAB_FIRST; }
+static int room() { return std::max(tab_rows(0), tab_rows(1)); }   // rows the panel has room for
 static Row const& cur_row() { return rows()[(size_t)(tab_from(g_tab) + g_row[g_tab])]; }
 static float value(const Row& r) { return r.live < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : r.live == LV_FPS && g_live[LV_FPS] < 0 ? (shim_window_fullscreen() ? 1.0f : 0.0f) : g_live[r.live]; }
 static bool usable(const Row& r) {
@@ -255,8 +275,17 @@ static void change(const Row& r, int d, bool press) {   // d: -1 / +1; press: A,
         if (to != at) apply(r, r.opts[(size_t)to].v, r.opts[(size_t)to].val);
     }
 }
-static void move_row(int d) { const int n = tab_rows(g_tab); g_row[g_tab] = (g_row[g_tab] + d + n) % n; g_gen++; }
-static void set_tab(int t) { if (t == g_tab) return; g_tab = t; g_drag = -1; g_gen++; }
+static void change_mod(int row, int d, bool press) {
+    if (row < 0 || row >= tab_rows(TAB_MODS) || (row && !g_mods_on)) return;
+    const bool was = row ? g_mods[(size_t)row - 1].on : g_mods_on, on = press ? !was : d > 0;
+    if (on == was) return;
+    mods::set(row ? g_mods[(size_t)row - 1].id : "", on);
+    printf("[mods] %s: %s\n", row ? g_mods[(size_t)row - 1].name.c_str() : "all", on ? "on" : "off");
+    mods_look();
+}
+static void change_cur(int d, bool press) { if (g_tab == TAB_MODS) change_mod(g_row[g_tab], d, press); else change(cur_row(), d, press); }
+static void move_row(int d) { const int n = tab_rows(g_tab); if (n) g_row[g_tab] = (g_row[g_tab] + d + n) % n; g_gen++; }
+static void set_tab(int t) { if (t == g_tab || t < 0 || t >= tabs()) return; g_tab = t; g_drag = -1; g_gen++; }
 static void set_open(bool on, bool keys) {
     if (g_open == on) return;
     g_open = on;
@@ -265,6 +294,8 @@ static void set_open(bool on, bool keys) {
     g_cursor = false;
     g_drag = -1;
     g_gen++;
+    mods_look();
+    if (g_tab >= tabs()) g_tab = 0;
     printf("[settings] menu %s\n", on ? "opened" : "closed");
     if (on && g_file.emplace("menu_seen", "1").second) g_dirty_at = now_s();
     if (on) { inksplash_input_lost(); chat_close(); }
@@ -338,11 +369,11 @@ extern "C" bool osd_menu_pad(uint64_t* buttons, int lx, int ly) {
     if (go || pr) keys_used(false);
     if (go & Up) move_row(-1);
     if (go & Down) move_row(1);
-    if (go & Left) change(cur_row(), -1, false);
-    if (go & Right) change(cur_row(), 1, false);
-    if (pr & A) change(cur_row(), 1, true);
-    if (pr & L) set_tab(0);
-    if (pr & R) set_tab(1);
+    if (go & Left) change_cur(-1, false);
+    if (go & Right) change_cur(1, false);
+    if (pr & A) change_cur(1, true);
+    if (pr & L) set_tab(g_tab - 1);
+    if (pr & R) set_tab(g_tab + 1);
     if (pr & (B | Y)) { set_open(false, false); swallow = raw; }
     if ((pr & Y) && g_live[LV_CHAT] > 0) chat_open_pad();
     return true;
@@ -360,12 +391,12 @@ extern "C" bool osd_menu_key(int sc, bool shift, bool repeat) {
     switch (sc) {
     case UpA: case KW: move_row(-1); break;
     case DownA: case KS: move_row(1); break;
-    case LeftA: case KA: change(cur_row(), -1, false); break;
-    case RightA: case KD: change(cur_row(), 1, false); break;
-    case Enter: case KpEnter: case Space: if (!repeat) change(cur_row(), 1, true); break;
-    case Tab: if (!repeat) set_tab(1 - g_tab); break;
-    case KQ: set_tab(0); break;
-    case KE: set_tab(1); break;
+    case LeftA: case KA: change_cur(-1, false); break;
+    case RightA: case KD: change_cur(1, false); break;
+    case Enter: case KpEnter: case Space: if (!repeat) change_cur(1, true); break;
+    case Tab: if (!repeat) set_tab((g_tab + 1) % tabs()); break;
+    case KQ: set_tab(g_tab - 1); break;
+    case KE: set_tab(g_tab + 1); break;
     case Esc: if (!repeat) set_open(false, true); break;
     }
     return true;
@@ -375,7 +406,7 @@ extern "C" bool osd_menu_mouse(int what, float x, float y) {
     if (!g_open) return false;
     std::lock_guard<std::mutex> l(g_mu);
     static float mx, my;
-    if (what == 3) { keys_used(true); if (x) change(cur_row(), x > 0 ? 1 : -1, false); return true; }
+    if (what == 3) { keys_used(true); if (x && g_tab == TAB_MODS) { if (g_row[g_tab] - x >= 0 && g_row[g_tab] - x < tab_rows(g_tab)) move_row(x > 0 ? -1 : 1); } else if (x) change_cur(x > 0 ? 1 : -1, false); return true; }
     x -= g_pic_x; y -= g_pic_y;
     if (what == 0 && !g_cursor) {   // (a pad player's mouse that shakes a little does not show the cursor)
         static float fx, fy; static double ft;
@@ -394,6 +425,12 @@ extern "C" bool osd_menu_mouse(int what, float x, float y) {
 #endif
     if (!h) return true;
     if (h->part == 5) return true;
+    if (h->part == 6) { if (what == 1) { g_row[g_tab] = std::clamp((h->row < 0 ? g_mods_top - 1 : g_mods_top + room()), 0, tab_rows(g_tab) - 1); g_gen++; } return true; }
+    if (g_tab == TAB_MODS && h->part != 4) {
+        if (g_row[g_tab] != h->row) { g_row[g_tab] = h->row; g_gen++; }
+        if (what == 1) { keys_used(true); if (h->part == 2) change_mod(h->row, 1, true); }
+        return true;
+    }
     if (h->part != 4 && g_row[g_tab] != h->row - tab_from(g_tab)) { g_row[g_tab] = h->row - tab_from(g_tab); g_gen++; }
     if (what == 1) {
         keys_used(true);
@@ -569,7 +606,7 @@ static float hint(Canvas& c, float k, float x, float y, const char* key, const c
 }
 static void paint(Canvas& c, float k) {
     const float M = 20 * k, W = 452 * k, rh = 47 * k, P = 20 * k;
-    const int most = std::max(tab_rows(0), tab_rows(1));
+    const int most = room();
     const float rows_y = M + 122 * k, help_y = rows_y + rh * most + 8 * k, H = help_y - M + 100 * k;
     g_hits.clear();
     const float X0 = M, Y0 = M, X1 = M + W, Y1 = M + H, R = 22 * k;
@@ -596,41 +633,93 @@ static void paint(Canvas& c, float k) {
     // tabs
     {
         const float y0 = Y0 + 64 * k, y1 = Y0 + 104 * k, x0 = X0 + P, x1 = X1 - P, m = 4 * k;
-        float w0 = osd_text_width(OF_BOLD, 16 * k, tx(OT_PICTURE)) + 60 * k, w1 = osd_text_width(OF_BOLD, 16 * k, tx(OT_CONTROLS)) + 36 * k;
-        const float room = x1 - x0 - 2 * m, mid = x0 + m + room * std::max(0.34f, w0 / (w0 + w1));
+        const OsdText names[3] = {OT_PICTURE, OT_CONTROLS, OT_MODS};
+        const int n = tabs();
+        float w[3], all = 0;
+        for (int i = 0; i < n; i++) all += w[i] = osd_text_width(OF_BOLD, 16 * k, tx(names[i])) + 24 * k;
+        const float room = x1 - x0 - 2 * m, more = std::max(0.0f, (room - all) / n), less = std::min(1.0f, room / all);
         c.box(x0, y0, x1, y1, 20 * k, {0.05f, 0.03f, 0.09f, 0.62f});
         c.ring(x0, y0, x1, y1, 20 * k, {1, 1, 1, 0.10f}, std::max(1.0f, k));
-        for (int i = 0; i < 2; i++) {
-            const float a = i ? mid : x0 + m, b = i ? x1 - m : mid;
+        float a = x0 + m;
+        for (int i = 0; i < n; i++) {
+            const float b = a + w[i] * less + more;
             if (i == g_tab) c.box(a, y0 + m, b, y1 - m, 16 * k, g_ink, g_ink2, true);
-            const std::string s = tx(i ? OT_CONTROLS : OT_PICTURE);
-            const float w = std::min(osd_text_width(OF_BOLD, 16 * k, s), b - a - 16 * k);
-            c.text(OF_BOLD, 16 * k, (a + b - w) / 2, (y0 + y1) / 2, i == g_tab ? on_ink(g_ink) : kDim, s, b - a - 16 * k);
+            const std::string s = tx(names[i]);
+            const float tw = std::min(osd_text_width(OF_BOLD, 16 * k, s), b - a - 16 * k);
+            c.text(OF_BOLD, 16 * k, (a + b - tw) / 2, (y0 + y1) / 2, i == g_tab ? on_ink(g_ink) : kDim, s, b - a - 16 * k);
             g_hits.push_back({a, y0, b, y1, i, 4});
+            a = b;
         }
     }
     // rows
-    for (int i = 0; i < tab_rows(g_tab); i++) {
-        const int ix = tab_from(g_tab) + i;
-        const Row& r = rows()[(size_t)ix];
-        const float y0 = rows_y + rh * i, y1 = y0 + rh, cy = (y0 + y1) / 2, x0 = X0 + 10 * k, x1 = X1 - 10 * k, cx1 = X1 - P;
-        const bool sel = i == g_row[g_tab], ok = usable(r);
-        const float al = ok ? 1.0f : 0.40f;
+    const float x0 = X0 + 10 * k, x1 = X1 - 10 * k, cx1 = X1 - P;
+    const auto frame = [&](int at, int ix, bool sel, bool line) {   // the row at this place
+        const float y0 = rows_y + rh * at, y1 = y0 + rh;
         if (sel) {
             c.box(x0, y0 + 2 * k, x1, y1 - 2 * k, 13 * k, col_a(g_ink, 0.15f));
             c.box(x0, y0 + rh * 0.28f, x0 + 4 * k, y1 - rh * 0.28f, 2 * k, g_ink);
-        } else if (i && i - 1 != g_row[g_tab]) c.box(X0 + P, y0 - 0.5f * k, X1 - P, y0 + 0.5f * k, 0, {1, 1, 1, 0.07f});
+        } else if (line) c.box(X0 + P, y0 - 0.5f * k, X1 - P, y0 + 0.5f * k, 0, {1, 1, 1, 0.07f});
         g_hits.push_back({x0, y0, x1, y1, ix, 0});
+    };
+    const auto toggle = [&](int at, int ix, bool on, float al) {   // its switch; returns the width
+        const float y0 = rows_y + rh * at, y1 = y0 + rh, cy = (y0 + y1) / 2, cw = 50 * k, a = cx1 - cw, h = 14 * k;
+        c.box(a, cy - h, cx1, cy + h, h, col_a(on ? g_ink : Col{0.27f, 0.23f, 0.37f, 1}, al), col_a(on ? g_ink2 : Col{0.27f, 0.23f, 0.37f, 1}, al), true);
+        const float kx = on ? cx1 - h : a + h, kr = h - 3.5f * k;
+        c.box(kx - kr, cy - kr, kx + kr, cy + kr, kr, col_a(on ? kWhite : Col{0.86f, 0.83f, 0.93f, 1}, al));
+        g_hits.push_back({a - 8 * k, y0, cx1 + 8 * k, y1, ix, 2});
+        return cw;
+    };
+    const auto label = [&](int at, bool sel, float al, const std::string& s, float cw) {
+        c.text(OF_BOLD, 17 * k, X0 + P + 4 * k, rows_y + rh * (at + 0.5f), col_a(sel ? kText : col_mix(kDim, kText, 0.75f), al), s, W - 2 * P - cw - 16 * k);
+    };
+    std::string about;                                  // what the chosen row does
+    float about_w = W - 2 * P - 8 * k;
+    if (g_tab == TAB_MODS) {
+        const int n = tab_rows(TAB_MODS);
+        g_row[g_tab] = std::clamp(g_row[g_tab], 0, std::max(0, n - 1));
+        const int at = g_row[g_tab];
+        g_mods_top = std::clamp(at < g_mods_top ? at : at >= g_mods_top + most ? at - most + 1 : g_mods_top, 0, std::max(0, n - most));
+        for (int i = 0; i < std::min(most, n); i++) {
+            const int ix = g_mods_top + i;
+            frame(i, ix, ix == at, i && ix - 1 != at);
+            const float al = ix && !g_mods_on ? 0.40f : 1.0f;
+            const float cw = toggle(i, ix, ix ? g_mods[(size_t)ix - 1].on : g_mods_on, al);
+            label(i, ix == at, al, ix ? g_mods[(size_t)ix - 1].name : tx(OT_MODS_ALL), cw);
+        }
+        if (n > most) {                                 // more of them: which ones are shown, and the way to the others
+            const std::string s = std::to_string(g_mods_top + 1) + "-" + std::to_string(g_mods_top + most) + " / " + std::to_string(n);
+            const float cy = help_y + 16 * k, sw = osd_text_width(OF_BOLD, 14 * k, s);
+            for (int q = 0; q < 2; q++) {
+                const float b = cx1 - (1 - q) * 36 * k, a = b - 32 * k, m = (a + b) / 2, d = q ? 3 * k : -3 * k;
+                const bool can = q ? g_mods_top + most < n : g_mods_top > 0;
+                c.box(a, cy - 14 * k, b, cy + 14 * k, 9 * k, {1, 1, 1, can ? 0.14f : 0.05f});
+                c.line(m - 6 * k, cy - d, m, cy + d, 2.2f * k, can ? kText : col_a(kDim, 0.4f));
+                c.line(m + 6 * k, cy - d, m, cy + d, 2.2f * k, can ? kText : col_a(kDim, 0.4f));
+                if (can) g_hits.push_back({a - 2 * k, cy - 20 * k, b + 2 * k, cy + 20 * k, q ? 1 : -1, 6});
+            }
+            c.text(OF_BOLD, 14 * k, cx1 - 76 * k - sw, cy, kDim, s);
+            about_w -= sw + 92 * k;
+        }
+        if (!n) {
+            float y = rows_y + rh;
+            for (auto& l : wrap(OF_BOLD, 17 * k, tx(OT_MODS_NONE), W - 4 * P)) { c.text(OF_BOLD, 17 * k, (X0 + X1 - osd_text_width(OF_BOLD, 17 * k, l)) / 2, y, kDim, l); y += 25 * k; }
+        } else if (!at) about = tx(OT_MODS_ALL_H);
+        else {
+            char b[400];
+            const auto& m = g_mods[(size_t)at - 1];
+            snprintf(b, sizeof b, tx(OT_MODS_BY), m.author.empty() ? "?" : m.author.c_str(), m.sounds);
+            about = b;
+        }
+    } else for (int i = 0; i < tab_rows(g_tab); i++) {
+        const int ix = tab_from(g_tab) + i;
+        const Row& r = rows()[(size_t)ix];
+        const float y0 = rows_y + rh * i, y1 = y0 + rh, cy = (y0 + y1) / 2;
+        const bool sel = i == g_row[g_tab], ok = usable(r);
+        const float al = ok ? 1.0f : 0.40f;
+        frame(i, ix, sel, i && i - 1 != g_row[g_tab]);
         float cw = 0;
-        if (r.kind == K_TOGGLE) {
-            cw = 50 * k;
-            const float a = cx1 - cw, h = 14 * k;
-            const bool on = value(r) > 0;
-            c.box(a, cy - h, cx1, cy + h, h, col_a(on ? g_ink : Col{0.27f, 0.23f, 0.37f, 1}, al), col_a(on ? g_ink2 : Col{0.27f, 0.23f, 0.37f, 1}, al), true);
-            const float kx = on ? cx1 - h : a + h, kr = h - 3.5f * k;
-            c.box(kx - kr, cy - kr, kx + kr, cy + kr, kr, col_a(on ? kWhite : Col{0.86f, 0.83f, 0.93f, 1}, al));
-            g_hits.push_back({a - 8 * k, y0, cx1 + 8 * k, y1, ix, 2});
-        } else if (r.kind == K_CHOICE) {
+        if (r.kind == K_TOGGLE) cw = toggle(i, ix, value(r) > 0, al);
+        else if (r.kind == K_CHOICE) {
             cw = 186 * k;
             const float a = cx1 - cw, h = 16.5f * k;
             c.box(a, cy - h, cx1, cy + h, 11 * k, {1, 1, 1, 0.08f * al});
@@ -661,12 +750,11 @@ static void paint(Canvas& c, float k) {
             c.text(OF_BOLD, 15.5f * k, cx1 - osd_text_width(OF_BOLD, 15.5f * k, s), cy, col_a(kText, al), s);
             g_hits.push_back({a, y0, b, y1, ix, 3});
         }
-        c.text(OF_BOLD, 17 * k, X0 + P + 4 * k, cy, col_a(sel ? kText : col_mix(kDim, kText, 0.75f), al), tx(r.label), W - 2 * P - cw - 16 * k);
+        label(i, sel, al, tx(r.label), cw);
+        if (sel) about = tx(r.live == LV_REDRAW && !vk_redraw_possible() ? OT_REDRAW_NO : r.help);
     }
-    // what the chosen row does
-    const Row& r = cur_row();
     float y = help_y + 14 * k;
-    for (auto& l : wrap(OF_REG, 14.5f * k, tx(r.live == LV_REDRAW && !vk_redraw_possible() ? OT_REDRAW_NO : r.help), W - 2 * P - 8 * k)) {
+    for (auto& l : wrap(OF_REG, 14.5f * k, about, about_w)) {
         c.text(OF_REG, 14.5f * k, X0 + P + 4 * k, y, kDim, l);
         y += 19 * k;
     }
@@ -710,6 +798,7 @@ extern "C" const uint32_t* osd_menu_frame(int sw, int sh, int* w, int* h, float*
     std::lock_guard<std::mutex> l(g_mu);
     const float d = (float)(now_s() - g_moved);
     if (!g_open && (d > 0.14f || c.px.empty())) return nullptr;
+    if (g_open) mods_look();
     osd_ink(nullptr, nullptr);
     float k = std::min(sh / 1080.0f, sw / 1920.0f);
     k = k < 0.62f ? 0.62f : k;

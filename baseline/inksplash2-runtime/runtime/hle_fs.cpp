@@ -135,15 +135,18 @@ static void ci_fix(std::string&) {}   // (NTFS is case-insensitive)
 // nn::aoc::ListAddOnContent tells it which ones are owned (index = title id & 0xFFF) and it then opens the DLC's files
 // (Octo Expansion layouts, skies, music...) by name on its rom mount, so a rom path missing from the romfs is looked up
 // in the DLC romfs folders. INKSPLASH_AOC=<i,j,...> overrides the owned list (INKSPLASH_AOC= empty: none).
+std::string fs_aoc_dir() {
+#ifdef _WIN32
+    return getenv("INKSPLASH_AOC_DIR") ? getenv("INKSPLASH_AOC_DIR") : std::string(kRomDir) + "/../aoc";
+#else
+    return env_or("INKSPLASH_AOC_DIR", std::string(rt_posix_exe_dir()) + "/data/aoc");
+#endif
+}
 struct AocEntry { int index; std::string romfs; };
 static const std::vector<AocEntry>& aoc_list() {
     static const std::vector<AocEntry> v = [] {
         std::vector<AocEntry> r;
-#ifdef _WIN32
-        std::string dir = getenv("INKSPLASH_AOC_DIR") ? getenv("INKSPLASH_AOC_DIR") : std::string(kRomDir) + "/../aoc";
-#else
-        std::string dir = env_or("INKSPLASH_AOC_DIR", std::string(rt_posix_exe_dir()) + "/data/aoc");
-#endif
+        const std::string dir = fs_aoc_dir();
         std::error_code ec;
         for (const auto& e : fsys::directory_iterator(widen(dir), ec)) {
             std::string name = e.path().filename().string();
