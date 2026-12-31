@@ -701,30 +701,63 @@ static void great_war_text(u64 file, u64 at, u64 end, bool title) {
     if (text.size() > n) return;
     for (u64 i = 0; i < n; i++) st16(at + 2 * i, i < text.size() ? text[i] : 0);
 }
+// The first words of the game, "This software may contain product placement and advertisement", say what this project is instead. Ours is
+// longer: it goes where the original has a text that only its 2020 demo shows, and the first one is told to be there.
+int osd_lang();   // (hle_menu.cpp)
+static void first_words(u64 texts, u64 end, u64 entry, const std::vector<u64>& spare) {
+    static const char16_t* const k[8] = {
+        u"Inksplash2 est une recompilation faite par\ndes fans. Ce projet n'a aucun lien avec\nNintendo, qui ne l'a ni approuvé ni soutenu.\n\nSplatoon est une marque de Nintendo.",
+        u"Inksplash2 is a recompilation made by fans.\nThis project is not affiliated with Nintendo,\nnor approved or supported by them.\n\nSplatoon is a trademark of Nintendo.",
+        u"Inksplash2 ist eine von Fans erstellte\nRekompilierung. Dieses Projekt steht in keiner\nVerbindung zu Nintendo und wird von Nintendo\nweder genehmigt noch unterstützt.\n\nSplatoon ist eine Marke von Nintendo.",
+        u"Inksplash2 è una ricompilazione creata dai fan.\nQuesto progetto non è affiliato a Nintendo,\nné approvato o sostenuto da Nintendo.\n\nSplatoon è un marchio di Nintendo.",
+        u"Inksplash2 es una recompilación hecha por\nfans. Este proyecto no está afiliado a Nintendo,\nni cuenta con su aprobación o apoyo.\n\nSplatoon es una marca de Nintendo.",
+        u"Inksplash2 is een hercompilatie gemaakt door\nfans. Dit project heeft geen band met Nintendo\nen is niet door Nintendo goedgekeurd of gesteund.\n\nSplatoon is een merk van Nintendo.",
+        u"Inksplash2 — это рекомпиляция, созданная\nфанатами. Проект никак не связан с Nintendo,\nне одобрен и не поддерживается ею.\n\nSplatoon — товарный знак Nintendo.",
+        u"Inksplash2はファン制作の再コンパイル版です。\n任天堂とは一切関係がなく、\n承認や支援も受けていません。\nSplatoonは任天堂の商標です。"};
+    const std::u16string text = k[std::clamp(osd_lang(), 0, 7)];
+    for (u64 from : spare) {
+        const u64 at = texts + ld32(from);
+        u64 n = 0;
+        while (at + 2 * n + 2 <= end && ld16(at + 2 * n)) n++;
+        if (at + 2 * n + 2 > end || n < text.size()) continue;
+        for (u64 i = 0; i <= text.size(); i++) st16(at + 2 * i, i < text.size() ? text[i] : 0);
+        st32(entry, ld32(from));
+        return;
+    }
+    printf("[text] no room for the first words\n");
+}
 void hook_f_1745278(Ctx* __restrict c) {   // a file of texts is opened (MsgStdBn: sections LBL1, the names, and TXT2, the texts)
     const u64 file = c->x[0];
-    if (great_war_env() && file && ld32(file) == 0x5367734d && ld32(file + 4) == 0x6e426474) {
+    if (file && ld32(file) == 0x5367734d && ld32(file + 4) == 0x6e426474) {
         u64 names = 0, texts = 0, texts_size = 0;
         const u64 end = file + ld32(file + 0x12);
         for (u64 p = file + 0x20; p + 16 < end; p += 16 + ((ld32(p + 4) + 15ull) & ~15ull)) {
             if (ld32(p) == 0x314c424c) names = p + 16;
             if (ld32(p) == 0x32545854) texts = p + 16, texts_size = ld32(p + 4);
         }
-        static const char* const kLabels[2] = {"L_ModeButton_02-T_ModeName_00", "L_ModeButton_02-T_Exp_00"};
-        if (names && texts) for (u32 k = 0; k < 2; k++) {
-            const size_t len = strlen(kLabels[k]);
+        const auto entry = [&](const char* label) -> u64 {   // where the file says where this text is (0: not in this file)
+            const size_t len = strlen(label);
             u32 h = 0;
-            for (size_t i = 0; i < len; i++) h = h * 0x492 + (u8)kLabels[k][i];
-            const u32 groups = ld32(names);
-            if (!groups) break;
+            for (size_t i = 0; i < len; i++) h = h * 0x492 + (u8)label[i];
+            const u32 groups = names && texts ? ld32(names) : 0;
+            if (!groups) return 0;
             const u64 group = names + 4 + 8ull * (h % groups);
             u64 at = names + ld32(group + 4);
             for (u32 left = ld32(group); left; left--, at += 5 + ld8(at)) {
                 bool same = ld8(at) == len;
-                for (size_t i = 0; same && i < len; i++) same = ld8(at + 1 + i) == (u8)kLabels[k][i];
+                for (size_t i = 0; same && i < len; i++) same = ld8(at + 1 + i) == (u8)label[i];
                 const u32 id = ld32(at + 1 + ld8(at));
-                if (same && id < ld32(texts)) great_war_text(file, texts + ld32(texts + 4 + 4ull * id), texts + texts_size, k == 0);
+                if (same && id < ld32(texts)) return texts + 4 + 4ull * id;
             }
+            return 0;
+        };
+        static const char* const kLabels[2] = {"L_ModeButton_02-T_ModeName_00", "L_ModeButton_02-T_Exp_00"};
+        if (great_war_env())
+            for (u32 k = 0; k < 2; k++) if (const u64 e = entry(kLabels[k])) great_war_text(file, texts + ld32(e), texts + texts_size, k == 0);
+        if (const u64 e = entry("Msg_Product_Placement")) {
+            std::vector<u64> spare;
+            for (const char* l : {"Msg_AfterOpen_Trial", "Msg_Octa_Download_Info_Trial", "Msg_BeforeOpen_Trial"}) if (const u64 x = entry(l)) spare.push_back(x);
+            first_words(texts, texts + texts_size, e, spare);
         }
     }
     f_1745278_orig(c);
