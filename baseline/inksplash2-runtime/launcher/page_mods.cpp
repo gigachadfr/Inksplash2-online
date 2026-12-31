@@ -516,6 +516,8 @@ void tab_all() {
 void page_pick() {
     static char q[64];
     static int kind = S_ALL;
+    static bool opened = false;   // (the sounds may be read only later)
+    opened |= page_opened();
     const SoundIndex* ix = game_sounds();
     if (!ix) {
         card_begin("none");
@@ -526,7 +528,7 @@ void page_pick() {
     }
     vector<string> got;
     if (picked("mods_file", got) && !got.empty()) { give_file(g_pick_for, got[0]); go_back(); return; }
-    if (page_opened()) kind = sounds_heard().empty() ? S_ALL : S_HEARD;
+    if (opened) opened = false, kind = sounds_heard().empty() ? S_ALL : S_HEARD;
     label_dim(T("mods.pick_h"), T_BODY);
     gap(4);
     const float W = ImGui::GetContentRegionAvail().x, cw = px(250);
