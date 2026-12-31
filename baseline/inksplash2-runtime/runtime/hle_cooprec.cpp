@@ -17,7 +17,7 @@
 // Main 5.5.2: *0x7102daeac0 the shift (+0x28 wave, +0x2c its first frame, +0x30 its last one, +0x34 frames left; *(+0x20) the
 // rule: +0xd8 delivered, +0xdc quota); *0x7102da2248 the players' numbers (+0xb50: 1 in play, 2 everybody down; from +0x36c, 0x114
 // bytes a slot: +0 state, +4 power eggs, +8 carries, +0xc golden eggs, +0x14 times down, +0x100 weapon, +0x108 special,
-// +0x10c specials used; a Great War's slots 4 to 9 from +0xbc0, hle_greatwar.cpp); **0x7102cfd910 the match (+0x454 frame); **0x7102cfdcf8 the players (+0x5c8 own slot, +0x624 how many,
+// +0x10c specials used; a Great War's slots 4 to 11 from +0xbc0, hle_greatwar.cpp); **0x7102cfd910 the match (+0x454 frame); **0x7102cfdcf8 the players (+0x5c8 own slot, +0x624 how many,
 // +0x638 list; a player's +0x480 slot, +0x748 position). Actor classes: a tree from 0x7102d54678 (+0x10 first child, +0x18 next one, a
 // child's +0x20 its class, +0x50 name, +0x40 actors, +0x38 the first one's node; a node's +0x10 the actor, whose +0x2d0 is the next
 // node). An actor: +0x38 not 0 while it is in play, +0x39c position.
@@ -37,7 +37,7 @@ extern "C" u64 kernel_heap_size(void);
 namespace {
 constexpr u32 kPlayers = 6, kActors = 15, kMaxBytes = 900000;   // frames between two looks
 constexpr u64 kStride = 0x114;
-constexpr u32 kSlots = 10;
+constexpr u32 kSlots = 12;
 bool ok(u64 p, u64 len) {
     const u64 img = 0x7100000000ull, hb = g_rt_heap_base;
     return p && !(p & 7) && ((p >= img && p + len <= img + 0x3000000ull) || (hb && p >= hb && p + len <= hb + kernel_heap_size()));

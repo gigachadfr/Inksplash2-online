@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -20,7 +21,7 @@ extern "C" void guest_call(Ctx* c, u64 addr);   // rt_main.cpp
 // shared the first place, and a player whose request met another's there got no answer, waited for it and never picked up anything again.
 // They have their own here (patches_main.txt 7052dc; emptied where the game empties the four).
 static std::mutex g_asked_m;
-static std::unordered_map<u64, std::array<u32, 6>> g_asked;
+static std::unordered_map<u64, std::array<u32, 8>> g_asked;
 u64 gw_item_asked(u64 item, u32 slot) {
     std::lock_guard<std::mutex> l(g_asked_m);
     const auto [it, fresh] = g_asked.try_emplace(item);
@@ -34,7 +35,7 @@ void gw_item_new(u64 item) {
 
 namespace {
 constexpr u64 kCmn = 0x7102cfcf88ull, kSheet = 0x1a0;
-constexpr int kSlots = 10;
+constexpr int kSlots = 12;   // (the game's own tables have ten places: "Slots 10 and 11" below)
 u64 sheets() { const u64 g = ld64(kCmn), m = g ? ld64(g) : 0; return m ? ld64(m + 0x38) : 0; }
 u64 sheet(int i) { const u64 s = sheets(); return s && i >= 0 && i < kSlots ? ld64(s + 8 + 8 * (u64)i) : 0; }
 
@@ -53,8 +54,8 @@ void fill(int want) {
         if (!s || ld8(s + 0x14)) continue;
         g_dummies |= 1u << i;
         for (u64 o = 0x14; o < kSheet; o++) st8(s + o, ld8(own + o));
-        const char16_t name[] = u"Crew 0";
-        for (int k = 0; k < 7; k++) st16(s + 0x16 + 2 * (u64)k, k == 5 ? u'0' + i : name[k]);
+        char name[16]; snprintf(name, sizeof name, "Crew %d", i);
+        for (size_t k = 0; k <= strlen(name); k++) st16(s + 0x16 + 2 * (u64)k, (u8)name[k]);
     }
 }
 // the numbers of a player (patches_main.txt): state 1 in play, 2 down; +0xfc the frame of the last word from this player; +4 power eggs...
@@ -70,7 +71,44 @@ void show(const char* when) {
     printf("[gwar] %s, sheets (present/team):%s\n", when, line);
 }
 
-int g_crew = 0;   // players of the shift being played (set up by hook_f_1b3ec8), 0 elsewhere
+int g_crew = 0;   // players of the shift being played (set up by hook_f_1b3ec8: the highest slot used, plus one), 0 elsewhere
+int slots() { return g_crew > 10 ? kSlots : 10; }
+
+// Slots 10 and 11. The game was made for ten players and gives a slot out of a table the table's first place. Where it computes such a
+// place (patches_main.txt "side"), these two slots get one elsewhere. A twin is a second object like the game's, whose places 0 and 1 are
+// those of slots 10 and 11. A spare table is only two places, emptied when a shift is set up. No twin: the first place, as in the original.
+struct Twin { u64 from, size, at; };
+std::mutex g_twin_m;
+std::vector<Twin> g_twins, g_old_twins;
+u64 make_twin(u64 from, u64 size) {   // (the object of the game's that was there before is gone; the memory is used again, never given back: a thread may still read it)
+    std::lock_guard<std::mutex> l(g_twin_m);
+    std::erase_if(g_twins, [&](const Twin& t) { const bool over = t.from < from + size && from < t.from + t.size; if (over) g_old_twins.push_back(t); return over; });
+    u64 at = 0;
+    for (size_t i = 0; i < g_old_twins.size(); i++) if (g_old_twins[i].size == size) { at = g_old_twins[i].at; g_old_twins.erase(g_old_twins.begin() + (long)i); break; }
+    if (!at) at = (u64)(uintptr_t)new (std::align_val_t(16)) u8[size];
+    memset((void*)(uintptr_t)at, 0, size);
+    g_twins.push_back({from, size, at});
+    return at;
+}
+u64 twin_of(u64 at) {   // the same place in the twin, 0 without one
+    std::lock_guard<std::mutex> l(g_twin_m);
+    for (const Twin& t : g_twins) if (at >= t.from && at < t.from + t.size) return t.at + (at - t.from);
+    return 0;
+}
+constexpr size_t kSpare = 64, kSpareSize = 0x60;
+struct Spare { u64 table; int kind; alignas(16) u8 mem[kSpareSize]; };
+Spare g_spare[kSpare];
+size_t g_spares = 0;
+u64 spare(u64 table, int kind) {
+    std::lock_guard<std::mutex> l(g_twin_m);
+    for (size_t i = 0; i < g_spares; i++) if (g_spare[i].table == table && g_spare[i].kind == kind) return (u64)(uintptr_t)g_spare[i].mem;
+    if (g_spares == kSpare) return 0;
+    Spare& s = g_spare[g_spares++];
+    s.table = table; s.kind = kind;
+    memset(s.mem, kind == 2 ? 0xff : 0, sizeof s.mem);
+    return (u64)(uintptr_t)s.mem;
+}
+void no_spares() { std::lock_guard<std::mutex> l(g_twin_m); g_spares = 0; }
 
 float ldf(u64 a) { const u32 v = ld32(a); float f; memcpy(&f, &v, 4); return f; }
 void stf(u64 a, float f) { u32 v; memcpy(&v, &f, 4); st32(a, v); }
@@ -82,31 +120,37 @@ void starts(Ctx* __restrict c) {
     const u64 self = c->x[0];
     starts_orig(c);
     if (g_crew <= 4) return;
+    const int all = slots();
+    const u64 far = all > 10 ? spare(self + 0x348, 1) : 0;   // (slots 10 and 11)
+    if (all > 10 && !far) return;
     std::vector<int> have;
-    for (int i = 0; i < kSlots; i++) if (ld8(self + 0x7a8 + (u64)i)) have.push_back(i);
+    std::array<bool, kSlots> there{};
+    for (int i = 0; i < 10; i++) if (ld8(self + 0x7a8 + (u64)i)) { have.push_back(i); there[(size_t)i] = true; }
     if (have.empty()) return;
     const int n = (int)have.size();
-    const auto at = [&](int i, int axis) { return self + 0x348 + 0x30 * (u64)i + 0x24 + 4 * (u64)axis; };   // (three axes, then the place)
-    for (int i = 0; i < kSlots; i++) {   // on the lines between them, each time the place that is the farthest from everybody
-        if (ld8(self + 0x7a8 + (u64)i)) continue;
+    const auto entry = [&](int i) { return i < 10 ? self + 0x348 + 0x30 * (u64)i : far + 0x30 * (u64)(i - 10); };
+    const auto at = [&](int i, int axis) { return entry(i) + 0x24 + 4 * (u64)axis; };   // (three axes, then the place)
+    for (int i = 0; i < all; i++) {   // on the lines between them, each time the place that is the farthest from everybody
+        if (there[(size_t)i]) continue;
         float best = -1, spot[3] = {ldf(at(have[0], 0)), ldf(at(have[0], 1)), ldf(at(have[0], 2))};
         for (int a = 0; a < n; a++) for (int b = 0; b < a; b++) for (int q = 1; q < 10; q++) {
             float v[3], room = 1e9f;
             for (int k = 0; k < 3; k++) v[k] = ldf(at(have[(size_t)a], k)) + (ldf(at(have[(size_t)b], k)) - ldf(at(have[(size_t)a], k))) * 0.1f * (float)q;
-            for (int o = 0; o < kSlots; o++) {
-                if (!ld8(self + 0x7a8 + (u64)o)) continue;
+            for (int o = 0; o < all; o++) {
+                if (!there[(size_t)o]) continue;
                 float d = 0;
                 for (int k = 0; k < 3; k++) d += (v[k] - ldf(at(o, k))) * (v[k] - ldf(at(o, k)));
                 room = std::min(room, d);
             }
             if (room > best) { best = room; std::copy(v, v + 3, spot); }
         }
-        for (u64 o = 0; o < 0x30; o += 4) st32(self + 0x348 + 0x30 * (u64)i + o, ld32(self + 0x348 + 0x30 * (u64)have[(size_t)(i % n)] + o));
+        for (u64 o = 0; o < 0x30; o += 4) st32(entry(i) + o, ld32(entry(have[(size_t)(i % n)]) + o));
         for (int k = 0; k < 3; k++) stf(at(i, k), spot[k]);
-        st8(self + 0x7a8 + (u64)i, 1);
+        there[(size_t)i] = true;
+        if (i < 10) st8(self + 0x7a8 + (u64)i, 1);
     }
-    printf("[gwar] %d start places, %d of the map:", kSlots, n);
-    for (int i = 0; i < kSlots; i++) printf(" %.0f,%.0f,%.0f", ldf(at(i, 0)), ldf(at(i, 1)), ldf(at(i, 2)));
+    printf("[gwar] %d start places, %d of the map:", all, n);
+    for (int i = 0; i < all; i++) printf(" %.0f,%.0f,%.0f", ldf(at(i, 0)), ldf(at(i, 1)), ldf(at(i, 2)));
     printf("\n");
 }
 
@@ -130,29 +174,89 @@ struct Scratch {   // a piece of the game's stack
 
 // The channels ("clones" of the network library) of a shift. The game has ten a kind for what every mode needs (position, shots,
 // damage...), four a kind for what only a shift has: a player's numbers, the items, the objects of the map. A group is {the host's,
-// four players'}; patches_main.txt makes room for ten, the six others are made here, numbered after all of the game's (so a shift of
+// four players'}; patches_main.txt makes room for twelve, the others are made here, numbered after all of the game's (so a shift of
 // four stays what it is, with any version of the program at the other end).
 constexpr struct { int at; u64 size, make, name; } kKinds[] = {   // place in the object, a clone's size, its constructor, its name
     {0, 0x138, 0x7478a0, 0x243728d}, {4, 0x668, 0x716954, 0x2435fe8}, {6, 0x13a8, 0x7032d4, 0x2435dd0}};
-constexpr int kMore = 6;
 u64 group_clone(u64 groups, int kind, int slot) { const u64 g = groups ? ld64(groups + 8 * (u64)kKinds[kind].at) : 0; return g ? ld64(g + 8 + 8 * (u64)slot) : 0; }
-void more_clones(Ctx* c, u64 groups, u64 registrar, u32 id) {
+u32 more_clones(Ctx* c, u64 groups, u64 registrar, u32 id) {
     for (const auto& k : kKinds)
         for (int i = 4; i < kSlots; i++) {
             const u64 g = ld64(groups + 8 * (u64)k.at);
             st64(g + 8 + 8 * (u64)i, 0);
-            if (g_crew <= 4) continue;
+            if (g_crew <= 4 || i >= slots()) continue;
             const u64 p = call(c, 0x170626c, k.size);
             call(c, k.make, p, id++, 0x7100000000ull + k.name);
             vcall(c, p, 0x20);
             st64(g + 8 + 8 * (u64)i, p);
             vcall(c, registrar, 0x28, p);
         }
-    if (g_crew > 4) printf("[gwar] channels of a shift: %d more, the last is %#x\n", 3 * kMore, id - 1);
+    if (g_crew > 4) printf("[gwar] channels of a shift: %d more, the last is %#x\n", 3 * (slots() - 4), id - 1);
+    return id;
+}
+
+// The channels every mode has, ten of each kind: for slots 10 and 11 they are made here, after all the others. The manager of the network
+// (0x5bd408) holds two lists of ten ("Result" at +0x58, "Player" at +0xb8: room, count, pointers), the object at +0x1a0 (the host's, then ten),
+// and 34 groups (the host's at +8, ten at +0x10, each with one or two boxes for what arrives: {its class, the box}).
+std::vector<u64> g_extra[2];   // all of the channels of slot 10, of slot 11
+u64 g_result_clone[2], g_player_clone[2];
+struct Box { u64 at, size, make, name; };
+struct Group { u64 size; int boxes; Box box[2]; };
+constexpr Group kGroupA = {0x118, 1, {{0x78, 0x24c8, 0xdaf28c, 0x24548d5}, {}}},                                    // manager +0x360
+                kGroupB = {0x1c0, 2, {{0x80, 0x26c8, 0xd9c7e4, 0x24553cb}, {0x120, 0x23c8, 0xd9d120, 0x24553de}}},   // the list at +0x398, 32 of them
+                kGroupC = {0x1b8, 2, {{0x78, 0x24c8, 0xd6a0dc, 0x24548d5}, {0x118, 0x24c8, 0xd6a9c4, 0x24548e9}}};   // +0x3c8
+constexpr u32 kEveryMode = 2 * (2 + 1 + 34);
+void more_room(u64 list) {   // (a list of pointers with ten places)
+    constexpr u32 room = 16;
+    if (ld32(list + 4) >= (u32)kSlots) return;
+    const u64 now = ld64(list + 8), n = ld32(list), to = (u64)(uintptr_t)new u64[room]();
+    for (u64 i = 0; i < n; i++) st64(to + 8 * i, ld64(now + 8 * i));
+    st32(list + 4, room); st64(list + 8, to);
+}
+void push(u64 list, u64 what) { const u32 n = ld32(list); if (n >= ld32(list + 4)) return; st64(ld64(list + 8) + 8 * (u64)n, what); st32(list, n + 1); }
+u64 clone(Ctx* c, u64 manager, int which, u64 size, u64 make, u32 id, u64 a2, u64 a3) {
+    const u64 p = call(c, 0x170626c, size);
+    c->x[3] = a3;
+    call(c, make, p, id, a2);
+    vcall(c, p, 0x20);
+    vcall(c, manager, 0x28, p);
+    g_extra[which].push_back(p);
+    return p;
+}
+void more_group(Ctx* c, u64 manager, u64 group, const Group& g, u32& id) {
+    const u64 t = make_twin(group, g.size);
+    for (u64 o = 0; o < g.size; o += 8) st64(t + o, ld64(group + o));
+    for (int w = 0; w < 2; w++) st64(t + 0x10 + 8 * (u64)w, clone(c, manager, w, 0x60, 0x5bc958, id++, 0x10, 0x7102416342ull));
+    for (int w = 0; w < 2; w++)
+        for (int b = 0; b < g.boxes; b++) {
+            const u64 box = call(c, 0x170626c, g.box[b].size);
+            c->x[3] = 0; c->x[4] = 0x7100000000ull + g.box[b].name;
+            call(c, g.box[b].make, box, 0x20, 0x20);
+            st64(t + g.box[b].at + 0x10 * (u64)w + 8, box);
+            call(c, 0x1944bec, ld64(t + 0x10 + 8 * (u64)w), box);
+        }
+}
+void more_channels(Ctx* c, u64 m, u32 id) {
+    for (auto& e : g_extra) e.clear();
+    if (slots() <= 10) return;
+    const u32 first = id;
+    more_room(m + 0x58); more_room(m + 0xb8);
+    for (int w = 0; w < 2; w++) push(m + 0x58, g_result_clone[w] = clone(c, m, w, 0x68, 0x5bf838, id++, 0x7102423edbull, 0));
+    for (int w = 0; w < 2; w++) {
+        const u64 p = clone(c, m, w, 0x148, 0x104e2f8, id++, 0x710241b6deull, 0);
+        st32(p + 0xe0, (u32)(10 + w));
+        push(m + 0xb8, g_player_clone[w] = p);
+    }
+    const u64 ten = ld64(m + 0x1a0), t = make_twin(ten, 0x58);
+    for (int w = 0; w < 2; w++) st64(t + 8 + 8 * (u64)w, clone(c, m, w, 0xb8c8, 0xeab130, id++, 0x71024598b1ull, 0));
+    more_group(c, m, ld64(m + 0x360), kGroupA, id);
+    for (u64 i = 0, n = ld32(m + 0x398); i < n; i++) more_group(c, m, ld64(ld64(m + 0x3a0) + 8 * i), kGroupB, id);
+    more_group(c, m, ld64(m + 0x3c8), kGroupC, id);
+    printf("[gwar] channels of slots 10 and 11: %u (%u expected), the last is %#x\n", id - first, kEveryMode, id - 1);
 }
 int own_slot() { const u64 g = ld64(0x7102cfd910ull), m = g ? ld64(g) : 0, n = m ? ld64(m + 0x440) : 0; return n ? (int)ld32(n + 0x404) : -1; }
 
-// what slots 4 to 9 say of themselves: 0x16 bytes, +0 power eggs, +2 carried, +4 and +0xc four golden egg counts (one a slot), +0x14
+// what slots 4 to 11 say of themselves: 0x16 bytes, +0 power eggs, +2 carried, +4 and +0xc four golden egg counts (one a slot), +0x14
 // state, +0x15 wave. These slots put their own two counts at slot & 3.
 GuestFn send_orig, recv_orig;
 void send(Ctx* __restrict c) {
@@ -242,13 +346,13 @@ void greatwar_install() {
 #else
 #define ORIG(f) void f_##f##_orig(Ctx* __restrict c) __attribute__((weak))
 #endif
-ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404); ORIG(1299190); ORIG(128e57c); ORIG(73c6f4); ORIG(1298b08); ORIG(1298b1c); ORIG(14cf7dc); ORIG(14cf288); ORIG(14cf390); ORIG(14cf3c0); ORIG(14cf2a4); ORIG(1293ce4); ORIG(1294004); ORIG(1294030); ORIG(129405c); ORIG(12940a0); ORIG(12940f4); ORIG(1294120); ORIG(1295b0c);
+ORIG(1b2e64); ORIG(37a33c); ORIG(37a55c); ORIG(a27c50); ORIG(64b1e8); ORIG(1b3ec8); ORIG(19f31a0); ORIG(64b140); ORIG(64b2d4); ORIG(715974); ORIG(7003e8); ORIG(19f2c30); ORIG(19f2bd0); ORIG(19f2bec); ORIG(19f2c74); ORIG(19f32e0); ORIG(36aa74); ORIG(73c3fc); ORIG(73f994); ORIG(1491304); ORIG(1745278); ORIG(750404); ORIG(1299190); ORIG(128e57c); ORIG(73c6f4); ORIG(1298b08); ORIG(1298b1c); ORIG(14cf7dc); ORIG(14cf288); ORIG(14cf390); ORIG(14cf3c0); ORIG(14cf2a4); ORIG(1293ce4); ORIG(1294004); ORIG(1294030); ORIG(129405c); ORIG(12940a0); ORIG(12940f4); ORIG(1294120); ORIG(1295b0c);
 #ifdef __ANDROID__
 // The phone's game library (made on the PC) has them when it was made since the Great War: without them it is played as before
 #include <dlfcn.h>
 void greatwar_lib(void* lib) {
     struct { const char* name; void (**to)(Ctx* __restrict); } all[] = {
-        {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z14f_1299190_origP3Ctx", &f_1299190_orig}, {"_Z14f_128e57c_origP3Ctx", &f_128e57c_orig}, {"_Z13f_73c6f4_origP3Ctx", &f_73c6f4_orig}, {"_Z14f_1298b08_origP3Ctx", &f_1298b08_orig}, {"_Z14f_1298b1c_origP3Ctx", &f_1298b1c_orig}, {"_Z14f_14cf7dc_origP3Ctx", &f_14cf7dc_orig}, {"_Z14f_14cf288_origP3Ctx", &f_14cf288_orig}, {"_Z14f_14cf390_origP3Ctx", &f_14cf390_orig}, {"_Z14f_14cf3c0_origP3Ctx", &f_14cf3c0_orig}, {"_Z14f_14cf2a4_origP3Ctx", &f_14cf2a4_orig}, {"_Z14f_1293ce4_origP3Ctx", &f_1293ce4_orig}, {"_Z14f_1294004_origP3Ctx", &f_1294004_orig}, {"_Z14f_1294030_origP3Ctx", &f_1294030_orig}, {"_Z14f_129405c_origP3Ctx", &f_129405c_orig}, {"_Z14f_12940a0_origP3Ctx", &f_12940a0_orig}, {"_Z14f_12940f4_origP3Ctx", &f_12940f4_orig}, {"_Z14f_1294120_origP3Ctx", &f_1294120_orig}, {"_Z14f_1295b0c_origP3Ctx", &f_1295b0c_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
+        {"_Z13f_1b2e64_origP3Ctx", &f_1b2e64_orig}, {"_Z13f_37a33c_origP3Ctx", &f_37a33c_orig}, {"_Z13f_37a55c_origP3Ctx", &f_37a55c_orig}, {"_Z13f_a27c50_origP3Ctx", &f_a27c50_orig}, {"_Z13f_64b1e8_origP3Ctx", &f_64b1e8_orig}, {"_Z13f_1b3ec8_origP3Ctx", &f_1b3ec8_orig}, {"_Z13f_64b140_origP3Ctx", &f_64b140_orig}, {"_Z13f_64b2d4_origP3Ctx", &f_64b2d4_orig}, {"_Z13f_715974_origP3Ctx", &f_715974_orig}, {"_Z13f_7003e8_origP3Ctx", &f_7003e8_orig}, {"_Z13f_36aa74_origP3Ctx", &f_36aa74_orig}, {"_Z13f_73c3fc_origP3Ctx", &f_73c3fc_orig}, {"_Z13f_73f994_origP3Ctx", &f_73f994_orig}, {"_Z14f_1491304_origP3Ctx", &f_1491304_orig}, {"_Z14f_1745278_origP3Ctx", &f_1745278_orig}, {"_Z14f_1299190_origP3Ctx", &f_1299190_orig}, {"_Z14f_128e57c_origP3Ctx", &f_128e57c_orig}, {"_Z13f_73c6f4_origP3Ctx", &f_73c6f4_orig}, {"_Z14f_1298b08_origP3Ctx", &f_1298b08_orig}, {"_Z14f_1298b1c_origP3Ctx", &f_1298b1c_orig}, {"_Z14f_14cf7dc_origP3Ctx", &f_14cf7dc_orig}, {"_Z14f_14cf288_origP3Ctx", &f_14cf288_orig}, {"_Z14f_14cf390_origP3Ctx", &f_14cf390_orig}, {"_Z14f_14cf3c0_origP3Ctx", &f_14cf3c0_orig}, {"_Z14f_14cf2a4_origP3Ctx", &f_14cf2a4_orig}, {"_Z14f_1293ce4_origP3Ctx", &f_1293ce4_orig}, {"_Z14f_1294004_origP3Ctx", &f_1294004_orig}, {"_Z14f_1294030_origP3Ctx", &f_1294030_orig}, {"_Z14f_129405c_origP3Ctx", &f_129405c_orig}, {"_Z14f_12940a0_origP3Ctx", &f_12940a0_orig}, {"_Z14f_12940f4_origP3Ctx", &f_12940f4_orig}, {"_Z14f_1294120_origP3Ctx", &f_1294120_orig}, {"_Z14f_1295b0c_origP3Ctx", &f_1295b0c_orig}, {"_Z13f_750404_origP3Ctx", &f_750404_orig}};
     int found = 0;
     for (auto& a : all) if (void* p = dlsym(lib, a.name)) { *a.to = (void (*)(Ctx* __restrict))p; found++; }
     g_game_ok = found == (int)std::size(all);
@@ -295,7 +399,26 @@ void hook_f_64b140(Ctx* __restrict c) {
     const u64 groups = c->x[0], registrar = c->x[1]; const u32 id = (u32)c->x[2];
     f_64b140_orig(c);
     const u32 of_the_game = (u32)call(c, 0x661abc) + 0xf;
-    more_clones(c, groups, registrar, id + of_the_game);
+    more_channels(c, registrar, more_clones(c, groups, registrar, id + of_the_game));
+}
+u32 gw_channels() { return g_crew > 10 ? 3 * 8 + kEveryMode : 3 * 6; }   // (how many more: patches_main.txt 5bd424)
+void hook_f_64b1e8(Ctx* __restrict c) {   // who reads the two lists' channels ("Result" to the manager's +0x1b0, "Player" to its +0x210)
+    const u64 m = c->x[1];
+    f_64b1e8_orig(c);
+    if (slots() <= 10) return;
+    more_room(m + 0x1b0); more_room(m + 0x210);
+    for (int w = 0; w < 2; w++) {
+        const u64 p = call(c, 0x170626c, 0x18);
+        call(c, 0x5bf5d0, p, m);
+        st64(p + 0x10, g_result_clone[w]);
+        push(m + 0x1b0, p);
+    }
+    for (int w = 0; w < 2; w++) {
+        const u64 p = call(c, 0x170626c, 0x58);
+        call(c, 0x1049894, p, m);
+        call(c, 0x104dbc4, p, g_player_clone[w]);
+        push(m + 0x210, p);
+    }
 }
 void hook_f_64b2d4(Ctx* __restrict c) {
     const u64 groups = c->x[0];
@@ -311,6 +434,12 @@ void hook_f_64b2d4(Ctx* __restrict c) {
             if (station) { if (own == i) call(c, 0x194521c, clone); else call(c, 0x1945298, clone, station); }
             if (station && !k) printf("[gwar] slot %d: %s\n", i, own == i ? "this machine" : "another machine");
         }
+    for (int w = 0; w < 2 && slots() > 10; w++) {
+        Scratch m(c);
+        st8(m.at, (u8)(10 + w));
+        if (const u64 station = call(c, 0x19f2bec, m.at))
+            for (const u64 p : g_extra[w]) { if (own == 10 + w) call(c, 0x194521c, p); else call(c, 0x1945298, p, station); }
+    }
 }
 void hook_f_715974(Ctx* __restrict c) {   // objects of the map: the others' events
     const u64 self = c->x[0];
@@ -396,6 +525,7 @@ void hook_f_1b3ec8(Ctx* __restrict c) {
     if (!f_1b3ec8_orig) return;
     const u32 scene = (u32)c->x[0];
     g_crew = 0; g_dummies = 0;
+    no_spares();
     if (scene != 1) { g_swap = 0; return f_1b3ec8_orig(c); }
     show("shift set up");
     swap_sheets(test_swap());
@@ -403,7 +533,7 @@ void hook_f_1b3ec8(Ctx* __restrict c) {
     int team[kSlots];
     for (int i = 0; i < kSlots; i++) { const u64 s = sheet(i); team[i] = s && ld8(s + 0x14) ? (int)ld32(s + 0x38) : -1; }
     f_1b3ec8_orig(c);
-    int crew = 0, first[4];
+    int crew = 0, last = 0, first[4];
     for (int i = 0; i < kSlots; i++) {
         if (team[i] != 0) continue;
         const u64 s = sheet(i);
@@ -413,9 +543,9 @@ void hook_f_1b3ec8(Ctx* __restrict c) {
             for (u64 o = 0x64; o < 0xcc; o++) st8(s + o, ld8(from + o));   // gear, ink tank, clothes
             st32(s + 0x38, 0);
         }
-        crew++;
+        crew++; last = i + 1;
     }
-    g_crew = crew;
+    g_crew = crew = std::max(crew, last);   // (somebody may have left before the start: a slot above with fewer players)
     if (crew > 4) show("crew of more than four");
 }
 
@@ -427,7 +557,7 @@ void hook_f_19f31a0(Ctx* __restrict c) {
 }
 
 // Salmon Run menu: the third button, "Online Lounge" (the phone app's lounges, which do not exist here), is Great War. It takes the way
-// of the first button (a crew with whoever comes), and the search asks for up to ten players instead of four. The server only puts
+// of the first button (a crew with whoever comes), and the search asks for up to twelve players instead of four. The server only puts
 // together players who ask for the same number, so these crews and the usual ones do not mix. (Attribute 4 of a session must not be used
 // for that: the game also draws the weapons from it.)
 // INKSPLASH_GREAT_WAR=0: the button of the original. =1: every search is a Great War (for tests).
@@ -438,6 +568,53 @@ static int gw_most() {   // players in a Great War
     return most;
 }
 static bool great_war() { return great_war_env() == 1 || g_great_war; }
+u32 gw_extra(int kind) { return (kind ? g_crew > 10 : great_war() && gw_most() > 10) ? 2 : 0; }   // (patches_main.txt "lim")
+u64 gw_side(u64 table, u32 which, u32 step, int kind) {   // (patches_main.txt "side": where slot 10 + which has its place; kind 0 in the twin, 1 zeros, 2 minus ones)
+    const u64 t = !kind ? twin_of(table) : g_crew > 10 && 2 * step <= kSpareSize ? spare(table, kind) : 0;
+    return t ? t + which * step : table;
+}
+void hook_f_1b2e64(Ctx* __restrict c) {   // the ten sheets of the players: two more
+    const u64 all = c->x[0];
+    st64(all + 0x58, 0); st64(all + 0x60, 0);
+    f_1b2e64_orig(c);
+    const Ctx keep = *c;
+    for (u32 i = 10; i < (u32)kSlots; i++) {
+        const u64 s = call(c, 0x170626c, kSheet);
+        call(c, 0x1b218c, s);
+        st32(s + 0x10, i);
+        st64(all + 8 + 8 * (u64)i, s);
+    }
+    *c = keep;
+}
+void hook_f_37a33c(Ctx* __restrict c) {   // a list of names (before the shift): ten entries of 0x138, +0xd50 how many, three lists of pointers to them
+    const u64 list = c->x[0];
+    f_37a33c_orig(c);
+    if (!gw_extra(0)) return;
+    const Ctx keep = *c;
+    c->x[0] = make_twin(list, 0xd58);
+    f_37a33c_orig(c);
+    for (u64 o : {0xc30, 0xc90, 0xcf0}) more_room(list + o);
+    *c = keep;
+}
+void hook_f_37a55c(Ctx* __restrict c) {   // it is emptied
+    const u64 list = c->x[0], twin = twin_of(list);
+    f_37a55c_orig(c);
+    if (!twin) return;
+    const Ctx keep = *c;
+    c->x[0] = twin;
+    f_37a55c_orig(c);
+    *c = keep;
+}
+void gw_board_empty(Ctx* c, u64 board) {   // the waiting screen's board: plates 10 and 11, after the game's ten (14d1020)
+    for (u64 i = 10; i < ld32(board + 8); i++) if (const u64 plate = ld64(ld64(board + 0x10) + 8 * i)) call(c, 0x19cfe84, plate, 0);
+}
+void hook_f_a27c50(Ctx* __restrict c) {   // the trails (of rollers and brushes): ten of 0x70 bytes from +0x28
+    f_a27c50_orig(c);
+    if (g_crew <= 10 || !c->x[0]) return;
+    const Ctx keep = *c;
+    call(c, 0xa27d14, make_twin(keep.x[0] + 0x28, 0x460));
+    *c = keep;
+}
 void hook_f_1491304(Ctx* __restrict c) {   // which button of the menu was chosen
     f_1491304_orig(c);
     const u32 button = (u32)c->x[0];
@@ -458,9 +635,9 @@ static void great_war_text(u64 file, u64 at, u64 end, bool title) {
     } else {
         const u32 two = ld32(at), four = ld32(at + 4);
         auto starts_with = [&](const char16_t* w) { return two == ((u32)w[0] | (u32)w[1] << 16) && (!w[2] || (u16)four == w[2]); };
-        text = starts_with(u"Jo") ? u"Jusqu'à 10 joueurs par partie !" : starts_with(u"Spr") ? u"Bis zu 10 in einer Schicht!" : starts_with(u"Spe") ? u"Tot 10 spelers per dienst!"
-             : starts_with(u"Ju") ? u"¡Hasta 10 en un turno!" : starts_with(u"Gi") ? u"Fino a 10 in un turno!" : starts_with(u"Иг") ? u"До 10 игроков в одной смене!"
-             : starts_with(u"友だ") ? u"最大10人でバイト！" : u"Up to 10 players in one shift!";
+        text = starts_with(u"Jo") ? u"Jusqu'à 12 joueurs par partie !" : starts_with(u"Spr") ? u"Bis zu 12 in einer Schicht!" : starts_with(u"Spe") ? u"Tot 12 spelers per dienst!"
+             : starts_with(u"Ju") ? u"¡Hasta 12 en un turno!" : starts_with(u"Gi") ? u"Fino a 12 in un turno!" : starts_with(u"Иг") ? u"До 12 игроков в одной смене!"
+             : starts_with(u"友だ") ? u"最大12人でバイト！" : u"Up to 12 players in one shift!";
     }
     if (text.size() > n) return;
     for (u64 i = 0; i < n; i++) st16(at + 2 * i, i < text.size() ? text[i] : 0);
@@ -673,8 +850,8 @@ void hook_f_73c6f4(Ctx* __restrict c) {   // each frame: state, egg and weapon o
 }
 
 // The waiting screen (page Mth_CoopMatch_00): four plates with names, "waiting for players" on the free ones. The board they belong to is
-// made for ten (the battles use it): +8 how many, +0x10 the plates. The page is made again for more plates, the rest of it hidden, and the
-// plates of all of them stand in two columns. patches_main.txt lets the board go through ten instead of four.
+// made for ten (the battles use it; twelve here): +8 how many, +0x10 the plates. The page is made again for more plates, the rest of it hidden, and the
+// plates of all of them stand in two columns. patches_main.txt lets the board go through twelve instead of four.
 namespace {
 u64 g_wait[kRows] = {};
 void each_wait(Ctx* c, u64 page, void (*f)(Ctx* c, u64 page)) {
@@ -717,6 +894,10 @@ void hook_f_14cf7dc(Ctx* __restrict c) {   // the waiting screen's pages are mad
         st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
         g_wait[r] = call(c, 0x14cf8b4, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
         if (g_wait[r]) call(c, 0x19c7574, g_wait[r], ld32(g_wait[0] + 0x218));
+    }
+    if (const u64 board = g_wait[0] ? ld64(g_wait[0] + 0x4e8) : 0; board && ld64(board + 0x10) && ld32(board + 8) == 10 && gw_extra(0)) {   // (room for twelve: patches_main.txt 14cfce0)
+        st64(ld64(board + 0x10) + 0x50, 0); st64(ld64(board + 0x10) + 0x58, 0);
+        st32(board + 8, (u32)kSlots);
     }
     printf("[gwar] the waiting screen: %llx %llx %llx\n", (unsigned long long)g_wait[0], (unsigned long long)g_wait[1], (unsigned long long)g_wait[2]);
     *c = keep;

@@ -333,7 +333,7 @@ func (w *Web) accountOf(pid uint64) *Account {
 // ---- crews of more than four (Great War). A result tells of four players at most: the others are found in what they sent themselves.
 
 const (
-	coopCrewMost   = 10
+	coopCrewMost   = 12
 	coopResultsGap = time.Minute // the crew's results arrive together
 )
 

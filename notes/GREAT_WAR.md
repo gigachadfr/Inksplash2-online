@@ -1,6 +1,6 @@
 # Great War: a Salmon Run with more than four players in one game
 
-Started and published on 2026-12-30, for up to ten players, as a first version: it was never played over the Internet before.
+Started and published on 2026-12-30, for up to ten players; up to twelve since 2026-12-31. A crew of five was played by real players.
 
 Goal: the "Online Lounge" button of Grizzco becomes "Great War", a shift with up to 12 players **in one game**, and the parts made
 for it can be used again for other modes. The server must not carry the matches: they stay between the players' machines, as in the
@@ -16,12 +16,12 @@ Everything below was seen on one PC (NVIDIA), with a local server.
 | Two real games in one shift, the second in **slot six**, four dummies between | works: a whole shift, three waves, won; both games agree on positions, state, power and golden eggs, quota |
 | **Ten real games** in one shift | works: a whole shift won, a shift lost, pay, "Again!"; the ten agree on players, eggs, quota and enemies (places within 0-56 units) |
 | Golden eggs taken / brought by any of the ten | works. Slots above four shared one "already asked" place in the egg: the second to ask got no answer and waited for ever. They have their own now (`gw_item_asked`, `gw_item_new`) |
-| "Great War" button in the Salmon Run menu, texts in the 8 languages | works (seen in English); the search asks for 1 to 10 players |
+| "Great War" button in the Salmon Run menu, texts in the 8 languages | works (seen in English); the search asks for 1 to 12 players |
 | "Again!" after a shift | works: both games form a crew again (tried with the usual search) |
 | Pay of a player above slot four | works |
-| Bar of the players, waiting screen, results | ten, with the game's own pages made several times (see "Pages") |
+| Bar of the players, waiting screen, results | twelve, with the game's own pages made several times (see "Pages") |
 | Cost of a host with nine others | about 303 kbit/s and 147 packets/s sent (measured on one PC, not on the Internet) |
-| 12 players | **not done**: the engine itself stops at ten (see "Beyond ten") |
+| **Twelve real games** in one shift (2026-12-31) | works: a whole shift won, the results page and the server have all twelve, the recording, "Again!"; the twelve agree on players, eggs and quota, places within 0-6 units, enemies within 0-51 (see "Eleven and twelve") |
 | Arrows to players who are down, line-up of the crew before the results | still four |
 | Windows | the Windows game under Wine and four Linux games in one shift: works. **Not seen on a real Windows PC** |
 | Installer | the update of an installation translates again and compiles 12 of the game's files, then the runtime |
@@ -109,6 +109,7 @@ gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and 
 
 - arrows to players who are down: the first four; the line-up before the results: the own player and three others
 - enemies' per-player tables (`6b9de4`, `6e9f24`, `6ea3d4`): slots above four count as the first
+- arrows, ink rings and a few interface parts of slots eleven and twelve: shared with the first player's (see "Eleven and twelve")
 - the host's counts of bosses beaten by each player (`745698` sends, `744fbc` reads): the first four only
 - weapons of a wave: four columns, shared (`slot & 3`)
 
@@ -117,15 +118,32 @@ gen.py now stops. A new hook goes in `setup.py` (GEN_HOOKS), `exports.txt`, and 
 1. What the players report: five or more machines over the Internet. Nothing else tells if the connections hold.
 2. Start places: read from the five maps and spread (`starts`); seen in the game on one map only.
 3. The phone, a real Windows PC.
-4. Twelve players.
 
-## Beyond ten
+## Eleven and twelve
 
-Ten is everywhere in the engine (sheets, clones, player lists, colours). Two ways, to choose after step 2:
+Ten is everywhere in the engine: sheets, clones, player lists, tables of ten in some 200 places. What was done (section "Crews of eleven
+and twelve" of `patches_main.txt`, `hle_greatwar.cpp`):
 
-- **widen the tables to 12 or 16**, as was done here for four to ten: the same work on many more places, a higher cost for each machine
-- **nearest players**: each machine shows ten at most, chosen by distance; the others are known by their numbers only. It costs a layer
-  between the slot and the machine, and then the number of players no longer depends on the engine. Fits "more complicated modes later".
+- **By default** a table that nobody touched gives slots ten and eleven the place of slot zero: the game itself does it for any number out
+  of range. It cannot crash, it can only share. So only what must be told apart was changed.
+- **Twins** (`make_twin`, `side STEP t`): a second object like the game's, whose places 0 and 1 are slots ten and eleven (lobby list, trails).
+- **Spare tables** (`side STEP z` zeros, `m` minus ones): two places beside a table, emptied when a shift is set up.
+- **`lim s` / `lim c`**: a comparison with ten becomes twelve (`s` while a Great War is searched for, `c` when the crew is above ten).
+- **Clones**: 74 more, made after all the others and only when the crew is above ten. A normal shift and a crew of up to ten send
+  exactly what they sent before.
+- **Two numberings mix players and objects of the map**, players below ten and objects from ten on: who is hit (`a17d08` to `a17e48`) and
+  the author of a hit (`b53410`, `b53418`). Objects start at twelve there in a crew above ten. The second was found by a crash: a fall
+  in the water is a hit by oneself, and slot eleven was looked up as an object that a shift does not have.
+- The search asks for 12 players at most: it never meets the crews of ten of the versions before.
+
+`csel` and branches on ten were read one by one in the whole game; what is left shares slot zero's place: `371080`, ink rings `fad468`
+`fad6b8` `fb7270`, `1003dbc`, `100c344`, `10e7050`, `117623c`, interface `1286904` `128691c` `1286934`, `12d84b8`, `728864` `728a28`,
+lists `14d0520` `14d05cc`.
+
+## Beyond twelve
+
+**Nearest players**: each machine shows twelve at most, chosen by distance; the others are known by their numbers only. It costs a layer
+between the slot and the machine, and then the number of players no longer depends on the engine.
 
 Cost: the host sends the enemies to everybody and everybody sends to everybody: about n x (n - 1) flows, 12 for four players, 90 for
-ten, 132 for twelve. This is the players' connections, not the server; it must be measured before promising 12.
+ten, 132 for twelve. This is the players' connections, not the server.

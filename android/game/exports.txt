@@ -44,3 +44,12 @@ _Z14hook_f_12940a0P3Ctx
 _Z14hook_f_12940f4P3Ctx
 _Z14hook_f_1294120P3Ctx
 _Z14hook_f_1295b0cP3Ctx
+_Z13hook_f_1b2e64P3Ctx
+_Z13hook_f_37a33cP3Ctx
+_Z13hook_f_37a55cP3Ctx
+_Z13hook_f_a27c50P3Ctx
+_Z13hook_f_64b1e8P3Ctx
+_Z7gw_sidemjji
+_Z8gw_extrai
+_Z11gw_channelsv
+_Z14gw_board_emptyP3Ctxm

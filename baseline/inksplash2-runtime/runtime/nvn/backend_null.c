@@ -30,3 +30,4 @@ uint64_t plat_now_ns(void) {
 int ui_run(void) { for (;;) Sleep(1000); }
 void vk_zombies_reap(void) {}
 int vk_shader_wrote_page(uint64_t addr) { (void)addr; return 0; }
+void vk_scene_step_set(void *n) { (void)n; }

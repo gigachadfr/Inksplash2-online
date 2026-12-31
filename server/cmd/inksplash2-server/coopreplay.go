@@ -5,7 +5,7 @@ package main
 //
 //	"COS1", u32 bytes of the recording, "RRGGBB RRGGBB" and three zeros, the recording ("COR1"), the ink ("INK1", or nothing)
 //
-// Every console records the whole crew (ten players at most: a Great War): one recording is enough for a shift. Kept as <data>/replays/coop/<n>.json, .cor and .ink; its
+// Every console records the whole crew (twelve players at most: a Great War): one recording is enough for a shift. Kept as <data>/replays/coop/<n>.json, .cor and .ink; its
 // address is /replay/<coopReplays + n>. The players' names come from the shift's results (coopresult.go), found when it is watched: the
 // one who sent it by the slot, the others by what they collected.
 

@@ -265,6 +265,15 @@ class Emitter:
                 code = self.insn(a, m, o, jt.get(a))
                 for k, *v in self.patches.get(a, ()):
                     if k == 'far': code = f'{{ const bool far_ = (s32)c->x[{v[0]}] >= {v[2]}; {code} if (far_) c->x[{v[1]}] = c->x[{v[1]}] + {v[3]}ull; }}'
+                    elif k == 'lim':   # (cmp of a player's slot with ten or nine)
+                        code, n_ = re.subn(r', 0x([9a])u(ll)?\);', lambda q: f', 0x{q[1]}u{q[2] or ""} + gw_extra({v[0]}));', code)
+                        if n_ != 1 or m not in ('cmp', 'subs'): sys.exit(f'patch {a:x}: not a cmp with nine or ten')
+                        code = f'{{ u32 gw_extra(int); {code} }}'
+                    elif k == 'side':  # (csel Xd, the slot's place, the table, lo)
+                        d_, a_, b_, cc = split_ops(o)
+                        if m != 'csel' or cc != 'lo' or not (d_ + a_ + b_).replace('x', '').isdigit(): sys.exit(f'patch {a:x}: not a csel of a table')
+                        code = (f'{{ u64 gw_side(u64, u32, u32, int); const u64 a_ = c->x[{a_[1:]}], b_ = c->x[{b_[1:]}]; {code} '
+                                f'if (a_ == b_ + {10 * v[0]} || a_ == b_ + {11 * v[0]}) c->x[{d_[1:]}] = gw_side(b_, a_ != b_ + {10 * v[0]}, {v[0]}, {v[1]}); }}')
                     elif k == 'before': code = f'{v[0]} {code}'
                     elif k == 'after': code = f'{code} {v[0]}'
             except (Unhandled, ValueError, KeyError, IndexError) as e:
@@ -1400,6 +1409,8 @@ def read_patches(path):
         rest = v[0] if v else ''
         if k == 'imm': v = tuple(int(x, 0) for x in rest.split())
         elif k == 'far': v = tuple(rest.split())
+        elif k == 'lim': v = ('sc'.index(rest),)
+        elif k == 'side': v = (int(rest.split()[0], 0), 'tzm'.index(rest.split()[1]))
         elif k in ('before', 'after'): v = (rest,)
         else: sys.exit(f'{path}:{n}: unknown patch {k}')
         out.setdefault(int(a, 16), []).append((k, *v))

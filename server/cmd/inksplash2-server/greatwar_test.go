@@ -154,7 +154,7 @@ func TestGreatWar(t *testing.T) {
 			t.Errorf("slot %d: %+v", i, p)
 		}
 	}
-	if _, err := decodeCoop(crewShift(0, 11, 11, 30)); err == nil {
-		t.Error("eleven players")
+	if _, err := decodeCoop(crewShift(0, 13, 13, 30)); err == nil {
+		t.Error("thirteen players")
 	}
 }

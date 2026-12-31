@@ -2,18 +2,21 @@
 //   imm OLD NEW            the number in a cmp / add / sub / mov
 //   far SLOT DST N EXTRA   an address computed from a player's slot (register x<SLOT>) into x<DST>: + EXTRA from slot N on
 //   before CODE, after CODE   C++ around the instruction (c: the registers)
+//   lim s|c                a slot compared with ten (or nine): twelve (eleven) in a Great War (s: the sheets) or in a crew above ten (c)
+//   side STEP t|z|m        csel of a slot's place in a table of ten, the table's first one for a slot out of it: the places of slots 10 and
+//                          11 are elsewhere (hle_greatwar.cpp gw_side; t in the table's twin, z in a table of zeros, m of minus ones)
 //
 // Great War (notes/GREAT_WAR.md): the numbers of a shift's players. CoopPlayerDirector (0xbc0 bytes) holds four entries of 0x114
-// bytes from +0x36c, other fields right after. Slots 4 to 9 get theirs at the object's end: 0xbc0 + (slot - 4) * 0x114, that is
+// bytes from +0x36c, other fields right after. Slots 4 to 11 get theirs at the object's end: 0xbc0 + (slot - 4) * 0x114, that is
 // 0x404 further than where the game's own computation would look.
-753fb4 imm 0xbc0 0x1268   // the object's size
-754510 before for (u64 i = 0; i < 6; i++) for (u64 o = 0; o < 0x114; o += 4) st32(c->x[22] + 0xbc0 + i * 0x114 + o, ld32(c->x[22] + 0x36c + o));   // new entries start as slot 0's
-// a second table, 4 pointers from +0xb68 (the arrow to a player who is down): slots 4 to 9 at 0x1238. Only the first four are drawn.
-754510 before for (u64 o = 0; o < 0x30; o += 8) st64(c->x[22] + 0x1238 + o, 0);
-73d978 far 8 9 4 0x6b0
-73d980 imm 4 10
-73e098 far 8 10 4 0x6b0
-73e09c imm 4 10
+753fb4 imm 0xbc0 0x14a0   // the object's size
+754510 before for (u64 i = 0; i < 8; i++) for (u64 o = 0; o < 0x114; o += 4) st32(c->x[22] + 0xbc0 + i * 0x114 + o, ld32(c->x[22] + 0x36c + o));   // new entries start as slot 0's
+// a second table, 4 pointers from +0xb68 (the arrow to a player who is down): slots 4 to 11 at 0x1460. Only the first four are drawn.
+754510 before for (u64 o = 0; o < 0x40; o += 8) st64(c->x[22] + 0x1460 + o, 0);
+73d978 far 8 9 4 0x8d8
+73d980 imm 4 12
+73e098 far 8 10 4 0x8d8
+73e09c imm 4 12
 // where an entry is computed
 707640 far 9 9 4 0x404
 71c718 far 9 9 4 0x404
@@ -52,62 +55,62 @@
 754ef0 far 1 8 4 0x404
 754f20 far 1 9 4 0x404
 // "slot <= 3" and "slot < 4"
-70762c imm 3 9
-71c70c imm 3 9
-724564 imm 3 9
-72f3a0 imm 3 9
-72fce8 imm 3 9
-7301b8 imm 3 9
-734300 imm 3 9
-73440c imm 3 9
-73c840 imm 3 9
-73d2f4 imm 3 9
-73d34c imm 3 9
-73d3d0 imm 3 9
-73d434 imm 3 9
-73d4b4 imm 3 9
-73d568 imm 3 9
-73e76c imm 3 9
-7501ec imm 3 9
-754ed8 imm 3 9
-754efc imm 3 9
-73c5d8 imm 4 10
-73d098 imm 4 10
-73d234 imm 4 10
-73d320 imm 4 10
-73d724 imm 4 10
-73d7a0 imm 4 10
-73db08 imm 4 10
-73dba8 imm 4 10
-73dd60 imm 4 10
-73def0 imm 4 10
-73def8 imm 4 10
-73e230 imm 4 10
-73e3c8 imm 4 10
-73fbf4 imm 4 10
-744e14 imm 4 10
-750274 imm 4 10
+70762c imm 3 11
+71c70c imm 3 11
+724564 imm 3 11
+72f3a0 imm 3 11
+72fce8 imm 3 11
+7301b8 imm 3 11
+734300 imm 3 11
+73440c imm 3 11
+73c840 imm 3 11
+73d2f4 imm 3 11
+73d34c imm 3 11
+73d3d0 imm 3 11
+73d434 imm 3 11
+73d4b4 imm 3 11
+73d568 imm 3 11
+73e76c imm 3 11
+7501ec imm 3 11
+754ed8 imm 3 11
+754efc imm 3 11
+73c5d8 imm 4 12
+73d098 imm 4 12
+73d234 imm 4 12
+73d320 imm 4 12
+73d724 imm 4 12
+73d7a0 imm 4 12
+73db08 imm 4 12
+73dba8 imm 4 12
+73dd60 imm 4 12
+73def0 imm 4 12
+73def8 imm 4 12
+73e230 imm 4 12
+73e3c8 imm 4 12
+73fbf4 imm 4 12
+744e14 imm 4 12
+750274 imm 4 12
 // Sums and resets written for four players, one after the other. Power eggs, golden eggs (the quota's count, all of the shift)
-73d210 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbc4 + i * 0x114));
-73d284 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
-73d2b4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbd0 + i * 0x114));
-73d5e4 before for (u64 i = 0; i < 6; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+73d210 before for (u64 i = 0; i < 8; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbc4 + i * 0x114));
+73d284 before for (u64 i = 0; i < 8; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
+73d2b4 before for (u64 i = 0; i < 8; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbd0 + i * 0x114));
+73d5e4 before for (u64 i = 0; i < 8; i++) c->x[8] = (u32)(c->x[8] + ld32(c->x[0] + 0xbcc + i * 0x114));
 // a new wave: golden eggs, weapon (carried eggs: hle_greatwar.cpp hook_f_73c3fc)
-73c3b0 before for (u64 i = 0, e = c->x[20] + 0xbc0; i < 6; i++, e += 0x114) { st32(e + 0xc, 0); st32(e + 0x100, ~0u); st32(e + 0x10c, 0); }
+73c3b0 before for (u64 i = 0, e = c->x[20] + 0xbc0; i < 8; i++, e += 0x114) { st32(e + 0xc, 0); st32(e + 0x100, ~0u); st32(e + 0x10c, 0); }
 // a new shift
-73e854 before for (u64 i = 0, e = c->x[19] + 0xbc0; i < 6; i++, e += 0x114) { for (u64 o = 0; o < 0x114; o += 4) st32(e + o, o >= 0x100 && o < 0x10c ? ~0u : 0); if (const u64 a = ld64(c->x[19] + 0x1238 + 8 * i)) { st64(a + 8, 0); st32(a + 0x10, 0); st64(a + 0x18, 0); } }
-// The network channels of a shift: room for ten players a group instead of four (made in hle_greatwar.cpp more_clones), and 18 more in all
-64b154 imm 0x28 0x58
-5bd424 before if ((u32)c->x[0]) c->x[0] += 18;
-// a player's numbers: slots 4 to 9 are read and sent by hle_greatwar.cpp
+73e854 before for (u64 i = 0, e = c->x[19] + 0xbc0; i < 8; i++, e += 0x114) { for (u64 o = 0; o < 0x114; o += 4) st32(e + o, o >= 0x100 && o < 0x10c ? ~0u : 0); if (const u64 a = ld64(c->x[19] + 0x1460 + 8 * i)) { st64(a + 8, 0); st32(a + 0x10, 0); st64(a + 0x18, 0); } }
+// The network channels of a shift: room for twelve players a group instead of four (made in hle_greatwar.cpp more_clones), and more in all
+64b154 imm 0x28 0x68
+5bd424 before { u32 gw_channels(); if ((u32)c->x[0]) c->x[0] += gw_channels(); }
+// a player's numbers: slots 4 to 11 are read and sent by hle_greatwar.cpp
 7453f4 after if ((s32)c->x[23] >= 4) c->x[24] = 0;
 744ddc after if ((s32)c->x[20] >= 4) c->x[19] = 0;
-// items: the host reads ten players' requests; the own requests of any slot go out. Objects of the map: the same.
-7004b8 imm 4 10
-700824 imm 3 9
-700838 imm 4 10
-715b58 imm 3 9
-715b6c imm 4 10
+// items: the host reads twelve players' requests; the own requests of any slot go out. Objects of the map: the same.
+7004b8 imm 4 12
+700824 imm 3 11
+700838 imm 4 12
+715b58 imm 3 11
+715b6c imm 4 12
 // the last request of each player for an item (the slots above four shared a place: a player waited for ever for an answer)
 7052dc after u64 gw_item_asked(u64, u32); if ((u32)ld32(c->x[23] + 0x480) >= 4) c->x[8] = gw_item_asked(c->x[20], (u32)ld32(c->x[23] + 0x480));
 7052ac before void gw_item_new(u64); gw_item_new(c->x[20]);
@@ -121,16 +124,195 @@
 74f280 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
 74f4b4 before void gw_own_in_four(Ctx*, u64, bool); lso<~0ull>(cx, lc_); gw_own_in_four(cx, c->x[29] - 0x88, false); lsi(cx, lc_);
 
-// The waiting screen: its board of names goes through ten plates instead of four (a plate that is not there is skipped)
-14cf2d4 after c->x[2] = 10;
-14cf370 after c->x[2] = 10;
-14ce29c after c->x[2] = 10;
+// The waiting screen: its board of names goes through ten plates (twelve in a Great War) instead of four (a plate that is not there is skipped)
+14cf2d4 after u32 gw_extra(int); c->x[2] = 10 + gw_extra(0);
+14cf370 after u32 gw_extra(int); c->x[2] = 10 + gw_extra(0);
+14ce29c after u32 gw_extra(int); c->x[2] = 10 + gw_extra(0);
 
 // What the game sends to the server after a shift (740904): the own player and the others, by their slots 0 to 3. A player above slot four was
 // not found: no name, no eggs, no weapons in the own results. When the last wave's sheet (*(sp + 0x28): four lines, +0x114 the slot; the own
 // player always on it, hook_f_73f994) has a slot above four, the four are its lines, in their order. Nothing changes otherwise.
-740e9c after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[11] = gw_line(c->x[11]); }
-740f98 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[8] = gw_line(c->x[8]); }
-740fe8 after { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n >= 0x1000 && c->x[22] < ld32(n)) { const u64 a = ld64(l); bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; } if (more) c->x[0] = ld32(ld64(a + 8 * c->x[22]) + 0x114); } }
-7410b4 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }
-7412bc after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 10; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }
+740e9c after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 12; if (o == slot) at = i; } return more ? at : slot; }; c->x[11] = gw_line(c->x[11]); }
+740f98 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 12; if (o == slot) at = i; } return more ? at : slot; }; c->x[8] = gw_line(c->x[8]); }
+740fe8 after { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n >= 0x1000 && c->x[22] < ld32(n)) { const u64 a = ld64(l); bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 12; } if (more) c->x[0] = ld32(ld64(a + 8 * c->x[22]) + 0x114); } }
+7410b4 after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 12; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }
+7412bc after { auto gw_line = [&](u64 slot) { const u64 n = ld64(c->sp + 0x38), l = ld64(c->sp + 0x28); if (n < 0x1000) return slot; const u64 a = ld64(l); u64 at = 99; bool more = false; for (u64 i = 0; i < ld32(n); i++) { const u32 o = ld32(ld64(a + 8 * i) + 0x114); more |= o >= 4 && o < 12; if (o == slot) at = i; } return more ? at : slot; }; c->x[10] = gw_line(c->x[10]); }
+
+// Crews of eleven and twelve. The game's own tables have ten places; a slot out of a table is given its first place, so nothing is written
+// outside of it, but two players share one. What was looked at and stays so: ink shots, sounds, lists of abilities.
+// How many machines a session may have (the network library: 32)
+39ccfc before c->x[8] = (c->x[8] & 0xffffffffull) | 12ull << 32;
+// The sheets of the players: twelve (made in hook_f_1b2e64)
+b8de4 imm 0x58 0x68
+1b30f4 before for (u64 o = 0x58; o < 0x68; o += 8) if (const u64 s = ld64(c->x[0] + o)) c->x[8] = (u32)(c->x[8] + ld8(s + 0x14));
+1b31e0 after for (u64 o = 0x58; o < 0x68; o += 8) if (const u64 s = ld64(c->x[22] + o)) st8(s + 0x14, 0);
+1b3088 after for (u64 o = 0x58; o < 0x68; o += 8) if (const u64 s = ld64(c->x[19] + o)) st8(s + 0x14, 0);
+c0c8 lim s
+b1510 lim s
+b24a0 lim s
+d2f28 lim s
+1b321c lim s
+1b3350 lim s
+1b3f68 lim s
+1b4094 lim s
+1b42d0 lim s
+1b43b4 lim s
+1b5c90 lim s
+30cc00 lim s
+373328 lim s
+373434 lim s
+376d10 lim s
+3780a4 lim s
+378430 lim s
+37876c lim s
+384e20 lim s
+390c80 lim s
+39394c lim s
+399c64 lim s
+5abd0c lim s
+5abfec lim s
+5acaac lim s
+7316b4 lim s
+734fc0 lim s
+7429f0 lim s
+751118 lim s
+75bfdc lim s
+763fd8 lim s
+cb77c4 lim s
+fab0d8 lim s
+fab368 lim s
+fe8d54 lim s
+10e66c0 lim s
+10e6728 lim s
+10e6c7c lim s
+10e7600 lim s
+10e76f0 lim s
+128bd1c lim s
+1306b00 lim s
+1419c98 lim s
+141bc90 lim s
+// The names of a crew before the shift (0xd58 bytes, ten entries of 0x138; its twin: hook_f_37a33c), and the board of the waiting screen
+14cfce0 imm 0x50 0x60
+14d1188 before void gw_board_empty(Ctx*, u64); lso<~0ull>(cx, lc_); gw_board_empty(cx, c->x[19]); lsi(cx, lc_);
+36cff8 lim s
+36d860 lim s
+36d8f0 lim s
+373e34 side 0x138 t
+373f0c side 0x138 t
+3740cc side 0x138 t
+3761e0 side 0x138 t
+36bc58 side 0x138 t
+37144c side 0x138 t
+375b60 side 0x138 t
+375b80 side 0x138 t
+375bac side 0x138 t
+37a6a0 side 0x138 t
+37a6c4 side 0x138 t
+37a6e4 side 0x138 t
+37a778 side 0x138 t
+37a798 side 0x138 t
+37a7e4 side 0x138 t
+37a824 side 0x138 t
+37a864 side 0x138 t
+37a920 side 0x138 t
+37aa14 side 0x138 t
+37aab4 side 0x138 t
+37aac4 side 0x138 t
+37ab50 side 0x138 t
+37ace4 side 0x138 t
+37ad08 side 0x138 t
+37ad30 side 0x138 t
+37ad64 side 0x138 t
+37ade0 side 0x138 t
+37ae04 side 0x138 t
+37ae2c side 0x138 t
+37ae60 side 0x138 t
+37aebc side 0x138 t
+37af14 side 0x138 t
+37af78 side 0x138 t
+37b000 side 0x138 t
+14cfe74 side 0x138 t
+14cfe7c side 0x138 t
+14d0684 side 0x138 t
+14d0724 side 0x138 t
+14d0bdc side 0x138 t
+// The channels every mode has (their twins: more_groups): what each player of the crew sends and what is read of it
+5bc2e0 side 8 t
+d691ec side 0x10 t
+d692b4 side 0x10 t
+dae5b4 side 0x10 t
+d9b780 side 0x10 t
+d9b920 side 0x10 t
+d9ba4c side 8 t
+d9bd18 side 8 t
+ea4b78 side 8 t
+ea4bec side 8 t
+ea4c60 side 8 t
+ea4cd4 side 8 t
+ea4eb0 side 8 t
+ea4b60 lim c
+ea4bd4 lim c
+ea4c48 lim c
+ea4cbc lim c
+ea4e98 lim c
+d69590 lim c
+d696c8 lim c
+dae8bc lim c
+d9bb3c lim c
+d9bdb8 lim c
+// (loops that work out the place themselves: x<I> the slot, x19 the group)
+d69480 after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[0] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+d6949c after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[24] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+d695a4 after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[8] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+d695c4 after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[20] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+dae79c after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[0] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+dae7b8 after if ((u32)c->x[23] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[25] = gw_side(c->x[19], (u32)c->x[23] - 10, 0x10, 0); }
+d9b9e4 after if ((u32)c->x[21] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[28] = gw_side(c->x[19], (u32)c->x[21] - 10, 0x10, 0); }
+d9bccc after if ((u32)c->x[21] >= 10) { u64 gw_side(u64, u32, u32, int); c->x[20] = gw_side(c->x[19], (u32)c->x[21] - 10, 0x10, 0); }
+// The trails of the rollers and brushes (ten of 0x70 bytes; their twin: hook_f_a27c50)
+a27f1c side 0x70 t
+a28064 side 0x70 t
+a28534 side 0x70 t
+// Which player a machine plays (own 0, the others -1), start places, handles of sounds and effects
+10e6c40 side 4 m
+10e7854 side 4 m
+febc40 side 4 m
+ff26d0 side 4 m
+a1efb8 side 0x30 z
+a1efcc side 0x30 z
+a20584 side 0x30 z
+a205f8 side 1 z
+a1167c side 4 z
+a116b8 side 4 z
+a14b90 side 0x10 z
+a14ba0 side 4 z
+a14c94 side 0x10 z
+a14d48 side 0x10 z
+a14f84 side 0x10 z
+a15144 side 0x10 z
+a15220 side 0x10 z
+1075474 side 0x20 z
+1075778 side 0x20 z
+1075868 side 0x20 z
+107595c side 0x20 z
+1075988 side 0x20 z
+10759cc side 0x20 z
+1079960 side 0x20 z
+1079aa8 side 0x20 z
+107552c side 0x10 z
+1075608 side 0x10 z
+107563c side 0x10 z
+// Who is hit, who hits: one numbering for players and objects of the map (a17d08 to a17e48), objects from ten on. From twelve on here.
+a17d54 lim c
+a17db8 lim c
+a17de4 before { u32 gw_extra(int); if ((u32)c->x[1] >= 10) c->x[1] = (u32)c->x[1] - gw_extra(1); }
+a17d20 after { u32 gw_extra(int); c->x[8] = (u32)(c->x[8] - gw_extra(1)); }
+a17d34 after { u32 gw_extra(int); c->x[8] = (u32)(c->x[8] - gw_extra(1)); }
+a17d84 after { u32 gw_extra(int); c->x[8] = (u32)(c->x[8] - gw_extra(1)); }
+a17dc4 after { u32 gw_extra(int); c->x[8] = (u32)(c->x[8] - gw_extra(1)); }
+a17e74 after { u32 gw_extra(int); c->x[0] = (u32)(c->x[0] + gw_extra(1)); }
+// The same for the author of a hit (a fall in the water: oneself): b53410 number of an object, b53418 back, below: "a player?"
+b53410 before { u32 gw_extra(int); c->x[0] = (u32)(c->x[0] + gw_extra(1)); }
+b53418 before { u32 gw_extra(int); c->x[0] = (u32)(c->x[0] - gw_extra(1)); }
+106aa4c lim c
+a12b30 lim c

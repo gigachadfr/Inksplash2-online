@@ -41,7 +41,7 @@ FILES = MANIFEST[OSKEY]['files']
 # game functions the runtime wraps (gen.py --hook; runtime hook_f_<addr>, hle_online.cpp): 36e150 is the online matching
 # sequence's cMatching state (matchmaking countdown), f4448c the Square's people lists (plaza posts of recent players); the others are
 # the Great War's (hle_greatwar.cpp), with the changes of tools/recomp/patches_main.txt. android.py gives the same list to the phone
-GEN_HOOKS = '36e150,f4448c,1b3ec8,64b140,64b2d4,715974,7003e8,36aa74,73c3fc,73f994,1491304,1745278,750404,1299190,128e57c,73c6f4,1298b08,1298b1c,14cf7dc,14cf288,14cf390,14cf3c0,14cf2a4,1293ce4,1294004,1294030,129405c,12940a0,12940f4,1294120,1295b0c'
+GEN_HOOKS = '36e150,f4448c,1b3ec8,64b140,64b2d4,715974,7003e8,36aa74,73c3fc,73f994,1491304,1745278,750404,1299190,128e57c,73c6f4,1298b08,1298b1c,14cf7dc,14cf288,14cf390,14cf3c0,14cf2a4,1293ce4,1294004,1294030,129405c,12940a0,12940f4,1294120,1295b0c,1b2e64,37a33c,37a55c,a27c50,64b1e8'
 
 CACHE = WORK = OUT = GAME_DIR = INSTALL = None
 INPUTS = {}          # --keys / --title-keys / --base / --update / --dlc
