@@ -622,10 +622,12 @@ void hook_f_1299190(Ctx* __restrict c) {   // the shift's pages are made (x0: wh
         Scratch m(c);
         st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
         g_page[r] = call(c, 0x129956c, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
-        if (g_page[r]) call(c, 0x19c7574, g_page[r], ld32(all + 0xd4));
+        // (+0x3ec: its place in the pile. The page has buttons, the special and the two signals: the uppermost page takes them, so the copies
+        // stand below the game's own)
+        if (g_page[r]) { call(c, 0x19c7574, g_page[r], ld32(all + 0xd4)); st32(g_page[r] + 0x3ec, ld32(g_page[0] + 0x3ec) - 20 + (u32)r); }
         st32(m.at, ld32(all + 0xd0)); st32(m.at + 4, 0);
         g_result[r] = call(c, 0x129a264, ld64(all + 0x30), ld64(0x7102cfe340ull), m.at);
-        if (g_result[r]) { call(c, 0x19c7574, g_result[r], ld32(all + 0xd4)); st32(g_result[r] + 0x3ec, ld32(g_result[0] + 0x3ec) - 20 + (u32)r); }   // (+0x3ec: its place in the pile; the game's stays above, its pay window goes over them)
+        if (g_result[r]) { call(c, 0x19c7574, g_result[r], ld32(all + 0xd4)); st32(g_result[r] + 0x3ec, ld32(g_result[0] + 0x3ec) - 20 + (u32)r); }   // (the game's stays above here too: its pay window goes over them)
     }
     printf("[gwar] pages of the shift, the bars: %llx %llx %llx, the results: %llx %llx %llx\n", (unsigned long long)g_page[0], (unsigned long long)g_page[1], (unsigned long long)g_page[2],
            (unsigned long long)g_result[0], (unsigned long long)g_result[1], (unsigned long long)g_result[2]);
