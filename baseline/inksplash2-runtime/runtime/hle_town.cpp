@@ -231,7 +231,8 @@ struct Puppet {
     u64 squid, ctl; bool octo;               // the squid's model and what plays its animations
     int setup; bool squid_now; int anim;     // rev: of the sheet it wears, 0 or less: still its own
     Move at;
-    std::vector<u64> old; u64 old_body;      // what it wore before, hidden once it has the rest on
+    float turned = 0;
+    std::vector<u64> old; u64 old_body = 0;  // what it wore before, hidden once it has the rest on
 };
 std::vector<Puppet> g_pup;
 Puppet* puppet(u64 npc) { for (auto& p : g_pup) if (p.npc == npc) return &p; return nullptr; }
@@ -353,7 +354,7 @@ Puppet* take(const Peer& who, const std::vector<u64>& all) {
         if (s > score) { score = s; pick = n; }
     }
     if (!pick) return best;
-    g_pup.push_back({pick, -1, -1, 0, 0, false, 0, false, -1, {}, {}, 0});
+    g_pup.push_back({pick, -1, -1, 0, 0, false, 0, false, -1, {}, 0, {}, 0});
     return &g_pup.back();
 }
 // The squid (or the octopus) of a puppet, made like the phone that some of them hold (0xf47170), and drawn where that is (+0xaf0)
@@ -408,7 +409,7 @@ void people(Ctx* c) {
         const u64 id = ld64(n + 0x5e8 + 0x138), key = ld64(n + 0x5e8 + 0x140);
         if ((!id && !key) || puppet(n) || talking(n)) continue;
         for (auto& w : g_peers) if (w.here && ((id && w.id() == id) || (key && w.key() == key))) {
-            st32(n + 0x5e8 + 0x30, kMark); g_pup.push_back({n, -1, 0, 0, 0, false, 0, false, -1, {}, {}, 0});
+            st32(n + 0x5e8 + 0x30, kMark); g_pup.push_back({n, -1, 0, 0, 0, false, 0, false, -1, {}, 0, {}, 0});
             if (g_talk) printf("[town] character %llx hidden: here for real\n", (unsigned long long)n);
             break;
         }
@@ -423,7 +424,11 @@ void drive(Ctx* c, Puppet& p) {
     }
     const bool gone = p.place < 0 || p.setup;
     stf(npc + 0x39c, p.at.x); stf(npc + 0x3a0, gone ? -900 : p.at.y); stf(npc + 0x3a4, p.at.z);
-    const float cy = cosf(p.at.yaw), sy = sinf(p.at.yaw), r[9] = {cy, 0, -sy, 0, 1, 0, sy, 0, cy};
+    // (looked at with the A button and standing: turned to us, like the fake ones; as soon as they move, their own way again)
+    const u64 t = ld64(npc + 0x8f0); const bool still = talking(npc) && p.at.anim == 0 && !p.at.squid;
+    p.turned = std::clamp(p.turned + (still ? 0.1f : -0.2f), 0.f, 1.f);
+    const float to = atan2f(ldf(t + 0x18c + 24), ldf(t + 0x18c + 32)), yaw = p.turned > 0 ? p.at.yaw + std::remainder(to - p.at.yaw, (float)(2 * M_PI)) * p.turned : p.at.yaw;
+    const float cy = cosf(yaw), sy = sinf(yaw), r[9] = {cy, 0, -sy, 0, 1, 0, sy, 0, cy};
     for (int i = 0; i < 9; i++) stf(npc + 0x378 + 4 * (u64)i, r[i]);
     st32(npc + 0x580, 0); st32(npc + 0x588, 0);                          // (its own walk)
     if (gone || ld32(npc + 0x7d0) != 4 || !ctl) return;
