@@ -573,5 +573,6 @@ func (w *Web) openApp(data string) {
 	w.guard = openGuard(data)
 	w.telemetry = &telemetryStore{dir: filepath.Join(data, "telemetry")}
 	w.chat = openChat(w, data)
+	w.towns = openTowns(w)
 	w.mods = openMods(filepath.Join(data, "mods"))
 }

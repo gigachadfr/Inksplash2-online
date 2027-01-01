@@ -65,7 +65,8 @@ type Web struct {
 	guard      *saveGuard      // edited saves (saveguard.go)
 	telemetry  *telemetryStore // (telemetry.go)
 	chat       *chatHub        // (chat.go)
-	mods       *modStore       // (mods.go)
+	towns      *townHub
+	mods       *modStore // (mods.go)
 }
 
 type device struct {
@@ -156,6 +157,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 			return
 		}
 		w.chat.serve(rw, r)
+	})
+	mux.HandleFunc("GET "+townPath, func(rw http.ResponseWriter, r *http.Request) { // (town.go)
+		if w.towns == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.towns.serve(rw, r)
 	})
 	mux.HandleFunc("GET "+chatPath+"/media", func(rw http.ResponseWriter, r *http.Request) { // (chatsign.go)
 		if w.chat == nil {

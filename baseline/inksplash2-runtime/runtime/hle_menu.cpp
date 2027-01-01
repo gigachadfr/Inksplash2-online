@@ -72,6 +72,7 @@ static const std::vector<Row>& rows() {
         {"INKSPLASH_VOLUME", LV_VOLUME, K_SLIDER, OT_VOLUME, OT_VOLUME_H, {}, 0, 2, 0.05f, "%.0f %%", 100},
         {"INKSPLASH_CHAT", LV_CHAT, K_CHOICE, OT_CHAT, OT_CHAT_H,
          {{"0", 0, OT_OFF, nullptr}, {"1", 1, OT_CHAT_TEXT, nullptr}, {"2", 2, OT_CHAT_GIFS, nullptr}}, 0, 0, 0, "", 1},
+        {"INKSPLASH_TOWN", LV_TOWN, K_TOGGLE, OT_TOWN, OT_TOWN_H, {}, 0, 0, 0, "", 1},
     };
     return v;
 }
@@ -148,6 +149,7 @@ static struct SettingsLoad {
         g_live[LV_RUMBLE] = std::min(4.0f, std::max(0.0f, num("INKSPLASH_RUMBLE", 1)));
         g_live[LV_VOLUME] = num("INKSPLASH_VOLUME", 1);
         g_live[LV_CHAT] = num("INKSPLASH_CHAT", 2);
+        g_live[LV_TOWN] = on("INKSPLASH_TOWN", false);
         if (n) printf("[settings] %d from %s\n", n, settings_path().c_str());
     }
 } g_settings_load;

@@ -12,6 +12,7 @@ enum OsdText {
     OT_CHAT, OT_CHAT_H, OT_CHAT_TEXT, OT_CHAT_GIFS, OT_CHAT_ALL, OT_CHAT_MATCH, OT_CHAT_N, OT_CHAT_SAY, OT_CHAT_SAY_MATCH, OT_CHAT_WAIT, OT_CHAT_SIGN, OT_CHAT_EMPTY, OT_CHAT_SLOW, OT_CHAT_SILENCED, OT_CHAT_BAD, OT_CHAT_MUTE, OT_CHAT_SHOW, OT_CHAT_MUTED, OT_CHAT_DEL, OT_CHAT_SILENCE, OT_CHAT_NEW, OT_CHAT_HINT, OT_GIF_FAVS, OT_GIF_NONE, OT_GIF_OFF, OT_GIF_NOFAV, OT_GIF_PASTE, OT_GIF_ADDED, OT_GIF_FAV, OT_GIF_UNFAV,   // (hle_chat.cpp)
     OT_SAVE_FIXED,   // (hle_saveguard.cpp)
     OT_MODS, OT_MODS_ALL, OT_MODS_ALL_H, OT_MODS_NONE, OT_MODS_BY,   // (%s: who made it, %d: how many sounds)
+    OT_TOWN, OT_TOWN_H,   // (hle_town.cpp)
     OT_COUNT
 };
 static const char* const kOsdText[OT_COUNT][8] = {
@@ -167,4 +168,9 @@ static const char* const kOsdText[OT_COUNT][8] = {
      "Моды не установлены. Добавить их можно на странице «Моды» в лаунчере.", "MODはまだありません。ランチャーの「MOD」ページで追加できます。"},
     {"Par %s · sons remplacés : %d", "By %s · sounds replaced: %d", "Von %s · ersetzte Töne: %d", "Di %s · suoni sostituiti: %d", "De %s · sonidos reemplazados: %d", "Van %s · vervangen geluiden: %d",
      "Автор: %s · заменено звуков: %d", "作者：%s · 差しかえた音：%d"},
+    {"Place en ligne", "Online Square", "Platz online", "Piazza online", "Plaza en línea", "Plein online", "Площадь онлайн", "オンライン広場"},
+    {"Croiser les autres joueurs en direct sur la place, 12 au plus. Il faut être connecté.", "Meet the other players live in the Square, 12 at most. You have to be signed in.",
+     "Die anderen Spieler live auf dem Platz treffen, höchstens 12. Du musst angemeldet sein.", "Incontra gli altri giocatori dal vivo nella piazza, 12 al massimo. Devi aver effettuato l'accesso.",
+     "Encuentra a los demás jugadores en directo en la plaza, 12 como máximo. Hay que iniciar sesión.", "Kom de andere spelers live tegen op het plein, hoogstens 12. Je moet ingelogd zijn.",
+     "Встречайте других игроков на площади в реальном времени, не больше 12. Нужно войти в аккаунт.", "広場でほかのプレイヤーとリアルタイムに会えます（最大12人）。ログインが必要です。"},
 };

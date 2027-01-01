@@ -18,6 +18,7 @@ enum {
     LV_VOLUME,        // INKSPLASH_VOLUME
     LV_POTATO,        // INKSPLASH_POTATO: the costly effects are left out (nvn/vulkan/exec.c potato_skips)
     LV_CHAT,          // INKSPLASH_CHAT: 0 off, 1 text only, 2 with GIFs
+    LV_TOWN,          // INKSPLASH_TOWN: the other players in the Square (hle_town.cpp)
     LV_COUNT
 };
 #ifdef __cplusplus
