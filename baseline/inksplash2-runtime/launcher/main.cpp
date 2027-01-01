@@ -70,7 +70,7 @@ const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) { return 
 
 #ifdef INKSPLASH_DEV_BUILD
 // --script FILE (development builds only): plays clicks and keys in a real launcher, for the tests. One order a line:
-// pick ID FILE|FILE (the answer of a file dialog) | wait MS | click X Y | move X Y | scroll DY | text T | key NAME | shot FILE.png | go PAGE [ID [TAB]] | close | quit
+// pick ID FILE|FILE (the answer of a file dialog) | wait MS | click X Y | move X Y | scroll DY | text T | key NAME | shot FILE.png | go PAGE [ID [TAB]] | size W H | close | quit
 static vector<string> g_script;
 static size_t g_script_at = 0;
 static Uint64 g_script_next = 0;
@@ -152,6 +152,10 @@ static void script_step() {
         e.drop.windowID = SDL_GetWindowID(g_win);
         e.drop.data = keep.c_str();
         SDL_PushEvent(&e);
+    } else if (c == "size") {
+        int w = 1280, h = 800;
+        sscanf(a.c_str(), "%d %d", &w, &h);
+        SDL_SetWindowSize(g_win, w, h);
     } else if (c == "shot") g_script_shot = a;
     else if (c == "close") {
         e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;

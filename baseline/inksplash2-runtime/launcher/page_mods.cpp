@@ -1,12 +1,16 @@
 // The mods: sounds of the game replaced (modlib.h, ../runtime/hle_mods.cpp). Three tabs: those of this PC, those the players share
 // (server: mods.go), and making one: choose a sound of the game, give a file, listen, save, send it.
-// Route: tab "" / "all" / "make" / "pick" (the game's sounds, to choose one); id: a shared mod's page.
+// Route: tab "" / "all" / "make" / "pick" (the game's sounds, to choose some); id: a shared mod's page.
+// One file may replace several sounds: in the draft it is one entry, in the mod its sounds name the same file.
 #include "shell.h"
 #include "modlib.h"
+#include "sound_names.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace {
 ImVec4 white(float a = 1) { return ImVec4(1, 1, 1, a); }
@@ -20,9 +24,9 @@ string secs(double s) {
 uint64_t id_num(const string& s) { return strtoull(s.c_str(), nullptr, 16); }
 
 // the kinds of sounds, from the names the game gives them
-enum Kind { S_ALL, S_HEARD, S_MUSIC, S_WEAPON, S_VOICE, S_UI, S_STEP, S_OTHER, S_COUNT };
-const char* const kKind[] = {"mods.k_all", "mods.k_heard", "mods.k_music", "mods.k_weapon", "mods.k_voice", "mods.k_ui", "mods.k_step", "mods.k_other"};
-const char* const kKindIcon[] = {ICO_LIST, ICO_CLOCK, ICO_MUSIC_NOTES, ICO_SWORD, ICO_MEGAPHONE, ICO_MONITOR, ICO_SNEAKER, ICO_WAVEFORM};
+enum Kind { S_ALL, S_HEARD, S_MUSIC, S_WEAPON, S_VOICE, S_UI, S_STEP, S_OTHER, S_CHOSEN, S_COUNT };
+const char* const kKind[] = {"mods.k_all", "mods.k_heard", "mods.k_music", "mods.k_weapon", "mods.k_voice", "mods.k_ui", "mods.k_step", "mods.k_other", "mods.k_chosen"};
+const char* const kKindIcon[] = {ICO_LIST, ICO_CLOCK, ICO_MUSIC_NOTES, ICO_SWORD, ICO_MEGAPHONE, ICO_MONITOR, ICO_SNEAKER, ICO_WAVEFORM, ICO_CHECK};
 Kind kind_of(const string& n) {
     const auto has = [&](std::initializer_list<const char*> l) { for (const char* x : l) if (n.find(x) != string::npos) return true; return false; };
     if (starts_with(n, "STRM_") || starts_with(n, "Jingle")) return S_MUSIC;
@@ -122,12 +126,21 @@ void import_file(const string& f) {
 }
 
 // ---------------------------------------------------------------- the draft: a mod being made
+struct DraftFor {                 // a sound of the game this file replaces
+    string name;
+    float gain = 1;               // as loud as that one
+    bool measured = false;
+};
 struct DraftSound {
-    string name, from;            // the game's name; the player's file
+    unsigned uid = 0;
+    vector<DraftFor> to;          // never empty; a sound of the game is in one entry only
+    string from;                  // the player's file
     vector<uint8_t> qoa;
     PcmRef pcm;
-    float gain = 1, vol = 1;      // gain: as loud as the original; vol: the player's own choice over it
-    bool loops = false, exact = false, busy = false, measured = false;
+    double loud = -1;             // pcm's own loudness, once measured
+    float vol = 1;                // the player's own choice over the gains
+    bool loops = false, exact = false, busy = false, measuring = false;
+    bool kept = false;            // read from a mod, where gain and volume are one number: taken apart when an original has been measured
     float a = 0, b = 0;           // the loop, in seconds
     unsigned turn = 0;
     float len() const { return pcm && pcm->rate ? (float)pcm->samples() / (float)pcm->rate : 0; }
@@ -141,55 +154,131 @@ struct Draft {
     bool changed = false;
 } g_d;
 unsigned g_turn = 1;
-string g_pick_for;                // the game's sound a file is being chosen for
+std::set<string> g_sel;           // the sounds chosen in the list
+unsigned g_pick_uid = 0;          // the entry whose sounds are being chosen; 0: for a new one
+vector<string> g_give_names;      // what the file being chosen is for: new ones, or
+unsigned g_give_uid = 0;          // an entry that gets another file
 bool g_sending = false;
 
-DraftSound* draft_sound(const string& name) { for (auto& s : g_d.s) if (s.name == name) return &s; return nullptr; }
-void draft_clear() { g_d = Draft(); sound_stop(); }
-void loudness(const string& name) {   // as loud as the original, once both are known
-    const SndInfo* g = game_sound(name);
-    DraftSound* s = draft_sound(name);
-    if (!g || !s || !s->pcm) return;   // (asked again when the game's sounds have been read: tab_make)
-    s->loops = g->loop;
-    s->measured = true;
+template <class C, class F> void drop_if(C& c, F f) { c.erase(std::remove_if(c.begin(), c.end(), f), c.end()); }
+DraftSound* draft_by(unsigned uid) { for (auto& s : g_d.s) if (s.uid == uid) return &s; return nullptr; }
+DraftSound* draft_sound(const string& name) { for (auto& s : g_d.s) for (auto& t : s.to) if (t.name == name) return &s; return nullptr; }
+int draft_count() { int n = 0; for (auto& s : g_d.s) n += (int)s.to.size(); return n; }
+void draft_clear() { g_d = Draft(); g_sel.clear(); g_pick_uid = 0; sound_stop(); }
+void draft_detach(const std::set<string>& names, unsigned but) {   // these leave the other entries
+    for (auto& s : g_d.s) if (s.uid != but) drop_if(s.to, [&](auto& t) { return names.count(t.name) > 0; });
+    drop_if(g_d.s, [](auto& s) { return s.to.empty(); });
+}
+void measure(unsigned uid) {   // as loud as the originals, once both are known (asked again until then: tab_make)
+    DraftSound* s = draft_by(uid);
+    const SoundIndex* ix = game_sounds();
+    if (!s || !ix || !s->pcm || s->busy || s->measuring) return;
+    s->loops = std::any_of(s->to.begin(), s->to.end(), [](auto& t) { const SndInfo* g = game_sound(t.name); return g && g->loop; });
+    vector<std::pair<string, const SndInfo*>> todo;
+    for (auto& t : s->to) {
+        if (t.measured != s->kept) continue;   // (of a mod that was read, one is enough)
+        if (const SndInfo* g = game_sound(t.name)) todo.push_back({t.name, g});
+        else t.measured = true;
+        if (s->kept && !todo.empty()) break;
+    }
+    if (todo.empty()) { s->kept = false; return; }
+    s->measuring = true;
     const unsigned turn = s->turn;
     const PcmRef mine = s->pcm;
-    const SoundIndex* ix = game_sounds();
+    const double loud = s->loud;
     background([=]() -> std::function<void()> {
-        const double a = pcm_loudness(pcm_of_game(*ix, *g)), b = pcm_loudness(*mine);
-        const float k = a > 0 && b > 0 ? (float)std::clamp(a / b, 0.05, 4.0) : 1.f;
-        return [=] { if (DraftSound* d = draft_sound(name); d && d->turn == turn) { if (d->gain < 0) d->vol = std::clamp(d->vol / k, 0.f, 3.f); d->gain = k; } };
+        const double b = loud >= 0 ? loud : pcm_loudness(*mine);
+        std::map<string, float> k;
+        for (auto& [n, g] : todo) { const double a = pcm_loudness(pcm_of_game(*ix, *g)); k[n] = a > 0 && b > 0 ? (float)std::clamp(a / b, 0.05, 4.0) : 1.f; }
+        return [=] {
+            DraftSound* d = draft_by(uid);
+            if (!d || d->turn != turn) return;
+            d->measuring = false, d->loud = b;
+            if (d->kept) {
+                d->kept = false;
+                for (auto& t : d->to) if (t.name == k.begin()->first && t.gain > 0) {
+                    const float f = k.begin()->second / t.gain;
+                    for (auto& o : d->to) o.gain *= f;
+                    d->vol = std::clamp(d->vol / f, 0.f, 3.f);
+                    break;
+                }
+            } else for (auto& t : d->to) if (const auto i = k.find(t.name); i != k.end()) t.gain = i->second, t.measured = true;
+        };
     });
 }
-void give_file(const string& name, const string& path) {
-    if (name.empty()) return;
-    DraftSound* s = draft_sound(name);
-    if (!s) { g_d.s.emplace_back(); s = &g_d.s.back(); s->name = name; }
-    s->busy = true;
-    s->turn = ++g_turn;
-    if (const SndInfo* g = game_sound(name)) s->loops = g->loop;
-    const unsigned turn = s->turn;
+void give_file(unsigned uid, const string& path) {   // to an entry
+    DraftSound* s = draft_by(uid);
+    if (!s) return;
+    s->busy = true, s->measuring = false;
+    const unsigned turn = s->turn = ++g_turn;
     background([=]() -> std::function<void()> {
         string error;
         auto p = std::make_shared<Pcm>(pcm_from_file(path, error));
         auto q = std::make_shared<vector<uint8_t>>();
         if (error.empty()) *q = qoa::encode(p->s.data(), p->samples(), p->ch, p->rate);
         return [=] {
-            DraftSound* d = draft_sound(name);
+            DraftSound* d = draft_by(uid);
             if (!d || d->turn != turn) return;
             d->busy = false;
             if (!error.empty()) {
                 toast(TK_BAD, T(error.c_str()));
-                if (d->qoa.empty()) g_d.s.erase(std::find_if(g_d.s.begin(), g_d.s.end(), [&](auto& x) { return x.name == name; }));
+                if (d->qoa.empty()) drop_if(g_d.s, [&](auto& x) { return x.uid == uid; });
                 return;
             }
             d->from = path_str(u8path(path).filename());
-            d->pcm = p, d->qoa = std::move(*q);
-            d->gain = 1, d->vol = 1, d->exact = false, d->measured = false, d->a = 0, d->b = d->len();
+            d->pcm = p, d->qoa = std::move(*q), d->loud = -1;
+            d->vol = 1, d->exact = d->kept = false, d->a = 0, d->b = d->len();
+            std::set<string> names;
+            for (auto& t : d->to) t.gain = 1, t.measured = false, names.insert(t.name);
+            draft_detach(names, uid);   // (only now: a file that cannot be read changes nothing)
             g_d.changed = true;
-            loudness(name);
+            measure(uid);
         };
     });
+}
+void give_new(const vector<string>& names, const string& path) {
+    if (names.empty()) return;
+    if (DraftSound* s = draft_sound(names[0]); s && names.size() == 1 && s->to.size() == 1) { give_file(s->uid, path); return; }
+    DraftSound x;
+    x.uid = ++g_turn;
+    for (auto& n : names) x.to.push_back({n});
+    g_d.s.push_back(x);
+    give_file(x.uid, path);
+}
+void ask_file() { pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;oga;opus;aif;aiff", false, plat::home_dir()); }
+bool file_given() {
+    vector<string> got;
+    if (!picked("mods_file", got) || got.empty()) return false;
+    if (g_give_uid) give_file(g_give_uid, got[0]);
+    else give_new(g_give_names, got[0]);
+    g_give_uid = 0, g_give_names.clear();
+    return true;
+}
+void open_pick(unsigned uid) {   // the list; uid: to choose what this entry replaces
+    g_sel.clear();
+    g_pick_uid = uid;
+    if (const DraftSound* s = draft_by(uid)) for (auto& t : s->to) g_sel.insert(t.name);
+    go(PG_MODS, 0, "pick");
+}
+bool pick_fits() {   // a mod has room for them
+    std::set<string> all = g_sel;
+    for (auto& s : g_d.s) if (!g_pick_uid || s.uid != g_pick_uid) for (auto& t : s.to) all.insert(t.name);
+    if (all.size() <= (size_t)ModPack::kMaxSounds) return true;
+    toast(TK_BAD, TF("mods.err_most", (int)ModPack::kMaxSounds));
+    return false;
+}
+void pick_apply() {   // what the entry replaces from now on
+    DraftSound* s = draft_by(g_pick_uid);
+    if (!s || g_sel.empty()) return;
+    vector<DraftFor> to;
+    std::set<string> left = g_sel;
+    for (auto& t : s->to) if (left.erase(t.name)) to.push_back(t);
+    for (auto& n : left) to.push_back({n});
+    s->to = to;
+    if (s->measuring) s->measuring = false, s->turn = ++g_turn;
+    draft_detach(g_sel, g_pick_uid);
+    g_d.changed = true;
+    measure(g_pick_uid);
 }
 void draft_open(const LocalMod& m) {
     draft_clear();
@@ -200,49 +289,56 @@ void draft_open(const LocalMod& m) {
     snprintf(g_d.name, sizeof g_d.name, "%s", p.name.c_str());
     snprintf(g_d.about, sizeof g_d.about, "%s", p.about.c_str());
     if (p.icon_size) g_d.icon.assign(d->begin() + (long)p.icon_at, d->begin() + (long)(p.icon_at + p.icon_size)), g_d.icon_n = (int)++g_turn;
+    std::map<std::array<size_t, 4>, unsigned> known;   // (the sounds that share a file and its loop: one entry)
     for (auto& s : p.sounds) {
+        unsigned& uid = known[{(size_t)s.at, (size_t)s.size, (size_t)s.loop_start, (size_t)s.loop_end}];
+        if (DraftSound* w = draft_by(uid)) {
+            w->to.push_back({s.name, w->vol > 0 ? (float)s.gain / w->vol : 1, true});
+            continue;
+        }
         DraftSound x;
-        x.name = s.name;
+        x.uid = uid = ++g_turn;
+        x.to.push_back({s.name, 1, true});
         x.qoa.assign(d->begin() + (long)s.at, d->begin() + (long)(s.at + s.size));
-        x.gain = -1, x.vol = s.gain;   // (what is kept is the two together: taken apart when the original has been measured)
+        x.vol = (float)s.gain, x.kept = true;
         x.busy = true;
         x.turn = ++g_turn;
-        const SndInfo* g = game_sound(s.name);
-        x.loops = g && g->loop;
         const float ls = (float)s.loop_start, le = (float)s.loop_end;
-        const string name = s.name;
-        const unsigned turn = x.turn;
+        const unsigned id = x.uid, turn = x.turn;
         g_d.s.push_back(x);
         background([=]() -> std::function<void()> {
             auto pcm = std::make_shared<const Pcm>(pcm_from_qoa(d->data() + s.at, s.size));
             return [=] {
-                DraftSound* w = draft_sound(name);
+                DraftSound* w = draft_by(id);
                 if (!w || w->turn != turn) return;
                 w->busy = false, w->pcm = pcm;
                 const float rate = (float)std::max(1, pcm->rate);
                 w->a = ls / rate, w->b = le / rate;
                 w->exact = ls > 0 || le + 1 < (float)pcm->samples();
-                loudness(name);
+                measure(id);
             };
         });
     }
 }
-size_t draft_size() { size_t n = g_d.icon.size() + 1000; for (auto& s : g_d.s) n += s.qoa.size() + 200; return n; }
-float full_gain(const DraftSound& s) { return std::clamp((s.gain < 0 ? 1 : s.gain) * s.vol, 0.f, 4.f); }
+size_t draft_size() { size_t n = g_d.icon.size() + 1000; for (auto& s : g_d.s) n += s.qoa.size() + 200 * s.to.size(); return n; }
+float full_gain(const DraftSound& s, const DraftFor& t) { return std::clamp(t.gain * s.vol, 0.f, 4.f); }
 bool draft_save() {   // into the folder, on
     if (g_d.id.empty()) g_d.id = mod_new_id();
     string j = "{\"format\":1,\"kind\":\"audio\",\"id\":\"" + g_d.id + "\",\"name\":" + json_quote(trim(g_d.name)) + ",\"author\":" + json_quote(account().name) + ",\"version\":\"\",\"description\":" + json_quote(trim(g_d.about)) + ",\"sounds\":[";
     vector<std::pair<string, vector<uint8_t>>> f(1);
     f[0].first = "mod.json";
     if (!g_d.icon.empty()) f.push_back({"icon.png", g_d.icon});
-    int i = 0;
+    int i = 0, k = 0;
     for (auto& s : g_d.s) {
-        const string file = "sounds/" + std::to_string(i) + ".qoa";
+        const string file = "sounds/" + std::to_string(i++) + ".qoa";
         char b[96];
         const uint32_t n = s.pcm ? s.pcm->samples() : 0, rate = s.pcm ? (uint32_t)s.pcm->rate : 0;
         const uint32_t from = s.exact ? std::min(n, (uint32_t)(s.a * (float)rate)) : 0, to = s.exact ? std::min(n, (uint32_t)(s.b * (float)rate)) : 0;
-        snprintf(b, sizeof b, ",\"gain\":%d.%04d,\"loop_start\":%u,\"loop_end\":%u}", (int)full_gain(s), (int)(full_gain(s) * 10000) % 10000, from, to);
-        j += (i++ ? ",{" : "{") + string("\"name\":") + json_quote(s.name) + ",\"file\":\"" + file + "\"" + b;
+        for (auto& t : s.to) {
+            const float g = full_gain(s, t);
+            snprintf(b, sizeof b, ",\"gain\":%d.%04d,\"loop_start\":%u,\"loop_end\":%u}", (int)g, (int)(g * 10000) % 10000, from, to);
+            j += (k++ ? ",{" : "{") + string("\"name\":") + json_quote(t.name) + ",\"file\":\"" + file + "\"" + b;
+        }
         f.push_back({file, s.qoa});
     }
     j += "]}";
@@ -354,9 +450,9 @@ SDL_Texture* shared_icon(const J& m, int side) {
     const string id = m["id"].str(), rev = std::to_string(m["rev"].i());
     return net::image("/api/app/mods/" + id + "/icon?rev=" + rev, "mod-" + id + "-" + rev + ".png", side);
 }
-bool matches(const J& m, const string& q) {
+bool matches(const J& m, const string& q, const SoundSearch& by_sound) {
     if (q.empty() || lower(m["name"].str()).find(q) != string::npos || lower(m["by"].str()).find(q) != string::npos) return true;
-    for (size_t i = 0; i < m["sounds"].size(); i++) if (lower(m["sounds"].at(i)["name"].str()).find(q) != string::npos) return true;
+    for (size_t i = 0; i < m["sounds"].size(); i++) if (by_sound(m["sounds"].at(i)["name"].str())) return true;
     return false;
 }
 void shared_card(const J& m, float w) {
@@ -386,7 +482,7 @@ void shared_card(const J& m, float w) {
     stat(ICO_ARCHIVE, mb(m["size"].num()));
     string about = m["about"].str(), line;
     for (char c : about) line += c == '\n' ? ' ' : c;
-    if (line.empty()) for (size_t i = 0; i < m["sounds"].size() && i < 6; i++) line += (i ? ", " : "") + m["sounds"].at(i)["name"].str();
+    if (line.empty()) for (size_t i = 0; i < m["sounds"].size() && i < 6; i++) line += (i ? ", " : "") + sound_title(m["sounds"].at(i)["name"].str());
     { Font f(T_SMALL); text_at(dl, ImVec2(p.x + px(16), p.y + px(102)), U(COL_TEXT, 0.75f), elide(line, w - px(32))); }
     ImGui::SetCursorScreenPos(ImVec2(p.x + px(14), p.y + h - px(52)));
     take_button(m, w - px(28), false);
@@ -419,8 +515,8 @@ void sound_rows(const J& m) {
         const bool on = sound_is("game:" + name);
         if (btn(T("mods.original"), on ? ICO_STOP : ICO_PLAY, B_GHOST, ImVec2(bw, 0), true)) { if (on) sound_stop(); else play_game_sound(name); }
         const float tx = p.x + px(52), tw = w - px(64) - bw;
-        { Font f(F_bold, 16.5f); text_at(dl, ImVec2(tx, p.y + px(9)), U(COL_TEXT), elide(name, tw)); }
-        { Font f(T_TINY); text_at(dl, ImVec2(tx, p.y + px(31)), U(COL_DIM), string(T(kKind[kind_of(name)])) + "  ·  " + secs(s["seconds"].num())); }
+        { Font f(F_bold, 16.5f); text_at(dl, ImVec2(tx, p.y + px(9)), U(COL_TEXT), elide(sound_title(name), tw)); }
+        { Font f(T_TINY); text_at(dl, ImVec2(tx, p.y + px(31)), U(COL_DIM), elide(name + "  ·  " + T(kKind[kind_of(name)]) + "  ·  " + secs(s["seconds"].num()), tw)); }
         row_end(ImVec2(p.x, p.y + px(54)), w);
         ImGui::PopID();
     }
@@ -492,7 +588,8 @@ void tab_all() {
     gap(8);
     vector<const J*> v;
     const string q = lower(trim(g_search));
-    for (size_t i = 0; i < all.size(); i++) if (matches(all.at(i), q)) v.push_back(&all.at(i));
+    const SoundSearch by_sound(q);
+    for (size_t i = 0; i < all.size(); i++) if (matches(all.at(i), q, by_sound)) v.push_back(&all.at(i));
     if (sort_) std::stable_sort(v.begin(), v.end(), [](const J* a, const J* b) { return (*a)["downloads"].i() > (*b)["downloads"].i(); });
     if (v.empty()) {
         card_begin("none");
@@ -512,7 +609,7 @@ void tab_all() {
     g.end();
 }
 
-// ---------------------------------------------------------------- the game's sounds, to choose one
+// ---------------------------------------------------------------- the game's sounds, to choose some
 void page_pick() {
     static char q[64];
     static int kind = S_ALL;
@@ -526,8 +623,9 @@ void page_pick() {
         card_end();
         return;
     }
-    vector<string> got;
-    if (picked("mods_file", got) && !got.empty()) { give_file(g_pick_for, got[0]); go_back(); return; }
+    if (file_given()) { g_sel.clear(); go_back(); return; }
+    const bool entry = g_pick_uid && draft_by(g_pick_uid);
+    if (!entry) g_pick_uid = 0;
     if (opened) opened = false, kind = sounds_heard().empty() ? S_ALL : S_HEARD;
     label_dim(T("mods.pick_h"), T_BODY);
     gap(4);
@@ -535,7 +633,8 @@ void page_pick() {
     input("##find", q, sizeof q, T("mods.pick_search"), W - cw - px(12));
     ImGui::SameLine(0, px(12));
     vector<std::pair<string, string>> kinds;
-    for (int k = 0; k < S_COUNT; k++) if (k != S_HEARD || !sounds_heard().empty()) kinds.push_back({std::to_string(k), string(kKindIcon[k]) + "  " + T(kKind[k])});
+    for (int k = 0; k < S_COUNT; k++) if ((k != S_HEARD || !sounds_heard().empty()) && (k != S_CHOSEN || !g_sel.empty())) kinds.push_back({std::to_string(k), string(kKindIcon[k]) + "  " + T(kKind[k])});
+    if (kind == S_CHOSEN && g_sel.empty()) kind = S_ALL;
     string kv = std::to_string(kind);
     if (combo("kind", kinds, kv, cw)) kind = atoi(kv.c_str());
     gap(6);
@@ -545,12 +644,21 @@ void page_pick() {
     if (now != was) {
         was = now;
         v.clear();
-        const string f = lower(trim(q));
-        const auto add = [&](const string& n) { if ((v.empty() || v.back() != n) && (f.empty() || lower(n).find(f) != string::npos)) v.push_back(n); };
+        const SoundSearch f(trim(q));
+        const auto add = [&](const string& n) { if ((v.empty() || v.back() != n) && f(n)) v.push_back(n); };
         if (kind == S_HEARD) for (auto& h : sounds_heard()) { if (ix->find(h.second) >= 0) add(h.second); }
-        else for (auto& s : ix->all) if (kind == S_ALL || kind_of(s.name) == kind) add(s.name);
+        else for (auto& s : ix->all) if (kind == S_ALL || (kind == S_CHOSEN ? g_sel.count(s.name) > 0 : kind_of(s.name) == kind)) add(s.name);
     }
-    label_dim(TF("mods.pick_n", (int)v.size()), T_TINY);
+    const ImVec2 row = ImGui::GetCursorScreenPos();
+    { Font f(T_TINY); text_at(ImGui::GetWindowDrawList(), ImVec2(row.x, row.y + px(9)), U(COL_DIM), elide(TF("mods.pick_n", (int)v.size()), W - px(190))); }
+    if (v.size() > 1 && v.size() <= (size_t)ModPack::kMaxSounds) {
+        const bool all = std::all_of(v.begin(), v.end(), [](auto& n) { return g_sel.count(n) > 0; });
+        const char* t = T(all ? "mods.pick_none" : "mods.pick_all");
+        ImGui::SetCursorScreenPos(ImVec2(row.x + W - btn_width(t, true, true), row.y));
+        if (btn(t, all ? ICO_X : ICO_CHECK, B_GHOST, ImVec2(0, 0), true)) for (auto& n : v) { if (all) g_sel.erase(n); else g_sel.insert(n); }
+    }
+    row_end(ImVec2(row.x, row.y + px(38)), W);
+    const float seen = ImGui::GetWindowDrawList()->GetClipRectMax().y;
     card_begin("list");
     if (v.empty()) empty_state(ICO_MAGNIFYING_GLASS, T("mods.not_found"), "");
     const float rh = px(52), w = ImGui::GetContentRegionAvail().x;
@@ -559,7 +667,8 @@ void page_pick() {
     const float top = ImGui::GetWindowDrawList()->GetClipRectMin().y, bottom = ImGui::GetWindowDrawList()->GetClipRectMax().y;
     const int i0 = std::max(0, (int)((top - at.y) / rh)), i1 = std::min((int)v.size(), (int)((bottom - at.y) / rh) + 2);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float bw = btn_width(T("mods.replace"), true, true);
+    const bool many = entry || !g_sel.empty();   // (then the bar below has the button)
+    const float bw = many ? 0 : btn_width(T("mods.replace"), true, true);
     for (int i = i0; i < i1; i++) {
         const string& n = v[(size_t)i];
         const SndInfo* s = game_sound(n);
@@ -567,26 +676,63 @@ void page_pick() {
         ImGui::PushID(n.c_str());
         const ImVec2 p(at.x, at.y + rh * (float)i);
         if (i) dl->AddLine(p, ImVec2(p.x + w, p.y), U(COL_LINE), px(1));
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + px(8)));
+        const float tx = p.x + px(88), tw = w - bw - px(104);
+        bool on = g_sel.count(n) > 0;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + px(2), p.y + px(11)));
+        bool flip = check("##on", &on);
+        ImGui::SetCursorScreenPos(ImVec2(tx, p.y + px(2)));
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        flip |= ImGui::InvisibleButton("row", ImVec2(std::max(px(20), tw), rh - px(4)));
+        ImGui::PopItemFlag();
+        if (flip) { if (!g_sel.erase(n)) g_sel.insert(n); }
+        ImGui::SetCursorScreenPos(ImVec2(p.x + px(40), p.y + px(8)));
         if (play_btn("play", "game:" + n, 36)) play_game_sound(n);
-        ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw, p.y + px(9)));
-        const bool has = draft_sound(n) != nullptr;
-        if (btn(T("mods.replace"), has ? ICO_CHECK : ICO_PLUS, has ? B_GHOST : B_SOFT, ImVec2(bw, 0), true)) g_pick_for = n, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;oga;opus;aif;aiff", false, plat::home_dir());
-        const float tx = p.x + px(50), tw = w - bw - px(66);
-        { Font f(F_bold, 16.5f); text_at(dl, ImVec2(tx, p.y + px(7)), U(COL_TEXT), elide(n, tw)); }
+        if (!many) {
+            const bool has = draft_sound(n) != nullptr;
+            ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw, p.y + px(9)));
+            if (btn(T("mods.replace"), has ? ICO_CHECK : ICO_PLUS, has ? B_GHOST : B_SOFT, ImVec2(bw, 0), true)) { g_give_uid = 0, g_give_names = {n}; if (draft_sound(n) || draft_count() < ModPack::kMaxSounds) ask_file(); else toast(TK_BAD, TF("mods.err_most", (int)ModPack::kMaxSounds)); }
+        }
+        { Font f(F_bold, 16.5f); text_at(dl, ImVec2(tx, p.y + px(7)), U(COL_TEXT), elide(sound_title(n), tw)); }
         Font f(T_TINY);
-        string sub = string(T(kKind[kind_of(n)])) + "  ·  " + secs(s->rate ? (double)s->end / s->rate : 0);
+        string sub = n + "  ·  " + T(kKind[kind_of(n)]) + "  ·  " + secs(s->rate ? (double)s->end / s->rate : 0);
         if (s->loop) sub += string("  ·  ") + T("mods.loops");
         text_at(dl, ImVec2(tx, p.y + px(29)), U(COL_DIM), elide(sub, tw));
         ImGui::PopID();
     }
     row_end(ImVec2(at.x, at.y + rh * (float)v.size()), w);
     card_end();
+    if (!many) return;
+    // what is chosen: under the list, or over its end while it goes on below
+    gap(6);
+    const ImVec2 end = ImGui::GetCursorScreenPos();
+    const float bh = px(66);
+    ImGui::SetCursorScreenPos(ImVec2(end.x, std::min(end.y, seen - bh - px(4))));
+    card_begin("bar", W, bh, 3);
+    {
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        const ImVec2 a = ImGui::GetWindowPos(), b(a.x + W, a.y + bh);
+        d->AddRectFilled(a, b, U(COL_CARD2, 1), px(20));
+        d->AddRect(a, b, U(theme().a, 0.55f), px(20), px(1.4f), 0);
+        const string go_on = T(entry ? "mods.pick_done" : "mods.replace_all");
+        const float gw = btn_width(go_on.c_str(), true, true), cl = entry ? 0 : px(40), y = a.y + (bh - px(34)) / 2;
+        { Font f(F_bold, 16.5f); text_at(d, ImVec2(a.x + px(20), a.y + px(24)), U(COL_TEXT), elide(TF("mods.chosen", (int)g_sel.size()), W - gw - cl - px(50))); }
+        if (!entry) { ImGui::SetCursorScreenPos(ImVec2(b.x - px(16) - gw - cl, y)); if (icon_btn("clear", ICO_X, T("mods.pick_none"), 34)) g_sel.clear(); }
+        ImGui::SetCursorScreenPos(ImVec2(b.x - px(16) - gw, y));
+        ImGui::BeginDisabled(g_sel.empty());
+        if (btn(go_on.c_str(), entry ? ICO_CHECK : ICO_FOLDER_OPEN, B_INK, ImVec2(gw, 0), true) && pick_fits()) {
+            if (entry) pick_apply(), go_back();
+            else g_give_uid = 0, g_give_names.assign(g_sel.begin(), g_sel.end()), ask_file();
+        }
+        ImGui::EndDisabled();
+    }
+    card_end();
+    row_end(ImVec2(end.x, end.y + bh + px(4)), W);
 }
 
 // ---------------------------------------------------------------- tab 3: making one
 void draft_row(DraftSound& s, int* gone, int i) {
-    ImGui::PushID(s.name.c_str());
+    ImGui::PushID((int)s.uid);
+    const string first = s.to[0].name, key = "draft:" + std::to_string(s.uid);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
@@ -595,18 +741,24 @@ void draft_row(DraftSound& s, int* gone, int i) {
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), U(white(0.05f)), px(16));
     ImGui::SetCursorScreenPos(ImVec2(p.x + px(12), p.y + px(17)));
     ImGui::BeginDisabled(s.busy || !s.pcm);
-    if (play_btn("play", "draft:" + s.name, 42)) sound_play("draft:" + s.name, s.pcm, full_gain(s));
+    if (play_btn("play", key, 42)) sound_play(key, s.pcm, full_gain(s, s.to[0]));
     ImGui::EndDisabled();
     float x = p.x + w - px(10);
     const auto small_btn = [&](const char* id, const char* icon, const char* t) { x -= px(36); ImGui::SetCursorScreenPos(ImVec2(x, p.y + px(21))); return icon_btn(id, icon, t, 34, false); };
     if (small_btn("rm", ICO_TRASH, T("mods.sound_rm"))) *gone = i;
-    if (small_btn("file", ICO_FOLDER_OPEN, T("mods.other_file"))) g_pick_for = s.name, pick_file("mods_file", T("mods.audio_files"), "wav;mp3;flac;ogg;oga;opus;aif;aiff", false, plat::home_dir());
-    const bool orig = sound_is("game:" + s.name);
-    if (small_btn("orig", orig ? ICO_STOP : ICO_GAME_CONTROLLER, T("mods.original_h"))) { if (orig) sound_stop(); else play_game_sound(s.name); }
+    if (small_btn("file", ICO_FOLDER_OPEN, T("mods.other_file"))) g_give_uid = s.uid, ask_file();
+    ImGui::BeginDisabled(s.busy);
+    if (small_btn("more", ICO_PLUS, T("mods.more_sounds"))) open_pick(s.uid);
+    ImGui::EndDisabled();
+    const bool orig = sound_is("game:" + first);
+    if (small_btn("orig", orig ? ICO_STOP : ICO_GAME_CONTROLLER, T("mods.original_h"))) { if (orig) sound_stop(); else play_game_sound(first); }
     const float vw = px(210), vx = wide ? x - px(12) - vw : p.x + px(66);
     const float tx = p.x + px(66), tw = (wide ? vx - px(16) : x - px(10)) - tx;
-    { Font f(F_bold, 17); text_at(dl, ImVec2(tx, p.y + px(16)), U(COL_TEXT), elide(s.name, tw)); }
-    { Font f(T_SMALL); text_at(dl, ImVec2(tx, p.y + px(39)), U(COL_DIM), elide(s.busy ? string(T("mods.reading")) : (s.from.empty() ? "" : s.from + "  ·  ") + secs(s.len()), tw)); }
+    const string more = s.to.size() > 1 ? "+" + std::to_string(s.to.size() - 1) : "";
+    { Font f(F_bold, 17); const float nw = more.empty() ? 0 : ImGui::CalcTextSize(more.c_str()).x + px(8); text_at(dl, ImVec2(tx, p.y + px(16)), U(COL_TEXT), elide(sound_title(first), tw - nw)); if (nw > 0) text_at(dl, ImVec2(tx + std::min(ImGui::CalcTextSize(sound_title(first).c_str()).x, tw - nw) + px(8), p.y + px(16)), U(theme().a), more); }
+    string names;
+    for (size_t k = 0; k < s.to.size() && k < 12; k++) names += (k ? ", " : "") + s.to[k].name;
+    { Font f(T_SMALL); text_at(dl, ImVec2(tx, p.y + px(39)), U(COL_DIM), elide(s.busy ? string(T("mods.reading")) : (s.from.empty() ? "" : s.from + "  ·  ") + secs(s.len()) + "  ·  " + names, tw)); }
     ImGui::SetCursorScreenPos(ImVec2(vx, p.y + px(wide ? 22 : 74)));
     float v = s.vol * 100;
     icon_at(dl, ImVec2(vx + px(8), p.y + px(wide ? 38 : 90)), 17, U(COL_DIM), ICO_SPEAKER_HIGH);
@@ -670,8 +822,8 @@ void sent_card() {   // what became of those I sent
 void tab_make() {
     if (!C.on("mods_creator")) C.set("mods_creator", "1");   // (the game writes down the sounds it plays from now on: game.cpp)
     game_sounds();
+    file_given();
     vector<string> got;
-    if (picked("mods_file", got) && !got.empty()) give_file(g_pick_for, got[0]);
     if (picked("mods_picture", got) && !got.empty()) {
         const Bitmap b = bitmap_shrink(bitmap_from_file(got[0]), 256);
         if (b.w > 0) g_d.icon = bitmap_png(b), g_d.icon_n = (int)++g_turn, g_d.changed = true;
@@ -713,16 +865,16 @@ void tab_make() {
     if (g_d.s.empty()) label_dim(T("mods.sounds_none"), T_BODY), gap(4);
     int gone = -1, i = 0;
     for (auto& s : g_d.s) {
-        if (!s.measured && s.pcm && game_sound(s.name)) loudness(s.name);
+        if (s.kept || std::any_of(s.to.begin(), s.to.end(), [](auto& t) { return !t.measured; })) measure(s.uid);
         draft_row(s, &gone, i++);
     }
     if (gone >= 0) { sound_stop(); g_d.s.erase(g_d.s.begin() + gone); g_d.changed = true; }
-    if (btn(T("mods.add_sound"), ICO_PLUS, g_d.s.empty() ? B_INK : B_SOFT)) go(PG_MODS, 0, "pick");
+    if (btn(T("mods.add_sound"), ICO_PLUS, g_d.s.empty() ? B_INK : B_SOFT)) open_pick(0);
     card_end();
     gap(8);
     card_begin("end");
     const size_t size = draft_size();
-    const bool busy = std::any_of(g_d.s.begin(), g_d.s.end(), [](auto& s) { return s.busy; }), big = size > 30u << 20;
+    const bool busy = std::any_of(g_d.s.begin(), g_d.s.end(), [](auto& s) { return s.busy || s.measuring; }), big = size > 30u << 20;
     int letters = 0;
     for (char c : trim(g_d.name)) letters += ((unsigned char)c & 0xc0) != 0x80;
     const bool ready = !busy && letters >= 3 && !g_d.s.empty();
@@ -747,10 +899,12 @@ void shot_draft() {   // (the tests' pictures: a draft with two sounds)
     if (g_shot_page < 0 || !e || !g_d.s.empty()) return;
     snprintf(g_d.name, sizeof g_d.name, "Lobby jazz");
     snprintf(g_d.about, sizeof g_d.about, "Une version jazz du lobby, enregistrée à la maison.");
-    for (string f = e; !f.empty();) {   // NAME=FILE,NAME=FILE
+    for (string f = e; !f.empty();) {   // NAME=FILE,NAME+NAME=FILE
         const string one = f.substr(0, f.find(','));
         f = one.size() < f.size() ? f.substr(one.size() + 1) : "";
-        give_file(one.substr(0, one.find('=')), one.substr(one.find('=') + 1));
+        vector<string> names;
+        for (string n = one.substr(0, one.find('=')); !n.empty();) { const size_t k = n.find('+'); names.push_back(n.substr(0, k)); n = k == string::npos ? "" : n.substr(k + 1); }
+        give_new(names, one.substr(one.find('=') + 1));
     }
 }
 }  // namespace

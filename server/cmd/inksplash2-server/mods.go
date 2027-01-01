@@ -122,8 +122,9 @@ func qoaSeconds(b []byte) (samples uint32, seconds float64, err error) {
 
 type modFile struct {
 	modJSON
-	icon   []byte   // PNG
-	sounds [][]byte // as in Sounds
+	icon  []byte   // PNG
+	files [][]byte // the sound files, each one once
+	uses  []int    // as in Sounds: which of them (several sounds of the game may be replaced by the same file)
 }
 
 func readMod(b []byte) (*modFile, error) {
@@ -170,29 +171,39 @@ func readMod(b []byte) (*modFile, error) {
 	if len(m.Sounds) == 0 || len(m.Sounds) > modMaxSounds {
 		return nil, errors.New("no sound, or too many")
 	}
-	seen := map[string]bool{}
+	type sound struct {
+		at      int
+		samples uint32
+		seconds float64
+	}
+	seen, read := map[string]bool{}, map[string]sound{}
 	for i := range m.Sounds {
 		s := &m.Sounds[i]
 		if !modSoundName.MatchString(s.Name) || seen[s.Name] {
 			return nil, errors.New("a sound has no valid name")
 		}
 		seen[s.Name] = true
-		d, err := get(s.File, modMaxBytes)
-		if err != nil {
-			return nil, errors.New("a sound is missing")
-		}
-		n, sec, err := qoaSeconds(d)
-		if err != nil {
-			return nil, err
+		f, ok := read[s.File]
+		if !ok {
+			d, err := get(s.File, modMaxBytes)
+			if err != nil {
+				return nil, errors.New("a sound is missing")
+			}
+			f.at = len(m.files)
+			if f.samples, f.seconds, err = qoaSeconds(d); err != nil {
+				return nil, err
+			}
+			m.files = append(m.files, d)
+			read[s.File] = f
 		}
 		if math.IsNaN(s.Gain) || s.Gain < 0 || s.Gain > 4 {
 			s.Gain = 1
 		}
-		if s.LoopEnd > n || s.LoopEnd < s.LoopStart+32 {
+		if s.LoopEnd > f.samples || s.LoopEnd < s.LoopStart+32 {
 			s.LoopStart, s.LoopEnd = 0, 0
 		}
-		s.Seconds = math.Round(sec*100) / 100
-		m.sounds = append(m.sounds, d)
+		s.Seconds = math.Round(f.seconds*100) / 100
+		m.uses = append(m.uses, f.at)
 	}
 	for _, f := range []string{"icon.png", "icon.jpg"} {
 		d, err := get(f, modMaxIcon)
@@ -231,15 +242,15 @@ func (m *modFile) write() []byte {
 	j := m.modJSON
 	j.Sounds = append([]modSound(nil), m.Sounds...)
 	for i := range j.Sounds {
-		j.Sounds[i].File, j.Sounds[i].Seconds = fmt.Sprintf("sounds/%d.qoa", i), 0
+		j.Sounds[i].File, j.Sounds[i].Seconds = fmt.Sprintf("sounds/%d.qoa", m.uses[i]), 0
 	}
 	b, _ := json.Marshal(j)
 	add("mod.json", b)
 	if m.icon != nil {
 		add("icon.png", m.icon)
 	}
-	for i, d := range m.sounds {
-		add(j.Sounds[i].File, d)
+	for i, d := range m.files {
+		add(fmt.Sprintf("sounds/%d.qoa", i), d)
 	}
 	z.Close()
 	return o.Bytes()

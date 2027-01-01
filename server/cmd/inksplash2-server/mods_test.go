@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -136,7 +137,7 @@ func TestMods(t *testing.T) {
 	code, b := get("Bob", "/api/app/mods/"+id+"/file")
 	get("Bob", "/api/app/mods/"+id+"/file")
 	m, err := readMod(b)
-	if code != 200 || err != nil || m.Author != "Ana" || m.Version != "1" || m.Sounds[0].Gain != 1.5 || m.Sounds[0].LoopEnd != 9000 || !bytes.Equal(m.sounds[0], testQOA(12000, 2)) {
+	if code != 200 || err != nil || m.Author != "Ana" || m.Version != "1" || m.Sounds[0].Gain != 1.5 || m.Sounds[0].LoopEnd != 9000 || !bytes.Equal(m.files[0], testQOA(12000, 2)) {
 		t.Fatalf("the file: %d %v %+v", code, err, m)
 	}
 	if bytes.Contains(b, []byte("something-else")) || bytes.Contains(b, []byte("King")) {
@@ -195,5 +196,27 @@ func TestMods(t *testing.T) {
 	}
 	if r, _ := http.Get(s.URL + "/admin/mods/" + id + "/1/file"); strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet") {
 		t.Error("an administrator's file without an account")
+	}
+}
+
+// several sounds of the game replaced by one file: it is read, kept and given once
+func TestModSharedFile(t *testing.T) {
+	var l []string
+	for i := range 300 {
+		l = append(l, fmt.Sprintf(`{"name":"S%d","file":"sounds/0.qoa","gain":%d,"loop_start":0,"loop_end":%d}`, i, i%4, 9000+i))
+	}
+	l = append(l, `{"name":"Other","file":"b.qoa","gain":1}`)
+	b := []byte(testMod("00112233445566bb", "Same", strings.Join(l, ","), zip.Store, testPart{"b.qoa", testQOA(5000, 1)}))
+	m, err := readMod(b)
+	if err != nil || len(m.files) != 2 || len(m.Sounds) != 301 {
+		t.Fatalf("read: %v", err)
+	}
+	out := m.write()
+	if len(out) > len(b)+2000 {
+		t.Errorf("%d bytes became %d", len(b), len(out))
+	}
+	n, err := readMod(out)
+	if err != nil || len(n.files) != 2 || !bytes.Equal(n.files[1], testQOA(5000, 1)) || n.uses[299] != 0 || n.uses[300] != 1 || n.Sounds[7].Gain != 3 || n.Sounds[7].LoopEnd != 9007 || n.Sounds[300].Seconds != 0.16 {
+		t.Fatalf("written: %v %+v", err, n.Sounds[300])
 	}
 }

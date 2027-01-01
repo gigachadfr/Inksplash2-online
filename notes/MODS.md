@@ -15,7 +15,10 @@ menu and by the launcher (`runtime/modpack.h`), the game looks at it every half 
 
 ## Launcher (`launcher/page_mods.cpp`, `modlib.cpp`)
 Installed / Community / Create. WAV, MP3, FLAC, OGG (Vorbis, Opus) are turned into QOA, as loud as the original (volume slider on top). `.inkmod` files: button, drag and drop.
+The sounds have clear English names (`sound_names.cpp`: song titles from the game's own texts, a list of beginnings, then word by word); the game's name is shown
+beneath, and the search looks in both. One file may replace several sounds (ticked in the list): one entry in the draft, one `sounds/N.qoa` in the mod, named by each
+of them with its own gain. Games and launchers from before this read such a mod too.
 
 ## Server (`server/cmd/inksplash2-server/mods.go`)
-A submission waits until an administrator has listened to it on `/admin/mods`. The file is taken apart and written again from checked pieces; the author is the
+A submission waits until an administrator has listened to it on `/admin/mods`. The file is taken apart and written again from checked pieces (a file shared by several sounds is kept once); the author is the
 account. 30 MB, 400 sounds, 10 a day and 30 mods for each player, 20 GB in all.
