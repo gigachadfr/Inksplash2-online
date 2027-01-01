@@ -430,7 +430,7 @@ void drive(Ctx* c, Puppet& p) {
     const float to = atan2f(ldf(t + 0x18c + 24), ldf(t + 0x18c + 32)), yaw = p.turned > 0 ? p.at.yaw + std::remainder(to - p.at.yaw, (float)(2 * M_PI)) * p.turned : p.at.yaw;
     const float cy = cosf(yaw), sy = sinf(yaw), r[9] = {cy, 0, -sy, 0, 1, 0, sy, 0, cy};
     for (int i = 0; i < 9; i++) stf(npc + 0x378 + 4 * (u64)i, r[i]);
-    st32(npc + 0x580, 0); st32(npc + 0x588, 0);                          // (its own walk)
+    st32(npc + 0x580, 0); st32(npc + 0x584, 0); st32(npc + 0x588, 0);   // (no speed of its own: neither its walk nor a fall that goes on)
     if (gone || ld32(npc + 0x7d0) != 4 || !ctl) return;
     p.squid_now = p.at.squid && p.squid;
     const int a = p.at.squid && !p.squid ? 0 : p.at.anim;
