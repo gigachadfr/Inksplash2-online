@@ -40,7 +40,8 @@ bool g_talk = getenv("INKSPLASH_TOWN_LOG") != nullptr;   // (everything that hap
 
 // ---------------------------------------------------------------- what goes over the network
 // The animations of the local player in the Square. What is not in the list: the first one (or the first of the squid's)
-const char* const kAnims[] = {"Wait", "Walk_Plaza", "Run_Plaza", "Jump00_St", "Jump00", "Jump00_Ed", "ToSquid", "ToHuman", "Sqd_Wait", "Sqd_Walk"};
+const char* const kAnims[] = {"Wait", "Walk_Plaza", "Run_Plaza", "Jump00_St", "Jump00", "Jump00_Ed", "ToSquid", "ToHuman", "Sqd_Wait", "Sqd_Walk",
+                              "Sqd_Jump_St", "Sqd_Jump", "Sqd_Jump_Ed", "Sqd_ToHuman", "Sqd_ToSquid"};
 constexpr int kSquid = 8, kAnimCount = (int)(sizeof kAnims / sizeof *kAnims);
 struct Move { double t = 0; float x = 0, y = 0, z = 0, yaw = 0, rate = 1; int anim = 0; bool squid = false; };
 std::string pack(const Move& m, u32 ms) {
@@ -227,7 +228,7 @@ std::vector<u64> npcs() {
 // One that is ours now
 struct Puppet {
     u64 npc; int place, rev;                 // place: whose it is, -1: nobody's (hidden)
-    u64 squid, ctl;                          // the squid's model and what plays its animations
+    u64 squid, ctl; bool octo;               // the squid's model and what plays its animations
     int setup; bool squid_now; int anim;     // rev: of the sheet it wears, 0 or less: still its own
     Move at;
     std::vector<u64> old; u64 old_body;      // what it wore before, hidden once it has the rest on
@@ -352,8 +353,31 @@ Puppet* take(const Peer& who, const std::vector<u64>& all) {
         if (s > score) { score = s; pick = n; }
     }
     if (!pick) return best;
-    g_pup.push_back({pick, -1, -1, 0, 0, 0, false, -1, {}, {}, 0});
+    g_pup.push_back({pick, -1, -1, 0, 0, false, 0, false, -1, {}, {}, 0});
     return &g_pup.back();
+}
+// The squid (or the octopus) of a puppet, made like the phone that some of them hold (0xf47170), and drawn where that is (+0xaf0)
+void make_squid(Ctx* c, Puppet& p) {
+    const bool octo = ld32(p.npc + 0x5e8 + 0x3c) >= 2; const u64 body = ld64(p.npc + 0x330);
+    if (!p.squid || p.octo != octo) {
+        if (p.squid) call(c, 0x17dea7c, p.squid, 0, 0);
+        const u64 heaps = ld64(ld64(0x7102cfe100ull)), was = call(c, 0x171fac0, heaps, scene_heap(c));
+        alignas(16) u64 res[2] = {}, moves[2] = {}; alignas(16) u32 opt[8] = {}, room[4] = {};
+        Str name(octo ? "Player_Octopus" : "Player_Squid"), anims(octo ? "Player_Octopus_anim" : "Player_Squid_anim");
+        call(c, 0x196ea8c, guest(res), name); call(c, 0x196ea8c, guest(moves), anims);
+        call(c, 0x17dd4e4, guest(opt)); opt[1] = ld32(ld64(0x7102cff7d8ull)); ((u8*)opt)[0x18] = ld8(ld64(0x7102cff7e0ull));
+        call(c, 0x17e0988, guest(room)); room[1] = 6;
+        c->x[6] = 1; c->x[7] = 0;
+        p.squid = call(c, 0x10efc8, ld32(p.npc + 0x328), name, guest(res), guest(moves), guest(opt), guest(room)); p.octo = octo;
+        call(c, 0x17ddeec, p.squid, ld64(ld64(ld64(ld64(0x7102cfd910ull)) + 0x448) + 0x30));   // (among what is drawn: 0x135b588)
+        p.ctl = call(c, 0x170626c, 0x38);
+        call(c, 0x5c26e8, p.ctl, body, ~0ull, 0);
+        call(c, 0x5c2808, p.ctl, p.squid);
+        call(c, 0x75f6c, p.ctl, body, ld64(p.npc + 0x38) != 0, 0);
+        call(c, 0x171fac0, heaps, was);
+    }
+    call(c, 0x110ae8, p.squid, p.npc + 0x5e8 + 0xcc);                    // (its ink)
+    st64(p.npc + 0xae8, p.squid); st64(p.npc + 0xaf0, p.squid); st32(p.npc + 0xae0, ~0u);
 }
 void people(Ctx* c) {
     const auto all = npcs();
@@ -363,7 +387,7 @@ void people(Ctx* c) {
     for (auto& p : g_pup) if (p.setup) {
         call(c, 0xf42868, p.npc);
         if (!(call(c, 0xf427d8, p.npc) & 1)) { p.setup++; return; }      // (one at a time)
-        p.setup = 0; hide_old(c, p);
+        p.setup = 0; hide_old(c, p); make_squid(c, p);
     }
     std::lock_guard<std::mutex> l(g_mu);
     for (auto& p : g_pup) if (p.place >= 0 && !g_peers[p.place].here && !talking(p.npc)) p.place = -1;   // (in the menu of who leaves: until it is closed)
@@ -384,7 +408,7 @@ void people(Ctx* c) {
         const u64 id = ld64(n + 0x5e8 + 0x138), key = ld64(n + 0x5e8 + 0x140);
         if ((!id && !key) || puppet(n) || talking(n)) continue;
         for (auto& w : g_peers) if (w.here && ((id && w.id() == id) || (key && w.key() == key))) {
-            st32(n + 0x5e8 + 0x30, kMark); g_pup.push_back({n, -1, 0, 0, 0, 0, false, -1, {}, {}, 0});
+            st32(n + 0x5e8 + 0x30, kMark); g_pup.push_back({n, -1, 0, 0, 0, false, 0, false, -1, {}, {}, 0});
             if (g_talk) printf("[town] character %llx hidden: here for real\n", (unsigned long long)n);
             break;
         }
@@ -412,7 +436,7 @@ void drive(Ctx* c, Puppet& p) {
     callf(c, 0x5c28f8, p.at.rate, k);
 }
 
-GuestFn o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit;
+GuestFn o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit, o_show;
 void mgr(Ctx* __restrict c) {
     o_mgr(c);
     if (!on() && g_pup.empty()) return;
@@ -432,10 +456,19 @@ void talk(Ctx* __restrict c) {
     const u64 t = ld64(p->npc + 0x8f0);
     stf(t + 0x168, p->at.x); stf(t + 0x178, p->at.y); stf(t + 0x188, p->at.z);
 }
+void show(Ctx* __restrict c) {                                            // (s0: how solid, x0: who, w1: hidden)
+    Puppet* p = puppet(c->x[0]); const float a = c->v[0].f[0]; const u64 hide = c->x[1] & 1;
+    if (!p || !p->squid || p->setup) { o_show(c); return; }
+    const u64 npc = p->npc; const bool sq = p->squid_now;
+    c->x[1] = hide | sq; o_show(c);
+    call(c, 0x17dea7c, ld64(npc + 0x338), !hide && !sq, 0);
+    call(c, 0x17dea7c, p->squid, !hide && sq, 0);
+    (void)a;
+}
 void hit(Ctx* __restrict c) { if (!puppet(c->x[0])) o_hit(c); }          // (bumped into: the fake ones jump aside)
 bool swap(u64 off, GuestFn to, GuestFn& was) { was = g_ftab[off >> 2]; if (was) g_ftab[off >> 2] = to; else printf("[town] %llx not found\n", (unsigned long long)off); return was; }
 }   // namespace
 void town_install() {
     swap(0xf3feb4, mgr, o_mgr); swap(0xf47c28, wait_in, o_wait_in); swap(0xf47f78, wait, o_wait);
-    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit);
+    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit); swap(0xf48524, show, o_show);
 }
