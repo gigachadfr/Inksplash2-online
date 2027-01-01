@@ -148,16 +148,17 @@ int converse() {
             std::lock_guard<std::mutex> l(g_mu);
             r = g_sheet_rev;
             if (there && r && r != rev) sheet = "S" + g_sheet;
-            if (there && g_mine_ok) move = pack(g_mine, (u32)(u64)(now * 1000));
+            if (there && g_mine_ok) move = pack(g_mine, (u32)(u64)(g_mine.t * 1000));
             if (!there) for (auto& p : g_peers) p.here = false;
         }
         if (ok && !sheet.empty()) { ok = send_frame(t, 2, sheet); rev = r; }
-        if (ok && !move.empty() && rev > 0 && now - said > 0.095 && (!here || move.compare(2, kMove - 2, last, 2, kMove - 2))) { ok = send_frame(t, 2, "M" + move); last = move; said = now; }
+        // 15 times a second at most, and nothing while we stand still
+        if (ok && !move.empty() && rev > 0 && now - said > 0.06 && (!here || move.compare(2, kMove - 2, last, 2, kMove - 2))) { ok = send_frame(t, 2, "M" + move); last = move; said = now; }
         if (ok && there != here && (!there || (rev > 0 && !last.empty()))) { here = there; asked = here ? now : 0; ok = send_frame(t, 2, std::string("A") + (char)(here ? 1 : 0)); }
         if (asked && g_me >= 0) asked = 0;
         if (asked && now - asked > 10) { inks_tls_close(t); return 404; }   // (a server from before the towns takes this for a match)
         if (!ok) break;
-        const int n = inks_tls_read(t, b, sizeof b, here ? 20 : 250);
+        const int n = inks_tls_read(t, b, sizeof b, here ? 15 : 250);
         if (n < 0 || now_s() - heard > 75) break;                    // (the server says something every 25 s)
         if (!n) continue;
         heard = now_s();
@@ -284,13 +285,13 @@ void look_at_me() {
     if (s != had) { had = s; since = now; }
     std::lock_guard<std::mutex> l(g_mu);
     if (s != g_sheet && now - since > 0.4) { g_sheet = s; g_sheet_rev++; if (g_talk) printf("[town] our sheet: %d\n", g_sheet_rev); }   // (not the steps in between)
-    g_mine = m; g_mine_ok = true;
+    m.t = now; g_mine = m; g_mine_ok = true;
 }
 
 // Where a player is now: a little in the past, between two messages
 Move where(Peer& p, double now) {
     if (p.way.empty()) return {};
-    const double t = now - p.late - 0.28;
+    const double t = now - p.late - 0.2;
     while (p.way.size() > 2 && p.way[1].t <= t) p.way.pop_front();
     const Move &a = p.way[0], &b = p.way.size() > 1 ? p.way[1] : a;
     if (t <= a.t || &a == &b) return a;
@@ -431,6 +432,7 @@ void drive(Ctx* c, Puppet& p) {
     const float cy = cosf(yaw), sy = sinf(yaw), r[9] = {cy, 0, -sy, 0, 1, 0, sy, 0, cy};
     for (int i = 0; i < 9; i++) stf(npc + 0x378 + 4 * (u64)i, r[i]);
     st32(npc + 0x580, 0); st32(npc + 0x584, 0); st32(npc + 0x588, 0);   // (no speed of its own: neither its walk nor a fall that goes on)
+    if (const u64 body = ld64(npc + 0x5c0)) { call(c, 0x5e5aa0, body, 0); stf(npc + 0xad0, 1); }   // (nobody pushes us around, nor stands in a door: 0xf47704 would give it back)
     if (gone || ld32(npc + 0x7d0) != 4 || !ctl) return;
     p.squid_now = p.at.squid && p.squid;
     const int a = p.at.squid && !p.squid ? 0 : p.at.anim;

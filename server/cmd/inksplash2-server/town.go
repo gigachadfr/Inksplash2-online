@@ -41,7 +41,7 @@ const (
 	townPath  = "/api/town"
 	townSheet = 0x1a0
 	townMove  = 14 // u16 time (ms), i16 x y z, u16 heading, u8 animation, u8 its speed, u8 flags, u8 0
-	townBeat  = 100 * time.Millisecond
+	townBeat  = 50 * time.Millisecond
 	townAway  = 15 * time.Minute // a place is kept this long for who is in a shop or a match
 )
 
