@@ -8,7 +8,7 @@
 //	u8 'B', u16 frame, u16 golden eggs delivered in this wave
 //	u8 'C', u16 frame, u8 slot, u16 golden eggs, u16 power eggs (this shift's), u8 times down, u8 specials used in this wave,
 //	        u16 weapon, u8 special weapon
-//	u8 'L', u16 frame, u8 slot, u8 state (low 4 bits: 1 in play, 2 down; 16: carries a golden egg), i16 x 3 position * 16
+//	u8 'L', u16 frame, u8 slot, u8 state (low 4 bits: 1 in play, 2 down; 16: carries a golden egg, 32: a squid, 64: in a super jump), i16 x 3 position * 16
 //	u8 'A', u16 frame, u16 id, u8 kind     an actor appears
 //	u8 'P', u16 frame, u16 id, i16 x 3     where it is (only when it moves: between two of them, a straight line)
 //	u8 'G', u16 frame, u16 id              it is gone
@@ -33,6 +33,8 @@
 
 extern "C" u64 g_rt_heap_base;
 extern "C" u64 kernel_heap_size(void);
+
+bool player_form(u64 p, bool* squid, u32* from, u32* to);   // (hle_inkrec.cpp)
 
 namespace {
 constexpr u32 kPlayers = 6, kActors = 15, kMaxBytes = 900000;   // frames between two looks
@@ -144,7 +146,10 @@ void players(u32 f, u64 d) {
             rec('C', f); put(s, 1); put(std::min(num[0], 0xffffu), 2); put(std::min(num[1], 0xffffu), 2); put(std::min(num[2], 255u), 1); put(std::min(num[3], 255u), 1);
             put(std::min(num[4], 0xffffu), 2); put(std::min(num[5], 255u), 1);
         }
-        const u8 state = (u8)((st & 15) | (ld32(b + 8) ? 16 : 0));
+        bool squid = false;
+        u32 from, to;
+        const bool jump = ok(p, 0x1360) && player_form(p, &squid, &from, &to) && f >= from && f <= to;
+        const u8 state = (u8)((st & 15) | (ld32(b + 8) ? 16 : 0) | (squid ? 32 : 0) | (jump ? 64 : 0));
         Pos o;
         if (!position(p + 0x748, o)) continue;
         if (o.v[1] < -900 * 16) o = q.p;   // (down: the game puts the player far below)

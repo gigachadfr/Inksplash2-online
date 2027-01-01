@@ -273,6 +273,10 @@ struct Player {
     vector<Pos> pos;
     vector<FV> painted, ink, special;
     vector<std::pair<float, float>> down, supers;
+    struct Span { float f, to; };
+    struct Jump { float f, up, to; };
+    vector<Span> squid;    // in the form of a squid
+    vector<Jump> jumps;    // super jumps: asked for, in the air, landed
     vector<float> scored;
     vector<FV> golden, power, carry, weapons;   // (a shift's)
     int64_t special_id = 0;
@@ -457,6 +461,8 @@ void open_battle(uint64_t id, const J& d) {
         p.slot = (int)x["slot"].i(), p.team = (int)x["team"].i(-1), p.pid = x["pid"].u(), p.weapon = x["weapon_id"].i(-1), p.name = x["name"].str();
         for (auto& k : x["pos"].a) p.pos.push_back({(float)k.at(0).num(), (float)k.at(1).num(), (float)k.at(3).num()});
         p.painted = series(x["painted"]), p.ink = series(x["ink"]), p.special = series(x["special"]);
+        for (auto& k : x["squid"].a) p.squid.push_back({(float)k.at(0).num(), (float)k.at(1).num()});
+        for (auto& k : x["jumps"].a) p.jumps.push_back({(float)k.at(0).num(), (float)k.at(1).num(), (float)k.at(2).num()});
         if (const J& c = x["coop"]) p.golden = series(c["golden"]), p.power = series(c["power"]), p.carry = series(c["carry"]), p.weapons = series(c["weapons"]), p.special_id = c["special_id"].i();
         if (p.pos.empty()) b.missing += (b.missing.empty() ? "" : ", ") + p.name;
         b.all.push_back(std::move(p));
@@ -620,6 +626,126 @@ void burst(ImDrawList* dl, ImVec2 s, const ImVec4& c, float d, float seed, float
         ImU32 col = U(l ? white() : ImVec4(0.06f, 0.047f, 0.086f, 0.85f), fade);
         dl->AddLine(ImVec2(s.x - z, s.y - z), ImVec2(s.x + z, s.y + z), col, w);
         dl->AddLine(ImVec2(s.x + z, s.y - z), ImVec2(s.x - z, s.y + z), col, w);
+    }
+}
+// ---------------------------------------------------------------- squids, super jumps, splats (as on the site: static/replay.js)
+ImVec4 pale(ImVec4 c, float k) { return ImVec4(c.x + (1 - c.x) * k, c.y + (1 - c.y) * k, c.z + (1 - c.z) * k, c.w); }
+// a squid seen from above: a which way (radians), r its size, wag how its arms wave (-1..1)
+void squid(ImDrawList* dl, ImVec2 s, float a, float r, const ImVec4& c, float wag, float alpha) {
+    const float ca = std::cos(a) * r, sa = std::sin(a) * r;
+    auto at = [&](float x, float y) { return ImVec2(s.x + x * ca - y * sa, s.y + x * sa + y * ca); };
+    const float q[][4] = {{1.05f, -.5f, .52f, -1.02f}, {.3f, -.98f, .3f, -.56f}, {-.1f, -.72f, -.5f, -.56f},   // a fin, the neck
+                          {-1, -.62f + wag * .2f, -1.5f, -.66f + wag * .34f}, {-1.25f, -.3f + wag * .2f, -.86f, -.26f + wag * .1f},   // the long arm, back to the body
+                          {-1.1f, wag * .2f, -1.22f, wag * .3f}, {-1.02f, .14f + wag * .15f, -.86f, .26f + wag * .1f},                // the short ones
+                          {-1.25f, .3f + wag * .2f, -1.5f, .66f + wag * .34f}, {-1, .62f + wag * .2f, -.5f, .56f},
+                          {-.1f, .72f, .3f, .56f}, {.3f, .98f, .52f, 1.02f}, {1.05f, .5f, 1.55f, 0}};
+    for (int l = 0; l < 2; l++) {
+        dl->PathClear();
+        dl->PathLineTo(at(1.55f, 0));
+        for (auto& k : q) dl->PathBezierQuadraticCurveTo(at(k[0], k[1]), at(k[2], k[3]), 5);
+        dl->_Path.pop_back();   // (the tip again)
+        std::reverse(dl->_Path.begin(), dl->_Path.end());   // (ImGui fills clockwise shapes only)
+        if (l) dl->PathFillConcave(U(c, alpha));
+        else dl->PathStroke(U(ImVec4(0.063f, 0.047f, 0.086f, 0.85f), alpha), r * 0.3f, ImDrawFlags_Closed);
+    }
+    for (float k : {-1.f, 1.f}) {
+        dl->AddEllipseFilled(at(-.06f, k * .27f), ImVec2(r * .25f, r * .21f), U(white(), alpha), a, 20);
+        dl->AddCircleFilled(at(.02f, k * .25f), r * .11f, U(ImVec4(0.09f, 0.063f, 0.12f, 1), alpha), 12);
+    }
+}
+float form(const Player& p, float f) {   // how much of a squid p is at frame f, 0..1: the change takes 8 frames
+    int i = at_or_before(p.squid, f);
+    return i < 0 ? 0 : std::clamp(std::min((f - p.squid[(size_t)i].f) / 8, 1 - (f - p.squid[(size_t)i].to) / 8), 0.f, 1.f);
+}
+const Player::Jump* jump(const Player& p, float f, float after = 0) {   // the super jump p is in; until after it, too
+    int i = at_or_before(p.jumps, f);
+    return i >= 0 && f < p.jumps[(size_t)i].to + after ? &p.jumps[(size_t)i] : nullptr;
+}
+float aloft(const Player::Jump& j, float f) { float k = (f - j.up) / std::max(1.f, j.to - j.up); return k <= 0 || k >= 1 ? 0 : 4 * k * (1 - k); }   // its height, 0..1
+float leap_height(const View& v, const Player& p, const Player::Jump& j, float R) {   // the top of its way, in pixels
+    ImVec2 a = v.at(position(p, j.up)), b = v.at(position(p, j.to));
+    return std::hypot(b.x - a.x, b.y - a.y) * 0.18f + R * 2.2f;
+}
+// a squid that swims: waves that widen behind it
+void wake(ImDrawList* dl, const View& v, const Player& p, float R, float k) {
+    const ImVec4 c = pale(team_col(p.team), 0.6f);
+    float b = std::floor(g_frame / 7) * 7;
+    for (int i = 0; i < 5; i++) {
+        float f = b - (float)i * 7, age = (g_frame - f) / 35;
+        if (f < 0 || age >= 1 || form(p, f) < 0.5f || is_down(p, f) || jump(p, f)) continue;
+        ImVec2 o = position(p, f), q = position(p, f - 6);
+        if (std::hypot(o.x - q.x, o.y - q.y) < 4) continue;   // (it does not move)
+        ImVec2 s = v.at(o), h = heading(p, f, v.t);
+        float an = std::atan2(h.y, h.x), r = R * (0.7f + age * 1.15f);
+        for (float w : {-1.f, 1.f}) {
+            dl->PathClear();
+            dl->PathArcTo(s, r, an + w * 1.15f, an + w * 2.5f, 14);
+            dl->PathStroke(U(c, (1 - age) * 0.85f * k), px(2.6f * (1 - age) + 0.6f), 0);
+        }
+        dl->AddCircleFilled(ImVec2(s.x + (rnd(f) - 0.5f) * R * 1.9f, s.y + (rnd(f + 3) - 0.5f) * R * 1.9f), R * 0.2f * (1 - age), U(team_col(p.team), (1 - age) * 0.85f * k));
+    }
+}
+// a super jump on the ground: the place it lands at, its way, the landing
+void leap(ImDrawList* dl, const View& v, const Player& p, const Player::Jump& j, float R) {
+    const ImVec4 c = team_col(p.team), light = pale(c, 0.6f);
+    ImVec2 a = v.at(position(p, j.up)), b = v.at(position(p, j.to));
+    float d = g_frame - j.to, high = leap_height(v, p, j, R);
+    if (d < 0) {
+        float in = std::min(1.f, (g_frame - j.f) / 12), z = R * 1.55f;   // (the game's own sign: a ring that turns, arrows that close in)
+        dl->AddCircle(b, z, U(ImVec4(0.063f, 0.047f, 0.086f, 0.7f), in), 48, px(6));
+        for (int i = 0; i < 9; i++) {
+            float an = (float)i * 0.698f + g_frame / 2.5f / z * px(1);
+            dl->PathClear();
+            dl->PathArcTo(b, z, an, an + 0.45f, 6);
+            dl->PathStroke(U(light, in), px(3), 0);
+        }
+        float k = std::fmod(g_frame, 30.f) / 30, x = R * (1.25f - 0.6f * k);
+        for (int i = 0; i < 4; i++) {
+            float an = 0.7854f + (float)i * 1.5708f, ca = std::cos(an), sa = std::sin(an);
+            auto at = [&](float u, float w) { return ImVec2(b.x + u * ca - w * sa, b.y + u * sa + w * ca); };
+            dl->AddTriangleFilled(at(x - R * 0.42f, 0), at(x, -R * 0.3f), at(x, R * 0.3f), U(light, in * (1 - k * 0.6f)));
+        }
+        if (g_frame < j.up) {   // it gathers its strength: rings that close on it
+            k = (g_frame - j.f) / std::max(1.f, j.up - j.f);
+            for (int i = 0; i < 3; i++) {
+                x = std::fmod(k * 2.4f + (float)i / 3, 1.f);
+                dl->AddCircle(a, R * (3.1f - 2.2f * x), U(light, x * 0.9f), 48, px(1 + 2.5f * x));
+            }
+            return;
+        }
+        const int n = 26;   // its way through the air, behind it
+        float h = (g_frame - j.up) / std::max(1.f, j.to - j.up);
+        for (int i = 0; i < n; i++) {
+            k = h - (float)i * 0.016f;
+            if (k <= 0) break;
+            ImVec2 s = v.at(position(p, j.up + k * (j.to - j.up)));
+            dl->AddCircleFilled(ImVec2(s.x, s.y - high * 4 * k * (1 - k)), R * 0.62f * (1 - (float)i / n) + px(1), U(c));
+        }
+        d = g_frame - j.up;
+        if (d < 24) k = d / 24, dl->AddCircle(a, R * (1 + 2.2f * k), U(light, 1 - k), 48, px(5 * (1 - k) + 1));
+    } else if (d < 32) {   // the landing: a wave, drops all around
+        float k = d / 32, h = 1 - (1 - k) * (1 - k);
+        dl->AddCircle(b, R * (1 + 2.9f * h), U(light, 1 - k), 56, px(7 * (1 - k) + 1));
+        for (int i = 0; i < 14; i++) {
+            float n = (float)i, an = n / 14 * 6.2832f + rnd(j.to + n) * 0.4f, y = R * (1.1f + (1.6f + 1.5f * rnd(j.to + n * 3)) * h);
+            dl->AddCircleFilled(ImVec2(b.x + std::cos(an) * y, b.y + std::sin(an) * y), R * (0.16f + 0.2f * rnd(j.to + n * 7)) * (1 - k * 0.6f), U(c, 1 - k));
+        }
+    }
+}
+// a splat, over everybody: a flash, the pieces of the one who was splatted, then the soul that leaves, as in the game
+void soul(ImDrawList* dl, ImVec2 s, const ImVec4& c, const ImVec4& own, float d, float seed, float R) {
+    if (d < 26) {
+        float k = d / 26, r = 1 - (1 - k) * (1 - k);
+        dl->AddCircle(s, R * (0.8f + 3.6f * r), U(white(), (1 - k) * 0.9f), 56, px(8 * (1 - k) + 1));
+        if (d < 7) dl->AddCircleFilled(s, R * (1.3f + d * 0.16f), U(white(), 1 - d / 7), 40);
+        for (int i = 0; i < 12; i++) {
+            float n = (float)i, an = n / 12 * 6.2832f + rnd(seed + n) * 0.5f, l = R * (0.6f + (2 + 2.4f * rnd(seed + n * 5)) * r);
+            dl->AddCircleFilled(ImVec2(s.x + std::cos(an) * l, s.y + std::sin(an) * l), R * (0.16f + 0.2f * rnd(seed + n * 9)) * (1.1f - k), U(i % 3 ? c : own, 1 - k * k));
+        }
+    }
+    if (d >= 12 && d < 100) {
+        float k = (d - 12) / 88, a = std::min({1.f, k * 6, (1 - k) * 2.2f});
+        squid(dl, ImVec2(s.x + std::sin(d / 9) * R * 0.35f, s.y - R * (0.6f + 3.4f * k)), -1.5708f + std::sin(d / 9) * 0.16f, R * (0.62f + 0.2f * std::min(1.f, k * 5)), pale(own, 0.35f), std::sin(d / 5), a * 0.92f);
     }
 }
 // ---------------------------------------------------------------- Salmon Run: the Salmonids, the eggs, the waves
@@ -993,8 +1119,15 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         if ((x.t == 'd' || x.t == 'w' || x.t == 'o') && d < 260 && p && !p->pos.empty()) burst(dl, v.at(position(*p, x.f - 1)), q ? team_col(q->team) : ImVec4(0.435f, 0.66f, 1, 1), d, x.f + (float)x.s, R);
     }
     auto alive = [&](const Player& p) { return !p.pos.empty() && p.team >= 0 && !is_down(p, f); };
-    for (auto& p : b.all)
-        if (alive(p) && firing(p, f)) spray(dl, v, p, R);
+    for (auto& p : b.all) {
+        if (p.pos.empty() || p.team < 0) continue;
+        const auto* j = jump(p, f, 32);
+        float k = form(p, f);
+        if (j && !is_down(p, std::min(f, j->to))) leap(dl, v, p, *j, R);
+        if (!alive(p) || (j && f < j->to)) continue;
+        if (k > 0) wake(dl, v, p, R, k);
+        if (k < 0.5f && firing(p, f)) spray(dl, v, p, R);
+    }
     if (b.coop && f < b.frames)
         for (auto& p : b.all)
             for (auto& d : p.down)
@@ -1004,6 +1137,19 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         ImVec2 s = v.at(position(p, f)), h = heading(p, f, v.t);
         ImVec4 c = team_col(p.team);
         float since = -1, g = std::clamp(value(p.special, f), 0.f, 1.f);
+        const auto* j = jump(p, f);
+        float k_ = form(p, f), high = 0, r = R;
+        if (j && f > j->up) {   // in the air: larger, above its shadow
+            high = aloft(*j, f);
+            dl->AddEllipseFilled(s, ImVec2(R * (1 - 0.35f * high), R * (0.62f - 0.2f * high)), U(ImVec4(0.04f, 0.027f, 0.06f, 0.45f)), 0, 28);
+            float top = leap_height(v, p, *j, R);
+            ImVec2 was = v.at(position(p, f - 2));
+            s.y -= high * top, was.y -= aloft(*j, f - 2) * top;
+            h = ImVec2(s.x - was.x, s.y - was.y);
+            if (float l = std::hypot(h.x, h.y); l > 0.01f) h.x /= l, h.y /= l;
+            r = R * (1 + 0.55f * high);
+            k_ = std::max(k_, std::min({1.f, (f - j->up) / 6, (j->to - f) / 10}));
+        } else if (j) k_ = std::max(k_, std::min(1.f, (f - j->f) / 8));
         for (auto& u : p.supers)
             if (f >= u.first && f < u.second) since = f - u.first;
         if (since >= 0) {   // the special: rays that turn, in a light
@@ -1019,15 +1165,17 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
                 float k = (f - d.second) / 45;
                 dl->AddCircle(s, R * (3.6f - 2.4f * k), U(c, 1 - k * 0.5f), 48, px(1 + 4 * k));
             }
-        {   // the way the player goes
-            ImVec2 tip_(s.x + h.x * R * 1.62f, s.y + h.y * R * 1.62f), l(s.x + (h.x * 0.86f + h.y * 0.62f) * R, s.y + (h.y * 0.86f - h.x * 0.62f) * R), r(s.x + (h.x * 0.86f - h.y * 0.62f) * R, s.y + (h.y * 0.86f + h.x * 0.62f) * R);
+        if (k_ > 0) squid(dl, s, std::atan2(h.y, h.x), r * (0.55f + 0.45f * k_), pale(c, 0.22f), std::sin(f / 4 + (float)p.slot), std::min(1.f, k_ * 2));
+        if (k_ < 1) {   // a player on two legs: the way it goes, the weapon in its disc
+            float q = R * (1 - k_);
+            ImVec2 tip_(s.x + h.x * q * 1.62f, s.y + h.y * q * 1.62f), l(s.x + (h.x * 0.86f + h.y * 0.62f) * q, s.y + (h.y * 0.86f - h.x * 0.62f) * q), r(s.x + (h.x * 0.86f - h.y * 0.62f) * q, s.y + (h.y * 0.86f + h.x * 0.62f) * q);
             dl->AddTriangle(tip_, r, l, U(ImVec4(0.063f, 0.047f, 0.086f, 0.8f)), px(3));
             dl->AddTriangleFilled(tip_, r, l, U(c));
+            dl->AddCircleFilled(s, q, U(ImVec4(0.114f, 0.09f, 0.16f, 1)), 40);
+            if (SDL_Texture* t = game_weapon(weapon_at(p, f))) picture_fit(dl, t, ImVec2(s.x - q * 0.82f, s.y - q * 0.82f), ImVec2(s.x + q * 0.82f, s.y + q * 0.82f), U(white()));
+            dl->AddCircle(s, q, U(c), 40, px(3));
         }
-        dl->AddCircleFilled(s, R, U(ImVec4(0.114f, 0.09f, 0.16f, 1)), 40);
-        if (SDL_Texture* t = game_weapon(weapon_at(p, f))) picture_fit(dl, t, ImVec2(s.x - R * 0.82f, s.y - R * 0.82f), ImVec2(s.x + R * 0.82f, s.y + R * 0.82f), U(white()));
-        dl->AddCircle(s, R, U(c), 40, px(3));
-        if (g > 0.02f && since < 0) {   // the special gauge around it
+        if (g > 0.02f && since < 0 && k_ < 0.5f) {   // the special gauge around it
             dl->PathClear();
             dl->PathArcTo(s, R + px(3.5f), -1.5708f, -1.5708f + 6.2832f * g, 40);
             dl->PathStroke(U(COL_WARN), g >= 1 ? px(3.5f + std::sin(f / 6)) : px(2.5f), 0);
@@ -1036,7 +1184,7 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
         if (W > px(460) || b.all.size() < 5) {
             Font ft(F_bold, W < px(560) ? 13 : 15);
             ImVec2 ts = ImGui::CalcTextSize(p.name.c_str());
-            lined_text(dl, ImVec2(s.x - ts.x / 2, s.y + R + px(4)), white(), p.name);
+            lined_text(dl, ImVec2(s.x - ts.x / 2, s.y + (k_ > 0.5f ? r * 1.35f : R) + px(4)), white(), p.name);
         }
         if (since >= 0 && since < 100) {
             float k = std::min(1.f, since / 10);
@@ -1045,6 +1193,12 @@ void draw_map(ImDrawList* dl, ImVec2 a, ImVec2 e) {
             ImVec2 ts = ImGui::CalcTextSize(t.c_str());
             lined_text(dl, ImVec2(s.x - ts.x / 2, s.y - R * 2 - px(18) * k), COL_WARN, t, std::min(1.f, (100 - since) / 25));
         }
+    }
+    for (auto& x : b.events) {
+        float d = f - x.f;
+        if (d < 0) break;
+        const Player *p = b.by(x.s), *q = b.by(x.o);
+        if ((x.t == 'd' || x.t == 'w' || x.t == 'o') && d < 100 && p && !p->pos.empty()) soul(dl, v.at(position(*p, x.f - 1)), q ? team_col(q->team) : ImVec4(0.435f, 0.66f, 1, 1), team_col(p->team), d, x.f + (float)x.s, R);
     }
     if (b.coop) hud(dl, a, W);
     feed(dl, a, e);

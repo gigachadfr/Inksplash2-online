@@ -126,6 +126,13 @@ func (w *Web) routes(mux *http.ServeMux) {
 		}
 		w.replays.uploadColours(rw, r)
 	})
+	mux.HandleFunc("POST /ds/log/{id}/{token}/moves", func(rw http.ResponseWriter, r *http.Request) { // (replaymoves.go)
+		if w.replays == nil {
+			http.NotFound(rw, r)
+			return
+		}
+		w.replays.uploadMoves(rw, r)
+	})
 	mux.HandleFunc("GET /ds/obj/{id}", func(rw http.ResponseWriter, r *http.Request) { // (posts.go: other players' posts)
 		if w.posts == nil {
 			http.NotFound(rw, r)

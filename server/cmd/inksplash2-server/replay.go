@@ -80,6 +80,7 @@ type replayUpload struct {
 	Slots    []replaySlot `json:"slots"`
 	Uploaded bool         `json:"uploaded"`
 	Ink      int          `json:"ink,omitempty"`     // (pictures of its ink: replayink.go)
+	Moves    int          `json:"moves,omitempty"`   // (moments as a squid and super jumps it noted: replaymoves.go)
 	Colours  string       `json:"colours,omitempty"` // ("RRGGBB RRGGBB", the ink of team 0 and 1 as this console showed it)
 }
 
@@ -405,7 +406,7 @@ func decodeReplay(data []byte) (*replayFile, error) {
 	return f, nil
 }
 
-// ---- kept uploads: <data>/replays/<id>.json (the request), <id>.bin (the file) and <id>.ink (replayink.go)
+// ---- kept uploads: <data>/replays/<id>.json (the request), <id>.bin (the file), <id>.ink (replayink.go) and <id>.mov (replaymoves.go)
 
 type replayStore struct {
 	mu   sync.Mutex
@@ -466,6 +467,7 @@ func (s *replayStore) prepare(owner uint64, raw []byte) (*replayUpload, error) {
 			os.Remove(s.path(id, "json"))
 			os.Remove(s.path(id, "bin"))
 			os.Remove(s.path(id, "ink"))
+			os.Remove(s.path(id, "mov"))
 		}
 	}
 	return u, nil

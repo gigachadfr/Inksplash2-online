@@ -28,7 +28,9 @@ type replayPlayerView struct {
 	Painted [][2]float64    `json:"painted,omitempty"`
 	Ink     [][2]float64    `json:"ink,omitempty"`
 	Special [][2]float64    `json:"special,omitempty"`
-	Coop    *coopPlayerView `json:"coop,omitempty"` // (coopreplay.go)
+	Squid   [][2]int        `json:"squid,omitempty"` // from, to: in the form of a squid (replaymoves.go)
+	Jumps   [][3]int        `json:"jumps,omitempty"` // super jumps: asked for, in the air, landed
+	Coop    *coopPlayerView `json:"coop,omitempty"`  // (coopreplay.go)
 }
 
 type replayEventView struct {
@@ -238,6 +240,7 @@ func (w *Web) replayOf(id uint64, lang string) *replayView {
 		v.InkArea = &inkArea
 	}
 	v.Colours = coloursOf(ups)
+	showMoves(v, w.replays.movesOf(ups))
 	weapons := map[int]uint32{}
 	for _, f := range files {
 		if f != nil {

@@ -256,6 +256,7 @@ func TestReplayUploads(t *testing.T) {
 	mux.HandleFunc("/ds/log/{id}/{token}", s.upload)
 	mux.HandleFunc("POST /ds/log/{id}/{token}/ink", s.uploadInk)
 	mux.HandleFunc("POST /ds/log/{id}/{token}/colours", s.uploadColours)
+	mux.HandleFunc("POST /ds/log/{id}/{token}/moves", s.uploadMoves)
 	send := func(path string, body []byte) int {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("POST", path, bytes.NewReader(body)))

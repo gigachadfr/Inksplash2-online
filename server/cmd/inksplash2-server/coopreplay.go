@@ -303,6 +303,7 @@ type coopTrack struct {
 	Carry  [][2]int     // frame, 1: with a golden egg
 	Pos    [][4]float64 // frame, x, y, z
 	Counts []coopCount
+	Form   [][2]int // frame, 1 a squid, 2 in a super jump (games since 2027-01 tell it)
 
 	wave, before int // golden eggs of the wave being read, of those before it
 }
@@ -324,6 +325,7 @@ type coopRecording struct {
 	Waves        []coopWave
 	Slots        [coopCrewMost]coopTrack
 	Actors       []*coopActor
+	Forms        bool // (it tells who is a squid and who jumps)
 }
 
 func decodeCoop(b []byte) (*coopRecording, error) {
@@ -400,6 +402,10 @@ func decodeCoop(b []byte) (*coopRecording, error) {
 			if v, n := int(st>>4&1), len(s.Carry); n == 0 || s.Carry[n-1][1] != v {
 				s.Carry = append(s.Carry, [2]int{f, v})
 			}
+			if v, n := int(st>>5&3), len(s.Form); n == 0 && v > 0 || n > 0 && s.Form[n-1][1] != v {
+				s.Form = append(s.Form, [2]int{f, v})
+				d.Forms = true
+			}
 			s.Pos = append(s.Pos, [4]float64{float64(f), round(p[0], 10), round(p[1], 10), round(p[2], 10)})
 		case 'A':
 			id, k := int(r.u16()), int(r.u8())
@@ -435,6 +441,38 @@ func decodeCoop(b []byte) (*coopRecording, error) {
 		a.To = last
 	}
 	return d, nil
+}
+
+// moves: as in a battle (replaymoves.go); nil: this recording does not tell them
+func (d *coopRecording) moves() map[int]*playerMoves {
+	if !d.Forms {
+		return nil
+	}
+	m := map[int]*playerMoves{}
+	for s := range d.Slots {
+		p, l := &playerMoves{}, d.Slots[s].Form
+		for bit := 1; bit < 3; bit++ {
+			from := -1
+			for i := 0; i <= len(l); i++ {
+				f, on := d.Frames, false
+				if i < len(l) {
+					f, on = l[i][0], l[i][1]&bit != 0
+				}
+				if on && from < 0 {
+					from = f
+				} else if !on && from >= 0 {
+					if bit == 1 {
+						p.Squid = append(p.Squid, [2]int{from, f})
+					} else {
+						p.Jumps = append(p.Jumps, [3]int{from, from, f})
+					}
+					from = -1
+				}
+			}
+		}
+		m[s] = p
+	}
+	return m
 }
 
 // coopBaskets: a stage has two baskets, both there all along: the lower one serves at low tide, the other one the rest of
@@ -607,6 +645,7 @@ func (w *Web) coopReplay(id uint64, lang string) *replayView {
 		}
 		v.Players = append(v.Players, p)
 	}
+	showMoves(v, d.moves())
 	for i, wv := range v.Coop.Waves {
 		got := 0
 		if k := len(wv.Got); k > 0 {

@@ -174,6 +174,7 @@
     g.putImageData(im, 0, 0);
   }
   function shade(hex, k) { return "#" + [1, 3, 5].map(function (o) { return ("0" + Math.min(255, Math.round(parseInt(hex.substr(o, 2), 16) * k + (k > 1 ? 18 : 0))).toString(16)).slice(-2); }).join(""); }
+  function pale(hex, k) { return "#" + [1, 3, 5].map(function (o) { var v = parseInt(hex.substr(o, 2), 16); return ("0" + Math.round(v + (255 - v) * k).toString(16)).slice(-2); }).join(""); }
   function rgba(hex) { var v = parseInt(hex.slice(1), 16); return (255 << 24 | (v & 255) << 16 | (v >> 8 & 255) << 8 | v >> 16) >>> 0; }
   // the pictures around frame f: ink.now, and ink.next with how much of it already shows
   function inkAt(f) {
@@ -299,7 +300,95 @@
     }
     ctx.globalAlpha = 1;
   }
-  // a splat: a splash of the other team's ink, drops around it. d: frames since
+  // ---- squids, super jumps, splats (replaymoves.go)
+  // a squid seen from above: s where, a which way (radians), r its size, c its colour, wag how its arms wave (-1..1)
+  function squid(s, a, r, c, wag, alpha, eyes) {
+    ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(a); ctx.scale(r, r); ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.moveTo(1.55, 0);                                                    // the tip of its head
+    ctx.quadraticCurveTo(1.05, -.5, .52, -1.02); ctx.quadraticCurveTo(.3, -.98, .3, -.56);   // a fin, the neck
+    ctx.quadraticCurveTo(-.1, -.72, -.5, -.56);
+    ctx.quadraticCurveTo(-1, -.62 + wag * .2, -1.5, -.66 + wag * .34); ctx.quadraticCurveTo(-1.25, -.3 + wag * .2, -.86, -.26 + wag * .1);   // the long arm, back to the body
+    ctx.quadraticCurveTo(-1.1, wag * .2, -1.22, wag * .3); ctx.quadraticCurveTo(-1.02, .14 + wag * .15, -.86, .26 + wag * .1);               // the short ones
+    ctx.quadraticCurveTo(-1.25, .3 + wag * .2, -1.5, .66 + wag * .34); ctx.quadraticCurveTo(-1, .62 + wag * .2, -.5, .56);
+    ctx.quadraticCurveTo(-.1, .72, .3, .56);
+    ctx.quadraticCurveTo(.3, .98, .52, 1.02); ctx.quadraticCurveTo(1.05, .5, 1.55, 0);
+    ctx.closePath();
+    ctx.lineJoin = "round"; ctx.lineWidth = .3; ctx.strokeStyle = "rgba(16,12,22,.85)"; ctx.stroke();
+    ctx.fillStyle = c; ctx.fill();
+    if (eyes) [-1, 1].forEach(function (k) {
+      ctx.beginPath(); ctx.ellipse(-.06, k * .27, .25, .21, 0, 0, 7); ctx.fillStyle = "#fff"; ctx.fill();
+      ctx.beginPath(); ctx.arc(.02, k * .25, .11, 0, 7); ctx.fillStyle = "#17101f"; ctx.fill();
+    });
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // how much of a squid player p is at frame f, 0..1: the change takes 8 frames
+  function form(p, f) {
+    for (var l = p.squid || [], a = 0, b = l.length, m; a < b;) { m = (a + b) >> 1; if (l[m][0] <= f) a = m + 1; else b = m; }
+    var k = 0;
+    if (a) k = Math.min(1, (f - l[a - 1][0]) / 8, 1 - (f - l[a - 1][1]) / 8);
+    return Math.max(0, k);
+  }
+  // the super jump player p is in at frame f: [asked for, in the air, landed]; until after it, too. null: none
+  function jump(p, f, after) {
+    for (var l = p.jumps || [], i = l.length - 1; i >= 0; i--) if (f >= l[i][0]) return f < l[i][2] + (after || 0) ? l[i] : null;
+    return null;
+  }
+  function aloft(j, f) { var k = (f - j[1]) / Math.max(1, j[2] - j[1]); return k <= 0 || k >= 1 ? 0 : 4 * k * (1 - k); } // its height, 0..1
+  // a squid that swims: its wake, waves that widen behind it
+  function wake(p, R, k) {
+    var b = Math.floor(frame / 7) * 7, i, f, age, s, h;
+    for (i = 0; i < 5; i++) {
+      f = b - i * 7; age = (frame - f) / 35;
+      if (f < 0 || age >= 1 || form(p, f) < .5 || down(p, f) || jump(p, f)) continue;
+      s = position(p, f); h = position(p, f - 6);
+      if (Math.hypot(s[0] - h[0], s[1] - h[1]) < 4) continue; // (it does not move)
+      s = screen(s); h = heading(p, f); h = Math.atan2(h[1], h[0]);
+      ctx.strokeStyle = pale(color(p), .6); ctx.lineCap = "round"; ctx.lineWidth = 2.6 * (1 - age) + .6; ctx.globalAlpha = (1 - age) * .85 * k;
+      [-1, 1].forEach(function (q) { ctx.beginPath(); ctx.arc(s[0], s[1], R * (.7 + age * 1.15), h + q * 1.15, h + q * 2.5, q < 0); ctx.stroke(); });
+      drop(s[0] + (rnd(f) - .5) * R * 1.9, s[1] + (rnd(f + 3) - .5) * R * 1.9, R * .2 * (1 - age), color(p));
+    }
+    ctx.globalAlpha = 1;
+  }
+  // a super jump on the ground: the place it lands at, its way, the landing
+  function leap(p, j, R) {
+    var c = color(p), a = screen(position(p, j[1])), b = screen(position(p, j[2])), d = frame - j[2], i, k, x, y, h, up = Math.hypot(b[0] - a[0], b[1] - a[1]) * .18 + R * 2.2, n = 26;
+    if (d < 0) {
+      // (the game's own sign: a ring that turns, arrows that close in)
+      ctx.globalAlpha = Math.min(1, (frame - j[0]) / 12); ctx.strokeStyle = "rgba(16,12,22,.7)"; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(b[0], b[1], R * 1.55, 0, 7); ctx.stroke();
+      ctx.strokeStyle = pale(c, .6); ctx.lineWidth = 3; ctx.setLineDash([R * .7, R * .38]); ctx.lineDashOffset = -frame / 2.5; ctx.beginPath(); ctx.arc(b[0], b[1], R * 1.55, 0, 7); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
+      k = (frame % 30) / 30; ctx.fillStyle = pale(c, .6);
+      for (i = 0; i < 4; i++) { ctx.save(); ctx.translate(b[0], b[1]); ctx.rotate(Math.PI / 4 + i * Math.PI / 2); x = R * (1.25 - .6 * k); ctx.globalAlpha = Math.min(1, (frame - j[0]) / 12) * (1 - k * .6); ctx.beginPath(); ctx.moveTo(x - R * .42, 0); ctx.lineTo(x, -R * .3); ctx.lineTo(x, R * .3); ctx.fill(); ctx.restore(); }
+      ctx.globalAlpha = 1;
+      if (frame < j[1]) { // it gathers its strength: rings that close on it
+        k = (frame - j[0]) / Math.max(1, j[1] - j[0]);
+        for (i = 0; i < 3; i++) { x = (k * 2.4 + i / 3) % 1; ctx.beginPath(); ctx.arc(a[0], a[1], R * (3.1 - 2.2 * x), 0, 7); ctx.strokeStyle = pale(c, .6); ctx.lineWidth = 1 + 2.5 * x; ctx.globalAlpha = x * .9; ctx.stroke(); }
+        ctx.globalAlpha = 1;
+      } else { // its way through the air, behind it
+        h = (frame - j[1]) / Math.max(1, j[2] - j[1]); ctx.lineCap = "round";
+        for (i = 0; i < n; i++) {
+          k = h - i * .016; if (k <= 0) break;
+          x = screen(position(p, j[1] + k * (j[2] - j[1]))); y = x[1] - up * 4 * k * (1 - k);
+          drop(x[0], y, R * .62 * (1 - i / n) + 1, c);
+        }
+        d = frame - j[1];
+        if (d < 24) { k = d / 24; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(a[0], a[1], R * (1 + 2.2 * k), 0, 7); ctx.strokeStyle = c; ctx.lineWidth = 5 * (1 - k) + 1; ctx.stroke(); ctx.globalAlpha = 1; }
+      }
+      return;
+    }
+    if (d < 32) { // the landing: a wave, drops all around
+      k = d / 32; h = 1 - (1 - k) * (1 - k);
+      ctx.globalAlpha = 1 - k; ctx.strokeStyle = pale(c, .6); ctx.lineWidth = 7 * (1 - k) + 1; ctx.beginPath(); ctx.arc(b[0], b[1], R * (1 + 2.9 * h), 0, 7); ctx.stroke();
+      for (i = 0; i < 14; i++) { x = i / 14 * 6.283 + rnd(j[2] + i) * .4; y = R * (1.1 + (1.6 + 1.5 * rnd(j[2] + i * 3)) * h); drop(b[0] + Math.cos(x) * y, b[1] + Math.sin(x) * y, R * (.16 + .2 * rnd(j[2] + i * 7)) * (1 - k * .6), c); }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // how high above its place a player is drawn in a jump (pixels)
+  function lift(p, j, f, R) {
+    var a = screen(position(p, j[1])), b = screen(position(p, j[2]));
+    return aloft(j, f) * (Math.hypot(b[0] - a[0], b[1] - a[1]) * .18 + R * 2.2);
+  }
+  // a splat: a flash, a splash of the other team's ink with drops around it; the cross stays. d: frames since
   function burst(s, c, own, d, seed, R) {
     var grow = 1 - Math.pow(1 - Math.min(1, d / 14), 3), fade = Math.min(1, (260 - d) / 110), n = 11, i, a, r, k;
     if (fade <= 0) return;
@@ -318,6 +407,22 @@
       ctx.moveTo(s[0] - 6, s[1] - 6); ctx.lineTo(s[0] + 6, s[1] + 6); ctx.moveTo(s[0] + 6, s[1] - 6); ctx.lineTo(s[0] - 6, s[1] + 6); ctx.stroke();
     });
     ctx.globalAlpha = 1;
+  }
+  // ... over everybody: the flash, the pieces of the one who was splatted, then the soul that leaves, as in the game
+  function soul(s, c, own, d, seed, R) {
+    var i, k, a, r;
+    if (d < 26) {
+      k = d / 26; r = 1 - (1 - k) * (1 - k);
+      ctx.globalAlpha = (1 - k) * .9; ctx.lineWidth = 8 * (1 - k) + 1; ctx.strokeStyle = "#fff"; ctx.beginPath(); ctx.arc(s[0], s[1], R * (.8 + 3.6 * r), 0, 7); ctx.stroke();
+      if (d < 7) { ctx.globalAlpha = 1 - d / 7; drop(s[0], s[1], R * (1.3 + d * .16), "#fff"); }
+      ctx.globalAlpha = 1 - k * k;
+      for (i = 0; i < 12; i++) { a = i / 12 * 6.283 + rnd(seed + i) * .5; k = R * (.6 + (2 + 2.4 * rnd(seed + i * 5)) * r); drop(s[0] + Math.cos(a) * k, s[1] + Math.sin(a) * k, R * (.16 + .2 * rnd(seed + i * 9)) * (1.1 - d / 26), i % 3 ? c : own); }
+      ctx.globalAlpha = 1;
+    }
+    if (d >= 12 && d < 100) {
+      k = (d - 12) / 88; a = Math.min(1, k * 6, (1 - k) * 2.2);
+      squid([s[0] + Math.sin(d / 9) * R * .35, s[1] - R * (.6 + 3.4 * k)], -Math.PI / 2 + Math.sin(d / 9) * .16, R * (.62 + .2 * Math.min(1, k * 5)), pale(own, .35), Math.sin(d / 5), a * .92, true);
+    }
   }
   // ---- Salmon Run: the Salmonids, the eggs, the waves
   function wave(f) { for (var i = coop.waves.length - 1; i > 0; i--) if (f >= coop.waves[i].start - 900) break; return Math.max(0, i); }
@@ -553,13 +658,24 @@
       if ((e.t === "death" || e.t === "water" || e.t === "out") && p && p.pos.length) burst(screen(position(p, e.f - 1)), q ? color(q) : "#6fa8ff", color(p), d, e.f + e.s, R);
     });
     players.forEach(function (p) {
-      if (p.pos.length && !down(p, frame) && firing(p, frame)) spray(p, R);
+      if (!p.pos.length) return;
+      var j = jump(p, frame, 32), k = form(p, frame);
+      if (j && !down(p, Math.min(frame, j[2]))) leap(p, j, R);
+      if (down(p, frame) || j && frame < j[2]) return;
+      if (k) wake(p, R, k);
+      if (k < .5 && firing(p, frame)) spray(p, R);
     });
     if (coop) players.forEach(function (p) { if (p.pos.length && down(p, frame) && frame < data.frames) buoy(screen(position(p, down(p, frame)[0] - 1)), p, R); });
     players.forEach(function (p) {
       if (!p.pos.length || down(p, frame)) return;
       if (coop) p.img = p.coop.img[at(p.coop.weapons, frame)] || p.img; // (another weapon each wave)
-      var s = screen(position(p, frame)), c = color(p), h = heading(p, frame), g = value(p.special, frame), up = null, back = -1, i, a;
+      var s = screen(position(p, frame)), j = jump(p, frame), k = form(p, frame), high = 0, r = R, c = color(p), h = heading(p, frame), g = value(p.special, frame), up = null, back = -1, i, a;
+      if (j && frame > j[1]) { // in the air: larger, above its shadow
+        high = aloft(j, frame);
+        ctx.beginPath(); ctx.ellipse(s[0], s[1], R * (1 - .35 * high), R * (.62 - .2 * high), 0, 0, 7); ctx.fillStyle = "rgba(10,7,15,.45)"; ctx.fill();
+        s[1] -= lift(p, j, frame, R); r = R * (1 + .55 * high);
+        k = Math.max(k, Math.min(1, (frame - j[1]) / 6, (j[2] - frame) / 10));
+      } else if (j) k = Math.max(k, Math.min(1, (frame - j[0]) / 8));
       p.supers.forEach(function (v) { if (frame >= v[0] && frame < v[1]) up = v; });
       p.down.forEach(function (v) { if (frame >= v[1] && frame - v[1] < 45) back = (frame - v[1]) / 45; });
       if (up) { // the special: rays that turn, in a light
@@ -576,21 +692,30 @@
       }
       // the way the player goes
       a = Math.atan2(h[1], h[0]);
+      if (j && frame > j[1]) a = Math.atan2(s[1] - screen(position(p, frame - 2))[1] + lift(p, j, frame - 2, R), s[0] - screen(position(p, frame - 2))[0]);
+      if (k > 0) squid(s, a, r * (.55 + .45 * k), pale(c, .22), Math.sin(frame / 4 + p.slot), Math.min(1, k * 2), true);
+      if (k < 1) { // (the weapon in its disc: a player on two legs)
+      r = R * (1 - k);
       ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(a);
-      ctx.beginPath(); ctx.moveTo(R * 1.62, 0); ctx.lineTo(R * .86, -R * .62); ctx.lineTo(R * .86, R * .62); ctx.closePath();
+      ctx.beginPath(); ctx.moveTo(r * 1.62, 0); ctx.lineTo(r * .86, -r * .62); ctx.lineTo(r * .86, r * .62); ctx.closePath();
       ctx.fillStyle = c; ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.strokeStyle = "rgba(16,12,22,.8)"; ctx.stroke(); ctx.fill();
       ctx.restore();
-      ctx.beginPath(); ctx.arc(s[0], s[1], R, 0, 7);
+      ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, 7);
       ctx.fillStyle = "#1d1729"; ctx.fill();
-      if (p.img && p.img.complete && p.img.naturalWidth) ctx.drawImage(p.img, s[0] - R * .82, s[1] - R * .82, R * 1.64, R * 1.64);
+      if (p.img && p.img.complete && p.img.naturalWidth) ctx.drawImage(p.img, s[0] - r * .82, s[1] - r * .82, r * 1.64, r * 1.64);
       ctx.lineWidth = 3; ctx.strokeStyle = c; ctx.stroke();
-      if (g > .02 && !up) { // the special gauge around it
+      }
+      if (g > .02 && !up && k < .5) { // the special gauge around it
         ctx.beginPath(); ctx.arc(s[0], s[1], R + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, g));
         ctx.lineWidth = g >= 1 ? 3.5 + Math.sin(frame / 6) : 2.5; ctx.strokeStyle = "#ffe14d"; ctx.stroke();
       }
       if (coop && step(p.coop.carry, frame)) egg(s[0] + R * .85, s[1] - R * .95 + Math.sin(frame / 9), R * .55);
-      if (!small || players.length < 5) label(p.name, inside(p.name, s[0]), s[1] + R + 6, "#fff", 13, 1);
+      if (!small || players.length < 5) label(p.name, inside(p.name, s[0]), s[1] + (k > .5 ? R * (1 + .55 * high) * 1.35 : R) + 6, "#fff", 13, 1);
       if (up && frame - up[0] < 100) { a = Math.min(1, (frame - up[0]) / 10); label(T.special, s[0], s[1] - R * 2 - 18 * a, "#ffe14d", 13 + 2 * a, Math.min(1, (100 - frame + up[0]) / 25)); }
+    });
+    data.events.forEach(function (e) {
+      var d = frame - e.f, p = bySlot[e.s], q = bySlot[e.o];
+      if (d >= 0 && d < 100 && (e.t === "death" || e.t === "water" || e.t === "out") && p && p.pos.length) soul(screen(position(p, e.f - 1)), q ? color(q) : "#6fa8ff", color(p), d, e.f + e.s, R);
     });
     if (coop) hud(small);
     feed(small);

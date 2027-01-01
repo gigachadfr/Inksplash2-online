@@ -8,6 +8,9 @@
 //
 // Before them, to <replay>/colours: the two teams' ink colours, "RRGGBB RRGGBB" (team 0, team 1), as this console showed them.
 //
+// And to <replay>/moves: when each player was a squid, and the super jumps: "MOV1", then per moment u8 slot | what << 4 (0 squid,
+// 1 super jump), u16 first frame, u16 last frame. Every console sees them for all the players.
+//
 // A Salmon Run shift (hle_cooprec.cpp) goes in one piece at its end, to /api/coop/replay: "COS1", u32 bytes of the recording,
 // "RRGGBB RRGGBB" and three zeros, the recording, the pictures as above (none: nothing).
 //
@@ -30,6 +33,19 @@ bool cooprec_take(std::string& out);
 extern "C" u64 g_rt_heap_base;
 extern "C" u64 kernel_heap_size(void);
 
+// What player p (main 5.5.2's own object, 0x1360 bytes at least) looks like now: +0xc54 1 as a squid; its last super jumps: +0x1348
+// a ring of 0x2c bytes each (+0x1350 room, +0x1354 first, +0x1358 how many), each one: first frame, last frame (the landing),
+// where from. The same for the other consoles' players. True: there is a jump, the last one.
+bool player_form(u64 p, bool* squid, u32* from, u32* to) {
+    const u32 v = ld32(p + 0xc54), room = ld32(p + 0x1350), first = ld32(p + 0x1354), n = ld32(p + 0x1358);
+    const u64 l = ld64(p + 0x1348), hb = g_rt_heap_base;
+    *squid = v == 1;
+    if (!n || n > room || room > 64 || first >= room || !hb || (l & 3) || l < hb || l + room * 0x2c > hb + kernel_heap_size()) return false;
+    const u64 e = l + (u64)((first + n - 1) % room) * 0x2c;
+    *from = ld32(e); *to = ld32(e + 4);
+    return true;
+}
+
 namespace {
 constexpr u32 kCell = 2, kEvery = 60, kMaxBytes = 900000;   // map pixels per cell; frames between two pictures
 struct Job { u32 frame; const u8* px; u32 w, h; std::atomic<int>* busy; };
@@ -44,6 +60,7 @@ bool g_fresh;                  // the next picture is a new match's first
 bool g_full;                   // no room for more (each picture needs the one before)
 std::string g_send;            // the replay's address on the server, once it is sent
 std::string g_colours;         // this match's
+std::string g_moves;           // this match's moments as a squid and super jumps
 std::string g_shift;           // a Salmon Run shift's recording, to be sent with its pictures
 
 bool ptr_ok(u64 p, u64 len) {
@@ -66,6 +83,41 @@ int any_frame() {
     const u32 f = ptr_ok(match, 0x458) ? ld32(match + 0x454) : 0xffff;
     return f && f < 0xff00 ? (int)f : -1;
 }
+void put(std::string& s, u32 v, int n) { for (int i = 0; i < n; i++) s += (char)(v >> (8 * i)); }
+// The moments as a squid and the super jumps, frame after frame (render thread). player_form below.
+struct Form { bool squid; int from; u32 jump; };
+Form g_form[16];
+void tell_move(std::string& s, u32 slot, u32 what, u32 from, u32 to) {
+    if (s.size() > 60000) return;
+    if (s.empty()) s = "MOV1";
+    put(s, slot | what << 4, 1); put(s, from, 2); put(s, to, 2);
+}
+void moves(int f, bool fresh, bool over) {
+    std::string s;
+    if (fresh) for (Form& q : g_form) q = Form{};
+    const u64 m0 = ld64(0x7102cfdcf8ull), m = ptr_ok(m0, 8) ? ld64(m0) : 0, l = ptr_ok(m, 0x640) ? ld64(m + 0x638) : 0;
+    const u32 n = l ? ld32(m + 0x624) : 0;
+    for (u32 i = 0; i < n && i < 16 && !over; i++) {
+        const u64 p = ptr_ok(l + 8 * i, 8) ? ld64(l + 8 * i) : 0;
+        if (!ptr_ok(p, 0x1360)) continue;
+        const u32 slot = ld32(p + 0x480);
+        if (slot >= 16) continue;
+        Form& q = g_form[slot];
+        bool squid;
+        u32 from, to;
+        const bool jump = player_form(p, &squid, &from, &to);
+        if (jump && from != q.jump && from <= (u32)f && to > from && to < 0x10000) { q.jump = from; tell_move(s, slot, 1, from, to); }
+        if (squid != q.squid) {
+            if (q.squid) tell_move(s, slot, 0, (u32)q.from, (u32)f);
+            q.squid = squid; q.from = f;
+        }
+    }
+    if (over) for (u32 k = 0; k < 16; k++) if (g_form[k].squid) { tell_move(s, k, 0, (u32)g_form[k].from, (u32)f); g_form[k].squid = false; }
+    if (!fresh && s.empty()) return;
+    std::lock_guard<std::mutex> l2(g_m);
+    if (fresh) g_moves.clear();
+    if (!s.empty() && g_moves.size() < 60000) g_moves += g_moves.empty() ? s : s.substr(4);
+}
 // The colours of the two teams' ink (1 and 2 in the pictures). Main 5.5.2: *0x7102d5e4d0 -> +0x30 -> the colours in use, four floats
 // each: +0x190 team 0, +0x1a0 team 1, +0x1b0 neutral. The game's light makes the ink about a fifth brighter on screen.
 std::string team_colours() {
@@ -87,7 +139,6 @@ std::string team_colours() {
     }
     return s;
 }
-void put(std::string& s, u32 v, int n) { for (int i = 0; i < n; i++) s += (char)(v >> (8 * i)); }
 void run(std::string& s, u32 len, u32 what) {
     u32 v = len << 2 | what;
     for (; v > 127; v >>= 7) s += (char)(v | 128);
@@ -154,9 +205,17 @@ void worker() {
             l.lock();
             continue;
         }
-        const std::string path = g_send + "/ink", colour_path = g_send + "/colours", colours = g_colours;
+        const std::string path = g_send + "/ink", colour_path = g_send + "/colours", colours = g_colours, move_path = g_send + "/moves", mv = g_moves;
         g_send.clear();
         g_colours.clear();
+        g_moves.clear();
+        if (!mv.empty()) {
+            l.unlock();
+            if (dump_dir()) keep("sent.moves", mv.data(), mv.size());
+            const int st = inks_api("POST", move_path.c_str(), tok, mv, nullptr);
+            printf("[ink] %zu moments as a squid or in a super jump for the replay: HTTP %d\n", mv.size() / 5, st);
+            l.lock();
+        }
         if (!colours.empty()) {
             l.unlock();
             const int st = inks_api("POST", colour_path.c_str(), tok, colours, nullptr);
@@ -203,11 +262,13 @@ extern "C" int inkrec_due(u32* frame) {
     }
     if (f < 0) {
         if (last < 0) return 0;
+        if (!coop) moves(last, false, true);
         *frame = (u32)last;
         last = -1;
         return 1;
     }
     if (last < 0 || f < last) { next = 0; std::lock_guard<std::mutex> l(g_m); g_fresh = true; }
+    if (!coop && f != last) moves(f, last < 0 || f < last, false);
     last = f;
     if (f < next) return 0;
     if (f >= (int)kEvery) { std::string c = team_colours(); std::lock_guard<std::mutex> l(g_m); if (!c.empty()) g_colours = c; }
