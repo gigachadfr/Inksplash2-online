@@ -41,7 +41,9 @@ Seen on one PC (Linux, NVIDIA), with a local server. "Dummy": a script that spea
 | Eleven dummies at once | 30 fps, about 160 MB of the Square's memory left; a change of clothes does not show in the picture times |
 | Changed headgear in the equipment screen, then back | works, the other game shows it; five trips in a row |
 | The four shops | works: hidden meanwhile, shown again after |
-| A whole match, then back | see the end of this file |
+| A whole Turf War between the two games, option on in both, then back | works: hidden during the match, both see each other after it, with the new ink colours |
+| Server from before the option | works: "no town: answer 404", the game goes on, the lobby opens |
+| Going into Grizzco | NOT checked (the script had gone into matchmaking instead) |
 | Card open while the player changes clothes, leaves, goes into a shop, swims, walks | works: it stays as it was until closed |
 | Card with a drawing | works |
 | Option turned off and on while playing | works on both sides |
@@ -54,5 +56,6 @@ Seen on one PC (Linux, NVIDIA), with a local server. "Dummy": a script that spea
 
 - Everyone arrives at the same spot, so players who have just arrived stand inside each other.
 - Drawings are fetched when the Square is loaded (20 at most, those of the players present first): one posted later shows after a reload.
+- Two games on one 8 GB card fall to 14-16 fps, option on or off: it is the card. One game: 30.
 - A new look costs about 4 MB of the Square's memory, given back when it is left. Below 64 MB the clothes stop changing until then.
 - An older server takes `/api/town` for a match connection: the game hangs up after 10 s and plays as before. **Server first** when publishing.
