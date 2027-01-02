@@ -50,6 +50,8 @@ type dataStore struct {
 	dir  string
 	next uint64
 	objs map[uint64]*dsObject
+
+	near func() map[uint64]bool // who is in the Square with others now (town.go): their posts first
 }
 
 func openDataStore(dir string) *dataStore {
@@ -285,7 +287,7 @@ func (ds *dataStore) coconutPost(o *dsObject) (coconutPost, bool) {
 	return coconutPost{ID: o.ID, Size: int(st.Size()), Meta: meta}, true
 }
 
-// coconutPosts: the given posts, or else the newest post of each other player (newest first, at most max)
+// coconutPosts: the given posts, or else the newest post of each other player (who is in the Square first, then the newest, at most max)
 func (ds *dataStore) coconutPosts(me uint64, ids []uint64, max int) []coconutPost {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
@@ -313,7 +315,16 @@ func (ds *dataStore) coconutPosts(me uint64, ids []uint64, max int) []coconutPos
 	for _, o := range newest {
 		objs = append(objs, o)
 	}
-	sort.Slice(objs, func(i, j int) bool { return objs[i].Created.After(objs[j].Created) })
+	var near map[uint64]bool
+	if ds.near != nil {
+		near = ds.near()
+	}
+	sort.Slice(objs, func(i, j int) bool {
+		if a, b := near[objs[i].Owner], near[objs[j].Owner]; a != b {
+			return a
+		}
+		return objs[i].Created.After(objs[j].Created)
+	})
 	for _, o := range objs {
 		if p, ok := ds.coconutPost(o); ok && len(out) < max {
 			out = append(out, p)

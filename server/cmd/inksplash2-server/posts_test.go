@@ -46,6 +46,10 @@ func TestCoconutPosts(t *testing.T) {
 	if len(got) != 2 || got[0].ID != 2 || got[1].ID != 3 || string(got[0].Meta) != string(meta) || got[0].Size != 300 {
 		t.Fatalf("%+v", got)
 	}
+	ds.near = func() map[uint64]bool { return map[uint64]bool{11: true} } // (in the Square now: first)
+	if got := ds.coconutPosts(99, nil, 1); len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("who is there: %+v", got)
+	}
 	if got := ds.coconutPosts(99, []uint64{1, 5}, 20); len(got) != 2 || got[0].ID != 1 || got[1].ID != 5 {
 		t.Fatalf("by id: %+v", got)
 	}

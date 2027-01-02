@@ -110,6 +110,17 @@ func openTowns(w *Web) *townHub {
 	return &townHub{w: w, conns: map[*townConn]bool{}, last: map[uint64]*town{}}
 }
 
+// players: who has the option on, in the Square or for a moment elsewhere
+func (h *townHub) players() map[uint64]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m := map[uint64]bool{}
+	for c := range h.conns {
+		m[c.pid] = true
+	}
+	return m
+}
+
 func townPlayer(c *townConn) []byte {
 	b := append(make([]byte, 0, 2+townSheet+townMove), 'P', byte(c.slot))
 	return append(append(b, c.sheet...), c.move[:]...)

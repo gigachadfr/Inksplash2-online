@@ -111,6 +111,7 @@ func main() {
 		*natAltPub = *natAlt
 	}
 	web := newWeb(store, *natPub, *natAltPub)
+	posts.near = func() map[uint64]bool { return web.towns.players() }
 	go web.avatarLoop()
 	web.proxy = *behindProxy
 	web.app = app

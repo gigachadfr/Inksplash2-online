@@ -325,12 +325,22 @@ void hide_old(Ctx* c, Puppet& p) {
     if (p.old_body && p.old_body != ld64(p.npc + 0x338)) call(c, 0x17dea7c, p.old_body, 0, 0);
     p.old.clear(); p.old_body = 0;
 }
+// What does not exist in this game (a newer one's, or a made-up number) would stop it: their first hair, the first clothes of the game
+void only_known(Ctx* c, u8* info) {
+    const u64 tables = ld64(ld64(0x7102cfd4c0ull));
+    auto at = [&](int o) -> s32& { return *(s32*)(info + o); };
+    if (at(0x3c) < 0 || at(0x3c) > 3) at(0x3c) = 0;
+    if (!call(c, 0x8a174, ld64(tables + 0x30), (u64)at(0x3c), (u64)(u32)at(0x40))) { static const int first[4] = {0, 2, 50, 51}; at(0x40) = first[at(0x3c)]; }
+    for (int k = 0; k < 3; k++)
+        if (!call(c, 0x997c, ld64(tables + 0x38), (u64)k, (u64)(u32)at(0x64 + 0x20 * k))) { static const int first[3] = {1, 2, 1}; at(0x64 + 0x20 * k) = first[k]; }
+}
 void dress(Ctx* c, Puppet& p, const Peer& who) {
     alignas(16) u8 info[kSheet];
     p.old.clear(); for (u64 o : parts_of(p.npc)) p.old.push_back(ld64(o + 0x338));
     p.old_body = ld64(p.npc + 0x338);
     memcpy(info, who.sheet, kSheet);
     memcpy(info + 0x30, &kMark, 4);
+    only_known(c, info);
     u64 post = 0;
     if (const u64 got = ld64(0x7102cfeac0ull); got && ld64(got) && who.key())   // their drawing, when the Square has it
         for (int l = 0; l < 3 && !post; l++) post = call(c, 0xcf754, ld64(got), (u64)l, who.key());
@@ -456,7 +466,7 @@ void mgr(Ctx* __restrict c) {
     if (on()) { look_at_me(); g_tick = now_s(); }
     people(c, self);
 }
-void wait_in(Ctx* __restrict c) { if (!puppet(c->x[0])) o_wait_in(c); }
+void wait_in(Ctx* __restrict c) { if (Puppet* p = puppet(c->x[0])) call(c, 0xf514b0, ld64(p->npc + 0x8f0)); else o_wait_in(c); }   // (their menu can be opened again)
 void wait(Ctx* __restrict c) { if (Puppet* p = puppet(c->x[0])) drive(c, *p); else o_wait(c); }
 // The menu of the A button. The game's own: the character turns to us and does not move until it is closed, and the camera looks at the place
 // it was given at the start (the talkable's matrix, read at each picture). Here the place follows the player, who goes on walking
