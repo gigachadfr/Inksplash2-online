@@ -10,7 +10,7 @@ package main
 // From the game:
 //
 //	'S' sheet                  how the player looks (the game's own record of a player, townSheet bytes): at the start and when it changes
-//	'M' move                   where the player is (townMove bytes), when it changed, 20 a second at most
+//	'M' move                   where the player is (townMove bytes), when it changed, 60 a second at most (sent several at a time)
 //	'A' u8                     1: in the Square, 0: somewhere else (a shop, the lobby, a match). Nothing is drawn of who is away
 //
 // To the game:
@@ -18,7 +18,7 @@ package main
 //	'W' u8 version, u8 own slot, u8 places   a town: forget everyone
 //	'P' u8 slot, sheet, move                 this player is in the Square, or looks different
 //	'Q' u8 slot                              is not any more
-//	'T' n times {u8 slot, move}              what moved since the last time (townBeat)
+//	'T' n times {u8 slot, move}              what moved since the last time (townBeat), every move in order
 //
 // What a game sends is never trusted: the sheet is written again from values within the game's own bounds, under the account's own
 // id (so nobody passes for somebody else), and a move is only numbers.
@@ -40,8 +40,9 @@ import (
 const (
 	townPath  = "/api/town"
 	townSheet = 0x1a0
-	townMove  = 14 // u16 time (ms), i16 x y z, u16 heading, u8 animation, u8 its speed, u8 flags, u8 0
-	townBeat  = 50 * time.Millisecond
+	townMove  = 14 // u16 time (ms), i16 x y z, u16 heading, u8 animation, u8 its speed, u8 flags, u8 1/256 ms
+	townBeat  = 33 * time.Millisecond
+	townQueue = 24               // moves of one player between two beats, all passed on: a jump or a change of form can last one picture
 	townAway  = 15 * time.Minute // a place is kept this long for who is in a shop or a match
 )
 
@@ -58,7 +59,7 @@ type townConn struct {
 	sheet   []byte
 	move    [townMove]byte
 	here    bool
-	moved   bool // since the last beat
+	moved   []byte // the moves since the last beat, one after the other
 	left    time.Time
 	sheets  float64 // (how many more it may send)
 	moves   float64
@@ -162,7 +163,7 @@ func (h *townHub) exitLocked(c *townConn) {
 	if c.shown() {
 		t.tell(c, []byte{'Q', byte(c.slot)})
 	}
-	t.slots[c.slot], c.town, c.moved = nil, nil, false
+	t.slots[c.slot], c.town, c.moved = nil, nil, nil
 	if t.people() == 0 {
 		h.towns = slices.DeleteFunc(h.towns, func(x *town) bool { return x == t })
 		for pid, x := range h.last {
@@ -192,7 +193,7 @@ func (h *townHub) beat() {
 		for _, t := range h.towns {
 			var who []*townConn
 			for _, c := range t.slots {
-				if c != nil && c.moved && c.shown() {
+				if c != nil && len(c.moved) > 0 && c.shown() {
 					who = append(who, c)
 				}
 			}
@@ -203,7 +204,9 @@ func (h *townHub) beat() {
 				b := []byte{'T'}
 				for _, o := range who {
 					if o != c {
-						b = append(append(b, byte(o.slot)), o.move[:]...)
+						for m := o.moved; len(m) > 0; m = m[townMove:] {
+							b = append(append(b, byte(o.slot)), m[:townMove]...)
+						}
 					}
 				}
 				if len(b) > 1 {
@@ -211,7 +214,7 @@ func (h *townHub) beat() {
 				}
 			}
 			for _, c := range who {
-				c.moved = false
+				c.moved = c.moved[:0]
 			}
 		}
 		h.mu.Unlock()
@@ -303,7 +306,7 @@ func (h *townHub) handle(c *townConn, b []byte) bool {
 	now := time.Now()
 	past := now.Sub(c.allowed).Seconds()
 	c.allowed = now
-	c.sheets, c.moves = min(6, c.sheets+past/2), min(40, c.moves+past*30)
+	c.sheets, c.moves = min(6, c.sheets+past/2), min(120, c.moves+past*60)
 	switch {
 	case b[0] == 'S':
 		if c.sheets < 1 {
@@ -327,7 +330,10 @@ func (h *townHub) handle(c *townConn, b []byte) bool {
 		}
 		c.moves--
 		copy(c.move[:], b[1:])
-		c.moved = true
+		if len(c.moved) >= townQueue*townMove {
+			c.moved = c.moved[:copy(c.moved, c.moved[townMove:])]
+		}
+		c.moved = append(c.moved, b[1:]...)
 	case b[0] == 'A' && len(b) == 2:
 		if here := b[1] != 0; here != c.here {
 			if !here && c.shown() {

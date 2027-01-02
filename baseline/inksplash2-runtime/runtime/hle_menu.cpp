@@ -149,7 +149,7 @@ static struct SettingsLoad {
         g_live[LV_RUMBLE] = std::min(4.0f, std::max(0.0f, num("INKSPLASH_RUMBLE", 1)));
         g_live[LV_VOLUME] = num("INKSPLASH_VOLUME", 1);
         g_live[LV_CHAT] = num("INKSPLASH_CHAT", 2);
-        g_live[LV_TOWN] = on("INKSPLASH_TOWN", false);
+        g_live[LV_TOWN] = on("INKSPLASH_TOWN", true);
         if (n) printf("[settings] %d from %s\n", n, settings_path().c_str());
     }
 } g_settings_load;

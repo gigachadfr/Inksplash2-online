@@ -1,7 +1,8 @@
 # The Square online: the other players live in Inkopolis Square
 
-Started on 2027-01-01, branch `online-town`. **Not published.** Off unless the player turns it on ("Online Square" in the game's own
-menu, Settings > Online in the launcher, `INKSPLASH_TOWN=1`).
+Started on 2027-01-01, branch `online-town`; first published on 2027-01-02, off by default. Since the fixes to movement and animations of
+the same day it is **on** unless the player turns it off ("Online Square" in the game's own menu, Settings > Online in the launcher,
+`INKSPLASH_TOWN=0`). A player who had switched it off themselves keeps it off.
 
 Goal: up to 12 players in the same Square, seen live: clothes, name, drawing, walking, jumping, squid. No fighting. The A button opens the
 game's own card, on a player who goes on walking.
@@ -15,8 +16,9 @@ game's own card, on a player who goes on walking.
   drawings) as somebody online becomes that player, or is hidden.
 - **Nothing is translated again**: only functions reached through virtual tables are replaced, in `g_ftab` (`town_install`).
 - **The server** (`server/cmd/inksplash2-server/town.go`) passes it on: `GET /api/town`, one WebSocket per game, format at the top of the
-  file. 50 ms beat; a game sends at most every 60 ms and nothing while standing still; others are shown 0.2 s late, between two known
-  places. A place is kept 15 minutes for who is in a shop or a match.
+  file. 33 ms beat, every move since the last one is passed on (several per player). A game sends each change of animation or shape at
+  once and its place every 30 ms, in batches of 45 ms, nothing while standing still. Others are shown late by what their connection needs
+  (the longest wait of the last 8 s; about 0.3 s on the Internet), between two known places. A place is kept 15 minutes for who is in a shop or a match.
 - The server writes each sheet again from values within bounds, under the account's own number. The game then checks hair and gear against
   its own tables (`only_known`): an unknown number there stops the game.
 
@@ -30,6 +32,14 @@ game's own card, on a player who goes on walking.
 - **A match has an `NpcMgr` too**, with no characters: "in the Square" means that the characters are there.
 - The card opens again only if the state after it resets the talk (`0xf514b0`).
 - The X menu stops the Square: the player is still there, standing.
+
+- Animations are started with our own blend (`0x9ffa5c`): the fake players' 20 pictures hide a jump's start, and the form changes last 2 to 5.
+- A running jump is `Jump01`/`Jump02`, not `Jump00`. `kAnims` numbers go over the network: **only add at the end**.
+- The game's collision (`0xf347d8`) pushes a fake player off posts and walls where a real one fits: their place is put back after it.
+- Between human and squid the game shows a third model, made of ink (`Player0X_Hlf`, 5 pictures going, 28 coming back). It is only drawn
+  for a fake player when hung in the slot of what they hold (+0xae8 and +0xaf0), like the squid.
+- The Square's simulation runs at irregular moments (12 then 20 ms): both sides use a smoothed clock (`next_picture`).
+- On the card they turn to the screen only after standing for half a second, else the turn fights with the jump or the run.
 
 ## Where it stands
 
@@ -49,8 +59,13 @@ Seen on one PC (Linux, NVIDIA), with a local server. "Dummy": a script that spea
 | Option turned off and on while playing | works on both sides |
 | 348 random events in 50 s with 11 dummies and four reloads | works |
 | Impossible numbers in a sheet (hair, gear, weapon, abilities, eyes, trousers, level) | no crash, card open |
-| Windows, phone | the changed files compile. **Not run there** |
-| Real Internet, several real players, hours of play | **not done** |
+| Movement seen through a simulated Internet (holes of 250 ms) | 0.2-0.4 % of pictures frozen, no wrong leap, every animation shown; 0.3-0.4 s late |
+| The same through a bad phone connection (holes of 500 ms) | 0.2 % frozen, no wrong leap, 0.6 s late |
+| Card open while the other jumps, runs, turns to ink and swims | the right animations, turned to the screen once stopped |
+| No server at all, option on | the Square as before, no message |
+| The Windows game under Wine, with a Linux one | works both ways, 30 fps once its shaders are compiled. **Not tried by us on real Windows** |
+| Phone | compiles. **Not tried by us** |
+| Real Internet, several real players | the user says the first version works; hours of play **not done** |
 
 ## Known limits
 

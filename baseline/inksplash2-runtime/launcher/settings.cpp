@@ -52,7 +52,7 @@ const vector<Setting>& settings() {
         {"INKSPLASH_MOUSE_SENS", "s.mouse_sens", "", K_SLIDER, "2", {}, 0.5f, 6.f, "%.1f"},
         {"INKSPLASH_VOLUME", "s.volume", "", K_SLIDER, "1", {}, 0.f, 2.f, "%.0f %%", 100},
         {"INKSPLASH_RPC", "s.rpc", "s.rpc_h", K_TOGGLE, "1"},
-        {"INKSPLASH_TOWN", "s.town", "s.town_h", K_TOGGLE, "0"},
+        {"INKSPLASH_TOWN", "s.town", "s.town_h", K_TOGGLE, "1"},
         {"INKSPLASH_CHAT", "s.chat", "s.chat_h", K_CHOICE, "2", {{"2", "o.chat_gifs"}, {"1", "o.chat_text"}, {"0", "o.off"}}},
         {"INKSPLASH_OVERLAYS", "s.overlays", "s.overlays_h", K_TOGGLE, "0"},
         // the launcher

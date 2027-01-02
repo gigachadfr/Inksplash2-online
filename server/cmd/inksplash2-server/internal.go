@@ -163,9 +163,11 @@ type serverStatus struct {
 func (w *Web) status() serverStatus {
 	st := serverStatus{Version: serverVersion, Started: w.started, UptimeSec: int64(time.Since(w.started).Seconds()),
 		DiscordLogin: w.clientID != "" && w.secret != "" && w.baseURL != ""}
-	accs := w.store.All()
-	st.Accounts = len(accs)
-	for _, a := range accs {
+	for _, a := range w.store.All() {
+		if st.DiscordLogin && !strings.HasPrefix(a.DiscordID, "discord:") { // a test account: not a player (but all there is on a local server)
+			continue
+		}
+		st.Accounts++
 		switch s, _ := w.presenceOf(a.PID); s {
 		case "playing":
 			st.Playing++
