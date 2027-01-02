@@ -464,7 +464,7 @@ void mgr(Ctx* __restrict c) {
     o_mgr(c);
     if (!on() && g_pup.empty()) return;
     static std::once_flag once; std::call_once(once, [] { std::thread(connection).detach(); });
-    if (on()) { look_at_me(); g_tick = now_s(); }
+    if (on() && characters() >= 12) { look_at_me(); g_tick = now_s(); }   // (a match has this manager too, with nobody in it: not the Square)
     people(c, self);
 }
 void wait_in(Ctx* __restrict c) { if (Puppet* p = puppet(c->x[0])) call(c, 0xf514b0, ld64(p->npc + 0x8f0)); else o_wait_in(c); }   // (their menu can be opened again)
