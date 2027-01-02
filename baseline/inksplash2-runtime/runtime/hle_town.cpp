@@ -106,6 +106,7 @@ void received(const std::string& m) {
 }
 
 // ---------------------------------------------------------------- the connection
+u32 characters() { const u64 cls = ld64(0x7102d2b698ull); return cls ? ld32(cls + 0x40) : 0; }   // how many fake players there are: none outside the Square
 std::mt19937& dice() { static std::mt19937 r{std::random_device{}()}; return r; }   // (this thread only)
 bool send_frame(InksTls* t, int op, const std::string& s) {
     std::string f(1, (char)(0x80 | op));
@@ -142,12 +143,14 @@ int converse() {
     bool here = false; int rev = -1; std::string last;
     while (ok && on()) {
         const double now = now_s();
-        const bool there = now - g_tick < 1.5;
+        const double quiet = now - g_tick;                           // the X menu stops the Square: still there, standing. Its characters are gone with it in a shop
+        const bool there = quiet < 1.5 || (here && characters() >= 12);
         std::string sheet, move; int r = 0;
         {
             std::lock_guard<std::mutex> l(g_mu);
             r = g_sheet_rev;
             if (there && r && r != rev) sheet = "S" + g_sheet;
+            if (quiet > 0.3) { g_mine.anim = g_mine.squid ? kSquid : 0; g_mine.rate = 1; g_mine.t = now; }
             if (there && g_mine_ok) move = pack(g_mine, (u32)(u64)(g_mine.t * 1000));
             if (!there) for (auto& p : g_peers) p.here = false;
         }
@@ -186,7 +189,7 @@ int converse() {
 void connection() {
     double wait = 2; int refused = -1;
     for (;;) {
-        while (!on() || now_s() - g_tick > 5) std::this_thread::sleep_for(std::chrono::milliseconds(200));   // (the first time: from the Square)
+        while (!on() || now_s() - g_tick > 1) std::this_thread::sleep_for(std::chrono::milliseconds(200));   // (the first time: from the Square)
         const double from = now_s();
         const int st = converse();
         {
@@ -334,6 +337,7 @@ void dress(Ctx* c, Puppet& p, const Peer& who) {
     if (ld32(p.npc + 0x8b0) != 1) call(c, 0x19f8578, p.npc + 0x8a0, 1);          // standing, nowhere to go or to sit
     st32(p.npc + 0xa10, 0); st64(p.npc + 0xac8, 0); st64(p.npc + 0xac0, 0);
     st32(p.npc + 0xad4, post ? 2 : 0); st64(p.npc + 0xad8, post);
+    if (const u64 snd = ld64(p.npc + 0x7e0)) call(c, 0x1991e3c, snd);   // (its sounds and effects, as 0xf426b4: the game only frees the last ones, and would crash at the next loading)
     call(c, 0xf42ce8, p.npc, guest(info));
     const u64 h = scene_heap(c);
     st64(p.npc + 0x5e0, call(c, 0xdc870, p.npc, h));                 // (what holds the gear: with the same one, what it already has stays on the old body)
@@ -381,10 +385,10 @@ void make_squid(Ctx* c, Puppet& p) {
     call(c, 0x110ae8, p.squid, p.npc + 0x5e8 + 0xcc);                    // (its ink)
     st64(p.npc + 0xae8, p.squid); st64(p.npc + 0xaf0, p.squid); st32(p.npc + 0xae0, ~0u);
 }
-void people(Ctx* c) {
+void people(Ctx* c, u64 mgr) {
     const auto all = npcs();
     std::erase_if(g_pup, [&](const Puppet& p) { return std::find(all.begin(), all.end(), p.npc) == all.end() || ld32(p.npc + 0x5e8 + 0x30) != kMark; });
-    if (all.size() < 12) return;
+    if (all.size() < 12 || ld32(mgr + 0x8b04) != 8) return;               // (the game dresses them all itself first, in several steps: 0xf40094)
     for (u64 n : all) if (!puppet(n) && ld32(n + 0x7d0) != 4) return;    // (the Square is not ready)
     for (auto& p : g_pup) if (p.setup) {
         call(c, 0xf42868, p.npc);
@@ -443,13 +447,14 @@ void drive(Ctx* c, Puppet& p) {
     callf(c, 0x5c28f8, p.at.rate, k);
 }
 
-GuestFn o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit, o_show;
+GuestFn o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit, o_show, o_leave;
 void mgr(Ctx* __restrict c) {
+    const u64 self = c->x[0];
     o_mgr(c);
     if (!on() && g_pup.empty()) return;
     static std::once_flag once; std::call_once(once, [] { std::thread(connection).detach(); });
     if (on()) { look_at_me(); g_tick = now_s(); }
-    people(c);
+    people(c, self);
 }
 void wait_in(Ctx* __restrict c) { if (!puppet(c->x[0])) o_wait_in(c); }
 void wait(Ctx* __restrict c) { if (Puppet* p = puppet(c->x[0])) drive(c, *p); else o_wait(c); }
@@ -472,10 +477,15 @@ void show(Ctx* __restrict c) {                                            // (s0
     call(c, 0x17dea7c, p->squid, !hide && sq, 0);
     (void)a;
 }
+void leave(Ctx* __restrict c) {                                           // (the Square is left: the next ones will often be at the same addresses)
+    const u64 npc = c->x[0];
+    if (std::erase_if(g_pup, [&](const Puppet& p) { return p.npc == npc; }) && g_talk) printf("[town] character %llx is gone with the Square\n", (unsigned long long)npc);
+    o_leave(c);
+}
 void hit(Ctx* __restrict c) { if (!puppet(c->x[0])) o_hit(c); }          // (bumped into: the fake ones jump aside)
 bool swap(u64 off, GuestFn to, GuestFn& was) { was = g_ftab[off >> 2]; if (was) g_ftab[off >> 2] = to; else printf("[town] %llx not found\n", (unsigned long long)off); return was; }
 }   // namespace
 void town_install() {
     swap(0xf3feb4, mgr, o_mgr); swap(0xf47c28, wait_in, o_wait_in); swap(0xf47f78, wait, o_wait);
-    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit); swap(0xf48524, show, o_show);
+    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit); swap(0xf48524, show, o_show); swap(0xf426b4, leave, o_leave);
 }
