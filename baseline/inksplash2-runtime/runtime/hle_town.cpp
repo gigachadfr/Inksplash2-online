@@ -36,6 +36,7 @@ constexpr u64 M = 0x7100000000ull;
 constexpr int kSheet = 0x1a0, kMove = 14, kPlaces = 32;
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool on() { return g_live[LV_TOWN] > 0; }
+constexpr double kPi = 3.14159265358979323846;   // (M_PI is not there on Windows)
 bool g_talk = getenv("INKSPLASH_TOWN_LOG") != nullptr;   // (everything that happens, in the log)
 
 // ---------------------------------------------------------------- what goes over the network
@@ -47,7 +48,7 @@ struct Move { double t = 0; float x = 0, y = 0, z = 0, yaw = 0, rate = 1; int an
 std::string pack(const Move& m, u32 ms) {
     auto pos = [](float v) { return (int16_t)std::lround(std::clamp(v, -800.f, 800.f) * 40); };
     const int16_t p[3] = {pos(m.x), pos(m.y), pos(m.z)};
-    const u16 t = (u16)ms, yaw = (u16)(int)std::lround(m.yaw * (32768 / M_PI));
+    const u16 t = (u16)ms, yaw = (u16)(int)std::lround(m.yaw * (32768 / kPi));
     std::string s(kMove, '\0');
     memcpy(&s[0], &t, 2); memcpy(&s[2], p, 6); memcpy(&s[8], &yaw, 2);
     s[10] = (char)m.anim; s[11] = (char)(int)std::lround(std::clamp(m.rate, 0.f, 7.9f) * 32); s[12] = (char)(m.squid ? 1 : 0);
@@ -56,7 +57,7 @@ std::string pack(const Move& m, u32 ms) {
 Move unpack(const u8* b, u16* ms) {
     int16_t p[3]; u16 yaw; Move m;
     memcpy(ms, b, 2); memcpy(p, b + 2, 6); memcpy(&yaw, b + 8, 2);
-    m.x = p[0] / 40.f; m.y = p[1] / 40.f; m.z = p[2] / 40.f; m.yaw = (float)((int16_t)yaw * (M_PI / 32768));
+    m.x = p[0] / 40.f; m.y = p[1] / 40.f; m.z = p[2] / 40.f; m.yaw = (float)((int16_t)yaw * (kPi / 32768));
     m.squid = b[12] & 1; m.anim = b[10] < kAnimCount ? b[10] : 0; m.rate = b[11] / 32.f;
     return m;
 }
@@ -303,7 +304,7 @@ Move where(Peer& p, double now) {
     if (dx * dx + dy * dy + dz * dz > 400) return b;                 // (moved by the game: not across the Square)
     Move m = a;
     m.x += dx * k; m.y += dy * k; m.z += dz * k;
-    m.yaw += std::remainder(b.yaw - a.yaw, (float)(2 * M_PI)) * k;
+    m.yaw += std::remainder(b.yaw - a.yaw, (float)(2 * kPi)) * k;
     return m;
 }
 
@@ -442,7 +443,7 @@ void drive(Ctx* c, Puppet& p) {
     // (looked at with the A button and standing: turned to us, like the fake ones; as soon as they move, their own way again)
     const u64 t = ld64(npc + 0x8f0); const bool still = talking(npc) && p.at.anim == 0 && !p.at.squid;
     p.turned = std::clamp(p.turned + (still ? 0.1f : -0.2f), 0.f, 1.f);
-    const float to = atan2f(ldf(t + 0x18c + 24), ldf(t + 0x18c + 32)), yaw = p.turned > 0 ? p.at.yaw + std::remainder(to - p.at.yaw, (float)(2 * M_PI)) * p.turned : p.at.yaw;
+    const float to = atan2f(ldf(t + 0x18c + 24), ldf(t + 0x18c + 32)), yaw = p.turned > 0 ? p.at.yaw + std::remainder(to - p.at.yaw, (float)(2 * kPi)) * p.turned : p.at.yaw;
     const float cy = cosf(yaw), sy = sinf(yaw), r[9] = {cy, 0, -sy, 0, 1, 0, sy, 0, cy};
     for (int i = 0; i < 9; i++) stf(npc + 0x378 + 4 * (u64)i, r[i]);
     st32(npc + 0x580, 0); st32(npc + 0x584, 0); st32(npc + 0x588, 0);   // (no speed of its own: neither its walk nor a fall that goes on)
