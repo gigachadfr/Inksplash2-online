@@ -613,7 +613,7 @@ static void shot_menu() {   // (test pictures: --menu NAME)
     const string& m = g_shot_menu;
     if (m == "close") g_asked_close = true;
     if (m == "perf") telemetry_ask();
-    if (m == "cross" || m == "shaders" || m == "crash") questions_frame();
+    if (m == "cross" || m == "shaders" || m == "crash" || m == "name") questions_frame();
     static bool once = true;
     if (!once) return;
     once = false;

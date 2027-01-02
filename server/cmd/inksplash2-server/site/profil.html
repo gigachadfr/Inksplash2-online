@@ -6,6 +6,7 @@
     <h1>{{.P.Name}}</h1>
     <p class="muted"><span class="st {{.P.Status}}">{{if and (eq .P.Status "offline") (not .P.LastSeen.IsZero)}}{{tpre "friends.seen"}}<time data-ago datetime="{{iso .P.LastSeen}}">{{when .P.LastSeen}}</time>{{tsuf "friends.seen"}}{{else}}{{status .P.Status}}{{end}}</span> <span>{{t "profile.joined"}} {{day .P.Created}}</span></p>
     {{if .IsMe}}<button class="btn ghost" type="button" data-copy-btn data-done="{{t "friends.copied"}}" title="{{t "friends.code_label"}} : {{t "friends.copy"}}">{{icon "copy"}}<span data-copy>{{.P.FriendCode}}</span></button>
+      {{if .Controls}}<a class="btn ghost" href="#compte" title="{{t "name.change"}}" aria-label="{{t "name.change"}}">{{icon "pencil"}}</a>{{end}}
     {{else if .IsFriend}}<p class="muted">{{t "profile.are_friends"}}</p>
     {{else if .Pending}}<p class="muted">{{t "profile.pending"}} <a href="/amis">{{t "profile.see"}}</a></p>
     {{else}}<form method="post" action="/amis"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="request"><input type="hidden" name="pid" value="{{.P.PID}}"><button class="btn">{{icon "user-plus"}}{{t "profile.request"}}</button></form>{{end}}
@@ -98,6 +99,16 @@
 {{with .Controls}}
 <section class="card pf-main" id="compte">
   <h2 class="sticker pink">{{t "account.title"}}</h2>
+  <h3>{{t "name.title"}}</h3>
+  <p class="muted">{{t "name.help"}}</p>
+  <form method="post" action="/pseudo" class="name-form">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input name="name" value="{{$.Data.P.Name}}" maxlength="32" required autocomplete="nickname" spellcheck="false" aria-label="{{t "name.title"}}">
+    <button class="btn">{{icon "check"}}{{t "cross.save"}}</button>
+  </form>
+  {{if $.Data.OwnName}}{{with $.Data.Discord}}<form method="post" action="/pseudo"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="discord"><button class="btn small ghost">{{icon "discord-logo"}}{{t "name.discord" .}}</button></form>{{end}}
+  {{else if $.Data.Discord}}<p class="muted small">{{t "name.follows"}}</p>{{end}}
+  <p class="muted small">{{t "name.limit" $.Data.NameMax}}</p>
   <h3>{{t "cross.title"}}</h3>
   <p class="muted">{{t "cross.help"}}</p>
   <form method="post" action="/compte" class="choices">

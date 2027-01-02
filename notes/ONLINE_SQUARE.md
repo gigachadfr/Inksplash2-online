@@ -40,6 +40,18 @@ game's own card, on a player who goes on walking.
   for a fake player when hung in the slot of what they hold (+0xae8 and +0xaf0), like the squid.
 - The Square's simulation runs at irregular moments (12 then 20 ms): both sides use a smoothed clock (`next_picture`).
 - On the card they turn to the screen only after standing for half a second, else the turn fights with the jump or the run.
+- The A button goes to the nearest of the characters one can talk to and the middles of the action areas (`0xf32c44`): somebody at the
+  mailbox took it away from who came to draw. In an area (`PlazaActionArea`, its calc `0xdc04b0` is ours) the online players are taken off
+  the list of who can be talked to, at every picture, just before the choice (`mind_places`). Same for the food truck, Judd and the others.
+- Our mark on a sheet is at **+4**, always empty there. At +0x30, its first place, it wrote over letters 13 and 14 of the name.
+
+## Nicknames (2027-01-02)
+
+- At most **16 characters and 32 bytes** (10 in Japanese): the game's own fields, seen whole on the tag, the card, the lobby, the start
+  and the results of a match. Limit in `playername.go`; a name in fancy letters becomes plain ones, what the game's font lacks is dropped.
+- It follows Discord (at sign-in, when the server starts, every hour) until the player writes their own: website (profile, account
+  settings) or launcher (profile, pencil). "Use my Discord name again" goes back. The game takes it when it starts.
+- A game from before that day shows two wrong letters in the Square in names longer than 12.
 
 ## Where it stands
 
@@ -56,8 +68,9 @@ Seen on one PC (Linux, NVIDIA), with a local server. "Dummy": a script that spea
 | Going into Grizzco | NOT checked (the script had gone into matchmaking instead) |
 | Card open while the player changes clothes, leaves, goes into a shop, swims, walks | works: it stays as it was until closed |
 | Card with a drawing | works |
+| Somebody using the mailbox, or nearer to it than the player | "Draw" opens all the same. Food truck, Judd: same code, not tried |
 | Option turned off and on while playing | works on both sides |
-| 348 random events in 50 s with 11 dummies and four reloads | works |
+| 348 random events in 50 s with 11 dummies and four reloads, three times | works |
 | Impossible numbers in a sheet (hair, gear, weapon, abilities, eyes, trousers, level) | no crash, card open |
 | Movement seen through a simulated Internet (holes of 250 ms) | 0.2-0.4 % of pictures frozen, no wrong leap, every animation shown; 0.3-0.4 s late |
 | The same through a bad phone connection (holes of 500 ms) | 0.2 % frozen, no wrong leap, 0.6 s late |

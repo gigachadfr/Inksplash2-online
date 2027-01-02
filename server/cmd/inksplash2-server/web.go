@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"inksplash2/server/prudp"
 )
@@ -335,7 +334,7 @@ func (w *Web) discordCallback(rw http.ResponseWriter, r *http.Request) {
 		pageMsg(rw, r, "page.error", "page.discord_failed")
 		return
 	}
-	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
+	acc, err := w.store.Ensure("discord:"+id, name, avatar)
 	if err != nil {
 		pageMsg(rw, r, "page.error", "err.server")
 		return
@@ -375,19 +374,6 @@ func (w *Web) devCallback(rw http.ResponseWriter, r *http.Request) {
 	pageSignedIn(rw, r, d, "page.ok_local", acc.Name)
 }
 
-// Switch nicknames: at most 10 characters
-func gameName(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		s = "Player"
-	}
-	for utf8.RuneCountInString(s) > 10 {
-		_, n := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-n]
-	}
-	return s
-}
-
 func (w *Web) discordUser(code string) (id, name, avatar, token string, err error) {
 	form := url.Values{"client_id": {w.clientID}, "client_secret": {w.secret}, "grant_type": {"authorization_code"},
 		"code": {code}, "redirect_uri": {w.baseURL + "/auth/discord/callback"}}
@@ -420,11 +406,7 @@ func (w *Web) discordUser(code string) (id, name, avatar, token string, err erro
 	if b, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<16)); resp2.StatusCode != 200 || json.Unmarshal(b, &u) != nil || u.ID == "" {
 		return "", "", "", "", fmt.Errorf("users/@me: HTTP %d", resp2.StatusCode)
 	}
-	name = u.GlobalName
-	if name == "" {
-		name = u.Username
-	}
-	return u.ID, name, u.Avatar, tok.AccessToken, nil
+	return u.ID, gameName(u.GlobalName, u.Username), u.Avatar, tok.AccessToken, nil
 }
 
 // ---- game tokens

@@ -154,7 +154,7 @@ TC
     ;;
   *) echo "unknown target $T"; exit 1 ;;
 esac
-FLAGS="-std=c++17 $CXXFLAGS -I$IM -I$IM/backends -I$D -I$SDL/include -I$OBJ/gen -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_DEFINE_MATH_OPERATORS"
+FLAGS="-std=c++17 $CXXFLAGS -I$IM -I$IM/backends -I$D -I$SDL/include -I$OBJ/gen -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_DEFINE_MATH_OPERATORS -DIMGUI_USE_WCHAR32"
 
 # (what changed only; a launcher source also when one of its headers did)
 JOBS="${JOBS:-$(nproc)}"

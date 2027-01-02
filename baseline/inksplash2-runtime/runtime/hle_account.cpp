@@ -10,7 +10,7 @@
 // ---- online identity (Inksplash2 server, Discord login)
 // The launcher's login step writes the account file (INKSPLASH_ACCOUNT_FILE), "key=value" lines:
 //   nsa_id=<16 hex digits>   the network service account id our server assigned
-//   name=<nickname>          shown in game (Discord name), at most 10 characters
+//   name=<nickname>          shown in game (Discord name), at most 16 characters and 32 bytes
 //   token=<id token>         short-lived token our server signed; the NEX login hands it back to the server
 // Online needs INKSPLASH_SERVER_IP (hle_net.cpp) and this file; without them the user has no linked account.
 namespace {

@@ -5,7 +5,7 @@ package main
 //
 // Discord drops a picture's address when its owner changes avatar, and accounts only learn the new one at the next sign-in: on
 // 2026-12-23, 9 of the 15 stored addresses were dead and those friends showed as a plain colour. So the bot (DISCORD_BOT_TOKEN) asks
-// Discord for the current avatar every few hours, and the last good picture stays in <data>/avatars/<nsa>.jpg.
+// Discord for the current avatar (and name) every hour, and the last good picture stays in <data>/avatars/<nsa>.jpg.
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const avatarEvery = 6 * time.Hour
+const avatarEvery = time.Hour // (the name too: playername.go)
 
 var (
 	discordAPI = "https://discord.com/api/v10" // (tests)
@@ -39,18 +39,6 @@ var (
 )
 
 func (s *Store) avatarPath(nsa string) string { return filepath.Join(s.dir, "avatars", nsa+".jpg") }
-
-// SetAvatar records a player's current Discord avatar hash.
-func (s *Store) SetAvatar(nsa, hash string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.byNSA[nsa]
-	if a == nil || a.Avatar == hash {
-		return nil
-	}
-	a.Avatar = hash
-	return s.saveLocked()
-}
 
 // avatarJPEG: the kept picture; without one it is fetched now.
 func (w *Web) avatarJPEG(a *Account) []byte {
@@ -72,10 +60,10 @@ func (w *Web) refreshAvatar(a Account) {
 	}
 	avatarMu.Lock()
 	defer avatarMu.Unlock()
-	hash, err := currentAvatar(id)
+	hash, name, err := discordProfile(id)
 	if err != nil {
 		hash = a.Avatar
-	} else if err := w.store.SetAvatar(a.NSAID, hash); err != nil {
+	} else if err := w.store.SetDiscord(a.NSAID, hash, name); err != nil {
 		log.Printf("[avatar] save: %v", err)
 	}
 	u := ""
@@ -100,7 +88,7 @@ func (w *Web) refreshAvatar(a Account) {
 	}
 }
 
-// avatarLoop keeps every player's picture current.
+// avatarLoop keeps every player's picture and name current.
 func (w *Web) avatarLoop() {
 	for {
 		for _, a := range w.store.All() {
@@ -113,37 +101,39 @@ func (w *Web) avatarLoop() {
 	}
 }
 
-// currentAvatar: the avatar hash Discord has now for a user ("" = none set).
-func currentAvatar(id string) (string, error) {
+// discordProfile: the avatar hash Discord has now for a user ("" = none set), and the name.
+func discordProfile(id string) (avatar, name string, err error) {
 	token := os.Getenv("DISCORD_BOT_TOKEN")
 	if token == "" {
-		return "", errors.New("no bot token")
+		return "", "", errors.New("no bot token")
 	}
 	req, err := http.NewRequest("GET", discordAPI+"/users/"+id, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Authorization", "Bot "+token)
 	req.Header.Set("User-Agent", "DiscordBot (https://discord.com, 1.0)")
 	resp, err := avatarHTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("user: HTTP %d", resp.StatusCode)
+		return "", "", fmt.Errorf("user: HTTP %d", resp.StatusCode)
 	}
 	var u struct {
-		ID     string `json:"id"`
-		Avatar string `json:"avatar"`
+		ID         string `json:"id"`
+		Username   string `json:"username"`
+		GlobalName string `json:"global_name"`
+		Avatar     string `json:"avatar"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&u); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if u.ID != id {
-		return "", errors.New("user: unexpected answer")
+		return "", "", errors.New("user: unexpected answer")
 	}
-	return u.Avatar, nil
+	return u.Avatar, playerName(u.GlobalName, u.Username), nil
 }
 
 func fetchImage(u string) (image.Image, error) {

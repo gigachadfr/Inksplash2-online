@@ -99,7 +99,7 @@ bool toggle(const char* id, bool* v);
 bool segmented(const char* id, const vector<string>& items, int* sel, float width = 0, float height = 40);   // a pill, the choice slides
 bool slider(const char* id, float* v, float mn, float mx, const char* fmt, float width);
 bool combo(const char* id, const vector<std::pair<string, string>>& items, string& v, float width);   // (value, name)
-bool input(const char* id, char* buf, size_t n, const char* hint, float width, int flags = 0);
+bool input(const char* id, char* buf, size_t n, const char* hint, float width, int flags = 0, ImGuiInputTextCallback each = nullptr);
 bool check(const char* label, bool* v);
 void sticker(const char* text, const ImVec4& c);       // the site's tilted title labels
 void tag(const char* text, const ImVec4& c, const char* icon = nullptr);

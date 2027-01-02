@@ -182,6 +182,8 @@ form.inline input { flex: 1 1 11rem; }
 .choices label:has(input:checked) { border-color: var(--ink); background: rgba(198, 244, 50, .09); }
 .choices input[type="radio"] { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
 .choices small { display: block; color: var(--muted); font-size: .88rem; }
+.name-form { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.name-form input[name="name"] { flex: 1 1 220px; max-width: 380px; }
 
 /* ---- a choice of panes: a pill, the ink slides to the choice (app.js) */
 .seg { position: relative; display: flex; width: fit-content; max-width: 100%; margin: 0 0 16px; padding: 4px; border-radius: 26px; background: rgba(12, 8, 21, .72); border: 1px solid var(--line); }

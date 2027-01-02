@@ -168,6 +168,7 @@ void telemetry_ask();                // the question, once
 // questions.cpp
 void questions_init();
 void questions_frame();              // keyboard and mouse opponents (once), the shaders before a game
+void name_ask(const string& name, const string& discord, bool own, int most);   // the window to change one's nickname
 void play_game(bool online);              // the Play button: that question first when it is due
 bool play_asks();                    // the game waits for its answer
 void crash_seen();                   // the game has just crashed: its report leaves by itself, or the question in front of everything

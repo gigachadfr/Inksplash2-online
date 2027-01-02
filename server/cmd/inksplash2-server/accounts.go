@@ -24,7 +24,10 @@ type Account struct {
 	PID       uint64 `json:"pid"`
 	Name      string `json:"name"`
 	DiscordID string `json:"discord_id,omitempty"`
-	Avatar    string `json:"avatar,omitempty"` // Discord avatar hash (friends' profile images)
+	// playername.go: the name Discord has for them, and whether Name is their own choice (then Discord's no longer replaces it)
+	DiscordName string `json:"discord_name,omitempty"`
+	OwnName     bool   `json:"own_name,omitempty"`
+	Avatar      string `json:"avatar,omitempty"` // Discord avatar hash (friends' profile images)
 	// last Discord sign-in that read the profile (name, avatar). Zero: the account predates avatars, and its next
 	// launch is asked to sign in with Discord again (once) so its friends see its picture.
 	ProfileAt time.Time `json:"profile_at,omitempty"`
@@ -108,10 +111,12 @@ func (s *Store) Ensure(discordID, name, avatar string) (*Account, error) {
 	defer s.mu.Unlock()
 	for _, a := range s.byNSA {
 		if discordID != "" && a.DiscordID == discordID {
-			a.Name = name
 			a.Avatar = avatar
 			if strings.HasPrefix(discordID, "discord:") {
-				a.ProfileAt = time.Now().UTC()
+				a.ProfileAt, a.DiscordName = time.Now().UTC(), name
+			}
+			if !a.OwnName {
+				a.Name = name
 			}
 			return a, s.saveLocked()
 		}
@@ -120,7 +125,7 @@ func (s *Store) Ensure(discordID, name, avatar string) (*Account, error) {
 	rand.Read(id[:])
 	a := &Account{NSAID: hex.EncodeToString(id[:]), PID: s.nextPID, Name: name, DiscordID: discordID, Avatar: avatar, Created: time.Now().UTC()}
 	if strings.HasPrefix(discordID, "discord:") {
-		a.ProfileAt = a.Created
+		a.ProfileAt, a.DiscordName = a.Created, name
 	}
 	s.nextPID++
 	s.byNSA[a.NSAID] = a

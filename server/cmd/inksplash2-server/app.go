@@ -90,6 +90,7 @@ func (w *Web) appRoutes(mux *http.ServeMux) {
 		}
 		return w.appCross(w.store.ByPID(me.PID)), nil
 	})
+	mine("POST /api/app/name", w.appName)
 	mine("POST /api/app/order", func(r *http.Request, me *Account) (any, error) {
 		var q struct {
 			PID  uint64
@@ -375,8 +376,12 @@ func (w *Web) appProfile(r *http.Request, me *Account) (any, error) {
 			posts = append(posts, p)
 		}
 	}
-	return map[string]any{"player": w.view(a, isMe), "friends": len(w.graph.Friends(a.PID)), "me": isMe, "friend": friend, "pending": pending,
-		"gear": gear, "posts": appPosts(posts), "order": w.appOrder(me)}, nil
+	out := map[string]any{"player": w.view(a, isMe), "friends": len(w.graph.Friends(a.PID)), "me": isMe, "friend": friend, "pending": pending,
+		"gear": gear, "posts": appPosts(posts), "order": w.appOrder(me)}
+	if isMe {
+		out["own_name"], out["discord_name"], out["name_max"] = a.OwnName, a.DiscordName, nameUnits
+	}
+	return out, nil
 }
 
 // a player of a battle: name, account here (0: none), weapon, splats, assists, deaths, specials, inked

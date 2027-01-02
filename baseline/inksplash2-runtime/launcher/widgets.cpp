@@ -592,10 +592,10 @@ bool combo(const char* id, const vector<std::pair<string, string>>& items, strin
     ImGui::PopID();
     return changed;
 }
-bool input(const char* id, char* buf, size_t n, const char* hint, float width, int flags) {
+bool input(const char* id, char* buf, size_t n, const char* hint, float width, int flags, ImGuiInputTextCallback each) {
     ImGui::SetNextItemWidth(width == 0 ? -1 : width);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(14), (px(40) - ImGui::GetFontSize()) / 2));
-    bool r = ImGui::InputTextWithHint(id, hint ? hint : "", buf, n, flags);
+    bool r = ImGui::InputTextWithHint(id, hint ? hint : "", buf, n, flags, each);
     ImGui::PopStyleVar();
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     float f = anim::to(ImGui::GetItemID() + 7, ImGui::IsItemActive() ? 1.f : 0.f);

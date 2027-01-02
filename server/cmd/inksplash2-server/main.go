@@ -222,7 +222,7 @@ func cmdFestBuild(args []string) {
 func cmdAccount(args []string) {
 	fs := flag.NewFlagSet("account", flag.ExitOnError)
 	data := fs.String("data", "data", "data directory")
-	name := fs.String("name", "Player", "nickname (max 10 characters)")
+	name := fs.String("name", "Player", "nickname (at most 16 characters)")
 	id := fs.String("id", "", "stable id for this local account (reuse the same account)")
 	out := fs.String("out", "", "account file to write (default: stdout)")
 	days := fs.Int("days", 30, "token lifetime")

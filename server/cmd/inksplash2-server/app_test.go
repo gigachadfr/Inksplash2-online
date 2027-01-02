@@ -29,6 +29,7 @@ func TestLauncherHasTheWholeSite(t *testing.T) {
 		"POST /amis":              "POST /api/app/friends/{op}",
 		"GET /compte":             "GET /api/app/cross",
 		"POST /compte":            "POST /api/app/cross",
+		"POST /pseudo":            "POST /api/app/name",
 		"POST /commander":         "POST /api/app/order",
 		"GET /profil":             "GET /api/app/profile/{pid}",
 		"GET /profil/{pid}":       "GET /api/app/profile/{pid}",

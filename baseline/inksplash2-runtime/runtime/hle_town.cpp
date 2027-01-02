@@ -275,7 +275,7 @@ struct Puppet {
 };
 std::vector<Puppet> g_pup;
 Puppet* puppet(u64 npc) { for (auto& p : g_pup) if (p.npc == npc) return &p; return nullptr; }
-constexpr u32 kMark = 0x6e776f54;            // in the unused end of the name of a puppet's sheet: gone when the Square is loaded again
+constexpr u32 kMark = 0x6e776f54, kMarkAt = 4;   // in a puppet's sheet, where nothing is ever: gone when the Square is loaded again
 bool talking(u64 npc) { return ld32(npc + 0x8b0) == 3; }
 
 const char* anim_name(u64 skel, u32 id) {    // (as the game finds it: 0xf47f78)
@@ -284,7 +284,11 @@ const char* anim_name(u64 skel, u32 id) {    // (as the game finds it: 0xf47f78)
     const u64 e = ld64(ld64(ld64(skel + 0x68) + 0x28ull * n));
     return e ? (const char*)(uintptr_t)(ld64(e + 0x10) + 2) : nullptr;
 }
-int anim_code(const char* s, int other) { for (int i = 0; s && i < kAnimCount; i++) if (!strcmp(s, kAnims[i])) return i; return other; }
+int anim_code(const char* s, int other) {
+    for (int i = 0; s && i < kAnimCount; i++) if (!strcmp(s, kAnims[i])) return i;
+    if (!s || strncmp(s, "Jump", 4) || other < 0) return other;
+    return strstr(s, "_St") ? 3 : strstr(s, "_Ed") ? 5 : 4;          // (another jump: the plain one, not somebody who stands in the air)
+}
 
 // The animation that counts most in a model: its name and where it is
 struct Play { const char* name = nullptr; u64 frame = 0; float weight = 0; u32 id = 0; };
@@ -420,7 +424,7 @@ void dress(Ctx* c, Puppet& p, const Peer& who) {
     p.old.clear(); for (u64 o : parts_of(p.npc)) p.old.push_back(ld64(o + 0x338));
     p.old_body = ld64(p.npc + 0x338);
     memcpy(info, who.sheet, kSheet);
-    memcpy(info + 0x30, &kMark, 4);
+    memcpy(info + kMarkAt, &kMark, 4);
     only_known(c, info);
     u64 post = 0;
     if (const u64 got = ld64(0x7102cfeac0ull); got && ld64(got) && who.key())   // their drawing, when the Square has it
@@ -522,7 +526,7 @@ void follow(Ctx* c, Puppet& p) {
 }
 void people(Ctx* c, u64 mgr) {
     const auto all = npcs();
-    std::erase_if(g_pup, [&](const Puppet& p) { return std::find(all.begin(), all.end(), p.npc) == all.end() || ld32(p.npc + 0x5e8 + 0x30) != kMark; });
+    std::erase_if(g_pup, [&](const Puppet& p) { return std::find(all.begin(), all.end(), p.npc) == all.end() || ld32(p.npc + 0x5e8 + kMarkAt) != kMark; });
     if (all.size() < 12 || ld32(mgr + 0x8b04) != 8) return;               // (the game dresses them all itself first, in several steps: 0xf40094)
     for (u64 n : all) if (!puppet(n) && ld32(n + 0x7d0) != 4) return;    // (the Square is not ready)
     for (auto& p : g_pup) if (p.setup) {
@@ -540,8 +544,7 @@ void people(Ctx* c, u64 mgr) {
         if (p && (p->rev == w.rev || talking(p->npc))) continue;         // (the menu shows what they wore: the new clothes when it is closed)
         if (!p) { if (!(p = take(w, all))) continue; p->place = i; }
         else if (!room_left(c)) { p->rev = w.rev; continue; }
-        if (p->rev <= 0 || memcmp((void*)(uintptr_t)(p->npc + 0x5e8 + 0x34), w.sheet + 0x34, kSheet - 0x34)
-            || memcmp((void*)(uintptr_t)(p->npc + 0x5e8), w.sheet, 0x30)) dress(c, *p, w);   // (not when they only come back from a shop)
+        if (p->rev <= 0 || memcmp((void*)(uintptr_t)(p->npc + 0x5e8 + kMarkAt + 4), w.sheet + kMarkAt + 4, kSheet - kMarkAt - 4)) dress(c, *p, w);   // (not when they only come back from a shop)
         p->rev = w.rev;
         return;
     }
@@ -549,7 +552,7 @@ void people(Ctx* c, u64 mgr) {
         const u64 id = ld64(n + 0x5e8 + 0x138), key = ld64(n + 0x5e8 + 0x140);
         if ((!id && !key) || puppet(n) || talking(n)) continue;
         for (auto& w : g_peers) if (w.here && ((id && w.id() == id) || (key && w.key() == key))) {
-            st32(n + 0x5e8 + 0x30, kMark); Puppet q{}; q.npc = n; q.place = -1; g_pup.push_back(q);
+            st32(n + 0x5e8 + kMarkAt, kMark); Puppet q{}; q.npc = n; q.place = -1; g_pup.push_back(q);
             if (g_talk) printf("[town] character %llx hidden: here for real\n", (unsigned long long)n);
             break;
         }
@@ -584,9 +587,27 @@ void drive(Ctx* c, Puppet& p) {
     callf(c, 0x5c28f8, p.at.rate, k);
 }
 
-GuestFn o_move, o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit, o_show, o_leave;
+// The places with something to do (the mailbox, the food truck, Judd, the amiibo box..): an area each, which only gets the A button when nobody
+// is nearer than its middle. The fake players never stop there; a real one who draws at the mailbox stands in front of it, and would keep everybody away
+double g_at_place = -100;                                                // the last time we were in one
+// Before the game looks for who is nearest (0xf32c44): in such a place, not them. They are back on its list by themselves (0xf50c28)
+void mind_places(Ctx* c) {
+    if (g_now - g_at_place < 0.1) for (auto& p : g_pup) if (!talking(p.npc) && ld64(p.npc + 0x8f0)) call(c, 0xf32c04, ld64(p.npc + 0x8f0) + 0xb8);
+}
+
+GuestFn o_move, o_mgr, o_wait_in, o_wait, o_talk_in, o_talk, o_hit, o_show, o_leave, o_place;
+void place(Ctx* __restrict c) {
+    const u64 self = c->x[0];
+    o_place(c);
+    if (g_pup.empty()) return;
+    const u64 me = call(c, 0x10e6d2c, ld64(ld64(0x7102cfdcf8ull))); const u8 mine = ld8(self + 0x5d0);   // (mine: nobody is nearer, 0xf32c44)
+    if (!me) return;
+    st8(self + 0x5d0, 1); if (call(c, 0xdc0690, self, me) & 1) g_at_place = g_now;
+    st8(self + 0x5d0, mine);
+}
 void mgr(Ctx* __restrict c) {
     const u64 self = c->x[0];
+    mind_places(c); c->x[0] = self;
     o_mgr(c);
     if (!on() && g_pup.empty()) return;
     static std::once_flag once; std::call_once(once, [] { std::thread(connection).detach(); });
@@ -635,5 +656,5 @@ bool swap(u64 off, GuestFn to, GuestFn& was) { was = g_ftab[off >> 2]; if (was) 
 }   // namespace
 void town_install() {
     swap(0xf347d8, move, o_move); swap(0xf3feb4, mgr, o_mgr); swap(0xf47c28, wait_in, o_wait_in); swap(0xf47f78, wait, o_wait);
-    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit); swap(0xf48524, show, o_show); swap(0xf426b4, leave, o_leave);
+    swap(0xf48198, talk_in, o_talk_in); swap(0xf48234, talk, o_talk); swap(0xf482f0, hit, o_hit); swap(0xf48524, show, o_show); swap(0xf426b4, leave, o_leave); swap(0xdc04b0, place, o_place);
 }

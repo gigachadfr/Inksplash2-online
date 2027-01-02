@@ -1,7 +1,7 @@
 // The questions, one at a time: send the report of a crash (after each one), accept keyboard and mouse opponents (a controller player, once),
 // and the game's shaders, when the game is started without them. First start of all: keyboard and mouse on when no controller is there.
 // launcher.ini "crash_send" auto: reports leave without a question; "cross_asked" 1: answered (or chosen elsewhere); "prep_ask" 0: never ask
-// about the shaders again.
+// about the shaders again. The player's nickname too, changed from their profile (name_ask).
 #include "shell.h"
 
 #include <algorithm>
@@ -10,6 +10,12 @@ namespace {
 int g_ask_shaders = -1;   // the game waits for the answer: 1 online, 0 offline
 bool g_first = false;     // the first start of all on this PC
 bool g_ask_crash = false;
+char g_name[64] = "";      // the nickname being written
+string g_discord_name;     // ..and the one Discord would give back, when the player chose theirs
+bool g_follows = false;    // (it follows Discord)
+int g_name_max = 16;
+bool g_ask_name = false, g_name_busy = false;
+string g_name_error;
 
 // a window with a question; false while it is closed. After it: ImGui::EndPopup() when true, and PopStyleVar() always
 bool ask_window(const char* id, const char* title, const char* text) {
@@ -130,6 +136,71 @@ void ask_shaders() {
     ImGui::PopStyleVar();
 }
 
+void send_name(const string& body) {
+    g_name_busy = true;
+    g_name_error.clear();
+    net::call("POST", "/api/app/name", body, [](const net::Res& a) {
+        g_name_busy = false;
+        if (a.status != 200) {
+            g_name_error = a.error.empty() ? T("err.server") : a.error;
+            return;
+        }
+        g_ask_name = false;
+        toast(TK_OK, a.j["text"].str());
+        Acct me = account();
+        account_seen(a.j["name"].str(), me.pid, me.avatar);   // (the name at the top right, without waiting for the next news)
+        net::refresh("/api/app/profile/");
+        net::refresh("/api/app/friends");
+        net::refresh("/api/app/rankings");
+    });
+}
+int plain_letter(ImGuiInputTextCallbackData* d) {   // a fancy letter as it will be kept (the server does all of them: playername.go)
+    ImWchar c = d->EventChar;
+    if (c >= 0x1D400 && c < 0x1D6A4) c = (c - 0x1D400) % 52, d->EventChar = c < 26 ? 'A' + c : 'a' + c - 26;
+    else if (c >= 0x1D7CE && c < 0x1D800) d->EventChar = '0' + (c - 0x1D7CE) % 10;
+    return 0;
+}
+void ask_name() {
+    static const char* const id = "##askname";
+    if (!g_ask_name || other_window(id)) return;
+    bool opening = !ImGui::IsPopupOpen(id);
+    if (ask_window(id, T("name.title"), T("name.help"))) {
+        gap(10);
+        float w = ImGui::GetContentRegionAvail().x, half = (w - px(12)) / 2;
+        if (opening || ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool send = input("##name", g_name, sizeof g_name, T("name.title"), w, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter, plain_letter);
+        if (!g_name_error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, COL_BAD);
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(g_name_error.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        ImGui::PushTextWrapPos(0);
+        label_dim(TF("name.limit", g_name_max), T_TINY);
+        if (g_follows) label_dim(T("name.follows"), T_TINY);
+        ImGui::PopTextWrapPos();
+        gap(4);
+        string name = trim(g_name);
+        ImGui::BeginDisabled(g_name_busy || name.empty());
+        if (btn(T("name.save"), ICO_CHECK, B_INK, ImVec2(half, 0))) send = true;
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, px(12));
+        bool close = btn(T("c.cancel"), ICO_X, B_SOFT, ImVec2(half, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        if (!g_discord_name.empty()) {
+            gap(2);
+            ImGui::BeginDisabled(g_name_busy);
+            if (btn(TF("name.discord", g_discord_name.c_str()).c_str(), ICO_DISCORD_LOGO, B_GHOST, ImVec2(w, 0))) send_name("{\"discord\":true}");
+            ImGui::EndDisabled();
+        }
+        if (send && !g_name_busy && !name.empty()) send_name("{\"name\":" + json_quote(name) + "}");
+        if (close) g_ask_name = false;
+        if (!g_ask_name) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+
 void first_input() {   // no controller at the very first start: keyboard and mouse too
     static double at = 0;
     if (!g_first) return;
@@ -151,6 +222,15 @@ void questions_frame() {
     ask_crash();
     ask_shaders();
     ask_cross();
+    ask_name();
+}
+void name_ask(const string& name, const string& discord, bool own, int most) {
+    snprintf(g_name, sizeof g_name, "%s", name.c_str());
+    g_discord_name = own ? discord : "";
+    g_follows = !own && !discord.empty();
+    g_name_max = most > 0 ? most : 16;
+    g_name_error.clear();
+    g_ask_name = true;
 }
 bool report_can() { return account().in && !I.server.empty(); }
 void crash_seen() {

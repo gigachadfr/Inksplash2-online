@@ -598,6 +598,10 @@ void hero(const J& d, const J& battles) {
             tip(T("friends.your_code"));
             ImGui::SameLine();
         }
+        static bool once = g_shot_menu == "name";   // (test pictures)
+        if (d["name_max"] && (icon_btn("name", ICO_PENCIL, T("name.change"), 40) || once))   // (an older server: no nickname to change)
+            once = false, name_ask(name, d["discord_name"].str(), d["own_name"].b(), (int)d["name_max"].i());
+        ImGui::SameLine();
     } else if (d["friend"].b()) {
         ImGui::BeginGroup();
         gap(4);

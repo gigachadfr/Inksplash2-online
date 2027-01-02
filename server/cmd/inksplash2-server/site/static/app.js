@@ -107,7 +107,8 @@
     var pick = panes.parentNode.querySelectorAll(":scope > .seg:first-child input")[Array.prototype.indexOf.call(panes.children, el)];
     if (!pick) return;
     pick.checked = true; inks();
-    var top = function () { panes.parentNode.scrollIntoView(); }; // (the choices in sight too, not the pane alone)
+    var said = document.readyState !== "complete" && document.querySelector(".flash[role]"); // (the answer to what was just sent, at the top)
+    var top = function () { if (said) scrollTo(0, 0); else panes.parentNode.scrollIntoView(); }; // (the choices in sight too, not the pane alone)
     if (document.readyState === "complete") top(); else window.addEventListener("load", function () { setTimeout(top, 0); });
   }
   try {

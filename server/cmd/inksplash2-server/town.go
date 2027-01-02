@@ -246,7 +246,7 @@ func townSheetOf(b []byte, key uint64) []byte {
 	num(0x10, -1, 1<<20, 0)
 	le.PutUint16(o[0x14:], 1)
 	var name []uint16
-	for i := range 10 {
+	for i := range nameUnits {
 		u := le.Uint16(b[0x16+2*i:])
 		if u == 0 {
 			break

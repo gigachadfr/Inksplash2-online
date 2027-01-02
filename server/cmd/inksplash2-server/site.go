@@ -351,6 +351,7 @@ func (w *Web) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /statut", w.pageStatus)
 	mux.HandleFunc("GET /amis", w.pageFriends)
 	mux.HandleFunc("POST /amis", w.postFriends)
+	mux.HandleFunc("POST /pseudo", w.postName)     // (playername.go)
 	mux.HandleFunc("POST /compte", w.postAccount)  // (crossinput.go: cross-device matchmaking)
 	mux.HandleFunc("POST /commander", w.postOrder) // (orders.go: SplatNet gear orders)
 	mux.HandleFunc("GET /profil", func(rw http.ResponseWriter, r *http.Request) {
@@ -471,7 +472,7 @@ func (w *Web) webCallback(rw http.ResponseWriter, r *http.Request, st string) {
 		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "page.discord_failed"))+` <a href="/connexion">`+html.EscapeString(tr(L, "page.retry"))+"</a></p>")
 		return
 	}
-	acc, err := w.store.Ensure("discord:"+id, gameName(name), avatar)
+	acc, err := w.store.Ensure("discord:"+id, name, avatar)
 	if err != nil {
 		L := langOf(r)
 		page(rw, L, tr(L, "page.error"), "<p>"+html.EscapeString(tr(L, "err.server"))+"</p>")
@@ -611,7 +612,10 @@ type profileData struct {
 	Gear     []gearView    // (the gear of the newest battle)
 	Order    *orderView    // (orders.go: the viewer's current SplatNet order)
 	Controls *controlsView // (own profile: crossinput.go)
-	Figures  *vsFigures    // (nil without a battle)
+	OwnName  bool          // (own profile: they chose their name, playername.go)
+	Discord  string        // (own profile: the name Discord has)
+	NameMax  int
+	Figures  *vsFigures // (nil without a battle)
 }
 
 // vsFigures: averages of the last battles (at most 50), the launcher's (page_people.cpp)
@@ -719,6 +723,7 @@ func (w *Web) pageProfile(rw http.ResponseWriter, r *http.Request) {
 	if isMe {
 		c := w.store.controls(me.PID)
 		d.Controls = &controlsView{Choice: me.Cross, KBM: c.kbm, On: c.cross}
+		d.OwnName, d.Discord, d.NameMax = me.OwnName, me.DiscordName, nameUnits
 	}
 	d.Order = w.orderViewOf(me.PID, langOf(r))
 	d.Coop = w.coopResults(a.PID, 30, langOf(r))
